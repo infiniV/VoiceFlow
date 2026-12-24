@@ -36,6 +36,8 @@ for path in map(Path, sys.argv[1:]):
         m = re.match(r"\s*(?:-\s*)?uses:\s*(\S+)(.*)", line)
         if m and not m[1].startswith("./") and not (re.search(r"@[0-9a-f]{40}$", m[1]) and re.match(r"\s+# \S", m[2])):
             fail(f"line {n}: pin the action by commit hash, with its version in a comment: {m[1]}")
+    if ((flow.get("defaults") or {}).get("run") or {}).get("shell") != "bash":
+        fail("no top-level `defaults: run: shell: bash`; the default shell ignores a failure on the left of a pipe")
     if "permissions" not in flow:
         fail("no top-level permissions")
     elif any(v == "write" for v in (flow["permissions"] or {}).values()):

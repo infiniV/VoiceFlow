@@ -10,8 +10,8 @@ export DEBIAN_FRONTEND=noninteractive
 if [ -n "${APT_MIRROR:-}" ]; then sed -i "s#http://deb.debian.org/debian\$#$APT_MIRROR#" /etc/apt/sources.list.d/debian.sources; fi
 apt-get update -qq
 apt-get install -y --no-install-recommends \
-  build-essential ca-certificates clang cmake curl desktop-file-utils file git libclang-dev ninja-build patchelf \
-  pkg-config rpm xdg-utils xz-utils zstd \
+  build-essential ca-certificates clang cmake cpio curl desktop-file-utils file git libclang-dev ninja-build patchelf \
+  pkg-config python3 rpm squashfs-tools xdg-utils xz-utils zstd \
   libasound2-dev libayatana-appindicator3-dev libdbus-1-dev libgtk-layer-shell-dev libpipewire-0.3-dev librsvg2-dev \
   libssl-dev libudev-dev libwayland-dev libwebkit2gtk-4.1-dev libx11-dev libxi-dev libxkbcommon-dev libxtst-dev
 

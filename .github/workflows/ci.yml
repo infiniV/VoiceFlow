@@ -10,15 +10,38 @@ on:
 permissions:
   contents: read
 
+# A newer push replaces the run of the same branch; on main every commit keeps its result.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Without this a failure on the left of a pipe is ignored.
+defaults:
+  run:
+    shell: bash
 
 jobs:
+  # Needs no compiler, so a broken workflow or bundle config fails within minutes.
+  packaging:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: scripts/ci/lint-workflows.sh
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: app/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: pnpm -C app install --frozen-lockfile --ignore-scripts
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends rpm rpm2cpio cpio squashfs-tools desktop-file-utils
+      - run: python3 scripts/release/test_release.py
+
   linux:
     name: check (ubuntu-24.04)
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: System libraries
@@ -48,7 +71,7 @@ jobs:
       - run: bash scripts/check.sh
 
       # The headless loop: dictate a file, learn, dictate again, record and transcribe a meeting.
-      - uses: actions/cache@3edfce9056124e459a23f683a21433670d47daca # v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/vf-models
           key: vf-models-cohere-nano-q4-silero-6.2
@@ -69,11 +92,12 @@ jobs:
           path: ${{ runner.temp }}/e2e
           if-no-files-found: ignore
 
-  # What users run is built with `layer-shell,vulkan`; nothing else here compiles those features.
-  shipped-features:
+  # What users run is built with more features than scripts/check.sh turns on. Compile those too, where they are built.
+  shipped-linux:
+    name: shipped features (debian 12)
     runs-on: ubuntu-24.04
     container: debian:12
-    timeout-minutes: 40
+    timeout-minutes: 45
     env:
       CARGO_HOME: /opt/cargo
       RUSTUP_HOME: /opt/rustup
@@ -82,7 +106,24 @@ jobs:
       - run: bash scripts/release/linux-deps.sh
       - run: echo /opt/cargo/bin >> "$GITHUB_PATH"
       - run: rustup component add clippy
-      - run: mkdir -p app/dist && cargo clippy -p voiceflow --features layer-shell,vulkan -- -D warnings
+      - run: bash scripts/ci/shipped-features.sh
+
+  shipped-windows:
+    name: shipped features (windows-2025)
+    needs: linux
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          components: clippy
+      - uses: humbletim/install-vulkan-sdk@30ba978f977e81b72d091fc8888feb1fb26f9aff # v1.2
+        with:
+          version: 1.4.309.0
+          cache: true
+      - run: bash scripts/ci/shipped-features.sh
 
   # Slow or scarce runners start only once Linux is green. macOS jobs that wait 15 minutes for a runner are cancelled by
   # GitHub, and that was 5 of the first 11 runs of this repository's v2 branch.
@@ -95,9 +136,6 @@ jobs:
         os: [macos-15, windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
-    defaults:
-      run:
-        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master

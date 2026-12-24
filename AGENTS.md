@@ -19,6 +19,9 @@ Each gate exists because an agent made the mistake once.
 | ESLint | `console.log`, `debugger`, `@tauri-apps/api` imports outside `src/lib`, `src/mock`, tests, `lucide-react` anywhere (actions are words) | `app/eslint.config.js` |
 | contrast test | text under 4.5:1 or a control edge under 3:1, light or dark, also over the aurora | `app/src/styles/contrast.test.ts` |
 | bindings drift | hand-edited or stale `bindings.ts`, including commands the `e2e` feature would add | `scripts/check.sh` |
+| package rules | a deb, rpm or AppImage with an undeclared library, a missing licence, a stray file, or too big; versions that disagree | `scripts/release/verify-linux.sh`, `preflight.sh`; `scripts/release/test_release.py` breaks stand-ins to prove both |
+| workflow rules | actions not pinned by hash, a release that starts by itself, a pull request build that needs a secret | `scripts/ci/lint-workflows.sh` |
+| shipped features | `vulkan` or `layer-shell` code that no longer compiles | `scripts/ci/shipped-features.sh` |
 | settings round trip | a new `Settings` field left at its default in `every_field_changed()` | `crates/vf-core/src/settings.rs` |
 
 Local runs only see Linux `cfg` branches. Code under `#[cfg(target_os = "windows" | "macos")]` or `cfg_attr(not(target_os = "linux"), ...)` is first compiled by CI; keep those branches tiny, use every binding on every OS, and give their `allow`s a reason.

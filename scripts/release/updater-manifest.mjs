@@ -24,6 +24,7 @@ function build([dir, version, notesFile, baseUrl]) {
   const platforms = {};
   for (const [pattern, keys] of PLATFORMS) {
     const hits = files.filter((f) => pattern.test(f));
+    if (!hits.length && keys[0].startsWith("darwin")) continue; // the macOS beta is optional
     if (hits.length !== 1) throw new Error(`expected one file matching ${pattern} in ${dir}, found ${hits.length}`);
     const signature = readFileSync(join(dir, `${hits[0]}.sig`), "utf8").trim();
     for (const key of keys) platforms[key] = { signature, url: `${baseUrl}/${encodeURIComponent(hits[0])}` };

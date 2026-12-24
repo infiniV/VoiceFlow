@@ -5,5 +5,5 @@ the tag into the GitHub release and the updater prompt.
 
 ## 2.0.0
 
-VoiceFlow is rebuilt on Tauri and Rust. Installers are about 40 MB instead of 900 MB on Linux, and dictation, Meeting
-Mode, history and settings run without Python or Qt.
+VoiceFlow is rebuilt on Tauri and Rust. On Linux the deb and rpm are about 35 MB instead of 900 MB. Dictation,
+meetings, history and settings run without Python or Qt. The macOS build is a beta.

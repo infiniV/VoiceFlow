@@ -1,14 +1,20 @@
 name: Release
 
-# Tag vX.Y.Z      build, sign, test and stage a draft; a person approves `publish` in the `release` environment.
-# Weekly / manual  the same build and install tests with no signing secrets and no publishing.
-# Users get an update only when the Promote workflow says so.
+# Started by hand only: Actions, Release, Run workflow.
+#   on a branch, or without `publish`   builds, checks and installs every package. No signing, no secrets, no release.
+#   on tag vX.Y.Z with `publish`        also signs, and stages a release that a person approves in the `release` environment.
+# Users get an update only when the Promote workflow says so. Setup for the operator: packaging/README.md.
 on:
-  push:
-    tags: ["v*"]
-  schedule:
-    - cron: "17 4 * * 1"
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Sign and publish. Only on a tag vX.Y.Z.
+        type: boolean
+        default: false
+      macos:
+        description: Include the macOS beta. Publishing it needs the Apple certificate.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -20,9 +26,15 @@ concurrency:
 env:
   VOICEFLOW_CHANNEL: release
 
+# Without this a failure on the left of a pipe is ignored.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   preflight:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
       version: ${{ steps.v.outputs.version }}
       prerelease: ${{ steps.v.outputs.prerelease }}
@@ -32,9 +44,11 @@ jobs:
       - id: v
         env:
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          PUBLISH: ${{ inputs.publish }}
         run: |
+          if [ "$PUBLISH" = true ] && [ -z "$TAG" ]; then echo "publish needs a tag vX.Y.Z, not a branch" >&2; exit 1; fi
           scripts/release/preflight.sh "$TAG" | tee -a "$GITHUB_OUTPUT"
-          echo "publish=$([ -n "$TAG" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
 
   linux:
     needs: preflight
@@ -60,8 +74,10 @@ jobs:
           path: dist-release/*
           if-no-files-found: error
 
+  # A beta until someone uses it daily; the file name says so.
   macos:
     needs: preflight
+    if: inputs.macos
     strategy:
       fail-fast: false
       matrix:
@@ -87,6 +103,7 @@ jobs:
       - run: pnpm -C app install --frozen-lockfile
       - name: Signing identity
         env:
+          PUBLISH: ${{ needs.preflight.outputs.publish }}
           CERT: ${{ secrets.APPLE_CERTIFICATE }}
           CERT_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -94,6 +111,10 @@ jobs:
           API_KEY: ${{ secrets.APPLE_API_KEY }}
           API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
         run: |
+          if [ -z "$CERT" ] && [ "$PUBLISH" = true ]; then
+            echo "publishing a Mac build needs a Developer ID certificate (packaging/README.md)" >&2
+            exit 1
+          fi
           if [ -z "$CERT" ]; then
             echo "::warning::No Developer ID certificate: this build is ad-hoc signed and Gatekeeper will refuse it."
             echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
@@ -128,8 +149,8 @@ jobs:
             xcrun stapler validate "$app"
           fi
           mkdir out
-          cp "$BUNDLE"/dmg/*.dmg "out/VoiceFlow_${VERSION}_${ARCH}.dmg"
-          tar -C "$BUNDLE/macos" -czf "out/VoiceFlow_${VERSION}_${ARCH}.app.tar.gz" VoiceFlow.app
+          cp "$BUNDLE"/dmg/*.dmg "out/VoiceFlow_${VERSION}_beta_${ARCH}.dmg"
+          tar -C "$BUNDLE/macos" -czf "out/VoiceFlow_${VERSION}_beta_${ARCH}.app.tar.gz" VoiceFlow.app
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pkg-macos-${{ matrix.arch }}
@@ -146,10 +167,10 @@ jobs:
       actions: read # SignPath reads the artifact and checks which workflow built it
     env:
       SIGNPATH: ${{ needs.preflight.outputs.publish == 'true' && vars.SIGNPATH_ORGANIZATION_ID != '' }}
-    defaults:
-      run:
-        shell: bash
     steps:
+      - name: A published installer has to be signed
+        if: needs.preflight.outputs.publish == 'true' && vars.SIGNPATH_ORGANIZATION_ID == ''
+        run: echo "set the repository variable SIGNPATH_ORGANIZATION_ID (packaging/README.md)" >&2; exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
@@ -273,8 +294,10 @@ jobs:
   # The updater key is used here only, after every compiler and third-party build script has finished.
   sign:
     needs: [preflight, macos, windows, install-linux]
-    if: needs.preflight.outputs.publish == 'true'
+    # A skipped macOS job must not skip this one; a failed job must.
+    if: ${{ !cancelled() && !failure() && needs.preflight.outputs.publish == 'true' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     environment: signing
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -305,6 +328,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           for f in dist/*.AppImage dist/*.deb dist/*.rpm dist/*-setup.exe dist/*.app.tar.gz; do
+            [ -e "$f" ] || continue # no macOS beta in this release
             pnpm -C app exec tauri signer sign "$PWD/$f"
           done
       - name: Manifest and checksums
@@ -313,6 +337,9 @@ jobs:
           BASE: ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ github.ref_name }}
         run: |
           scripts/release/notes.sh "$VERSION" > notes.md
+          if ls dist/*.dmg >/dev/null 2>&1; then
+            printf '\nThe macOS build is a beta: it is not yet used daily by anyone who works on it.\n' >> notes.md
+          fi
           node scripts/release/updater-manifest.mjs build dist "$VERSION" notes.md "$BASE" > dist/updater.json
           (cd dist && sha256sum -- * > SHA256SUMS)
           cat dist/SHA256SUMS
@@ -325,8 +352,9 @@ jobs:
 
   publish:
     needs: [preflight, sign]
-    if: needs.preflight.outputs.publish == 'true'
+    if: ${{ !cancelled() && needs.sign.result == 'success' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     environment: release # required reviewer: look at the draft's files before approving
     permissions:
       contents: write

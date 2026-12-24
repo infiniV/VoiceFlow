@@ -2,7 +2,7 @@
 """Tests for the release checks. Builds small stand-in packages from the real bundle config, then breaks them one way at
 a time: verify-linux.sh must pass the good set and name the fault in each broken one. Needs no Rust build.
 
-  python3 scripts/release/test_release.py [NAME...]     only tests with NAME in them; also "good" and "preflight"
+  python3 scripts/release/test_release.py [NAME...]     only tests with NAME in them; also "good", "preflight" and "workflows"
 
 Needs gcc, dpkg-deb, rpmbuild, rpm2cpio, mksquashfs, node, and app/node_modules (for the licence list).
 """
@@ -323,36 +323,86 @@ def preflight_cases(tmp, check):
     check("preflight: no changelog section", attempt(("CHANGELOG.md", f"## {v}", "## 0.0.1"), f"v{v}"), 1, "CHANGELOG.md")
 
 
+def workflow_cases(tmp, check):
+    def attempt(edit=None):
+        d = Path(tempfile.mkdtemp(dir=tmp))
+        for f in (ROOT / ".github/workflows").glob("*.yml"):
+            shutil.copy(f, d)
+        if edit:
+            f, old, new = edit
+            text = (d / f).read_text()
+            assert old in text, f"{old!r} is not in {f}"
+            (d / f).write_text(text.replace(old, new, 1))
+        r = subprocess.run([ROOT / "scripts/ci/lint-workflows.sh", d], capture_output=True, text=True)
+        return r.returncode, r.stdout + r.stderr
+
+    check("workflows: the repository", attempt(), 0, "workflow rules: ok")
+    for name, edit, want in [
+        ("an action pinned by tag", ("ci.yml", "checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "checkout@v7"), "pin the action"),
+        ("a release on push", ("release.yml", "on:\n", "on:\n  push:\n"), "by hand only"),
+        ("a promotion on a schedule", ("promote.yml", "on:\n", 'on:\n  schedule:\n    - cron: "1 1 * * 1"\n'), "by hand only"),
+        ("a secret in a pull request build", ("ci.yml", "    steps:\n", "    env:\n      K: ${{ secrets.K }}\n    steps:\n"), "need a secret"),
+        ("write permission for all jobs", ("ci.yml", "contents: read", "contents: write"), "write permission"),
+        ("publishing without an approval", ("release.yml", "    environment: release #", "    #"), "without an environment"),
+        ("a shell that ignores failures", ("ci.yml", "shell: bash", "shell: sh"), "shell: bash"),
+    ]:
+        check(f"workflows: {name}", attempt(edit), 1, want)
+
+
+def manifest_cases(tmp, check):
+    d = tmp / "assets"
+    d.mkdir()
+    (tmp / "notes").write_text("notes")
+
+    def attempt():
+        r = subprocess.run(["node", ROOT / "scripts/release/updater-manifest.mjs", "build", d, "2.0.0", tmp / "notes", "https://example.invalid"],
+                           capture_output=True, text=True)
+        return min(r.returncode, 1), r.stdout + r.stderr
+
+    for f in ("a.AppImage", "a.deb", "a.rpm", "a_x64-setup.exe"):
+        (d / f).touch()
+        (d / f"{f}.sig").write_text("sig")
+    check("updater manifest: without the macOS beta", attempt(), 0, "linux-x86_64-deb")
+    (d / "a.deb").unlink()
+    check("updater manifest: a package is missing", attempt(), 1, "deb")
+
+
 def main(wanted):
-    bad = 0
+    bad = []  # names; the groups run in threads
 
     def check(name, result, want_rc, want):
-        nonlocal bad
         rc, out = result
         # A broken package has to be refused for its own fault, on a FAIL line.
-        lines = out.splitlines() if want_rc == 0 or name.startswith("preflight") else [l for l in out.splitlines() if l.startswith("FAIL")]
+        lines = out.splitlines() if want_rc == 0 or name.split(": ")[0] in ("preflight", "workflows", "updater manifest") else [l for l in out.splitlines() if l.startswith("FAIL")]
         ok = rc == want_rc and any(want in l for l in lines)
-        bad += not ok
+        if not ok:
+            bad.append(name)
         print(("PASS " if ok else "FAIL ") + name)
         if not ok:
             print(f"     wanted exit {want_rc} and {want!r}, got exit {rc}:")
             print("\n".join("     " + l for l in out.splitlines() if not l.startswith("PASS")))
 
     cases = [c for c in CASES if not wanted or any(w in c[0] for w in wanted)]
-    if wanted and not cases and not {"preflight", "good"} & set(wanted):
+    if wanted and not cases and not {"preflight", "good", "workflows"} & set(wanted):
         sys.exit(f"test_release: no test matches {wanted}")
-    with tempfile.TemporaryDirectory(prefix="vf-release-test-") as t:
+    # Every case has its own folder, so they can run side by side. Three at a time leaves the machine usable.
+    with tempfile.TemporaryDirectory(prefix="vf-release-test-") as t, ThreadPoolExecutor(3) as pool:
         tmp = Path(t)
+        groups = []
         if not wanted or "preflight" in wanted:
-            preflight_cases(tmp, check)
+            groups.append(pool.submit(preflight_cases, tmp, check))
+        if not wanted or "workflows" in wanted:
+            groups.append(pool.submit(workflow_cases, tmp, check))
+        if not wanted:
+            groups.append(pool.submit(manifest_cases, tmp, check))
         if cases or "good" in wanted:
             fx = Fixtures(tmp)
             check("good packages pass", fx.verify(fx.good), 0, "PASS")
-            # Each case has its own folder. Three at a time leaves the machine usable.
-            with ThreadPoolExecutor(3) as pool:
-                runs = [(c, pool.submit(fx.broken, c[1], c[3], **c[4])) for c in cases]
-                for (name, _, want, _, _), result in runs:
-                    check(name, result.result(), 1, want)
+            runs = [(c, pool.submit(fx.broken, c[1], c[3], **c[4])) for c in cases]
+            for (name, _, want, _, _), result in runs:
+                check(name, result.result(), 1, want)
+        for g in groups:
+            g.result()
         rule = (ROOT / "packaging/linux/70-voiceflow-uinput.rules").read_text().splitlines()[-1]
         report = (ROOT / "crates/vf-platform/src/report.rs").read_text()
         shown = re.sub(r"\\\n", "", report).replace('\\"', '"')

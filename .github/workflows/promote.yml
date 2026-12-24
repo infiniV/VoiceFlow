@@ -1,5 +1,6 @@
 name: Promote
 
+# Started by hand only, and approved in the `release` environment.
 # Decides who gets offered which version. The state is two files on the `updates` branch, served by GitHub Pages:
 # stable.json and beta.json. Every change is a commit, so the branch is the rollout history.
 #   offer     PERCENT of the channel is offered VERSION. Use 10, then 50, then 100.
@@ -26,15 +27,23 @@ on:
         default: "10"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: promote
 
+# Without this a failure on the left of a pipe is ignored.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   promote:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     environment: release
+    permissions:
+      contents: write # commits the channel file and clears the prerelease flag
     env:
       ACTION: ${{ inputs.action }}
       CHANNEL: ${{ inputs.channel }}

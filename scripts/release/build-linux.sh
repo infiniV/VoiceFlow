@@ -13,9 +13,9 @@ TAURI=(pnpm -C app exec tauri)
 CONF=(--config src-tauri/tauri.vulkan.conf.json --config src-tauri/tauri.linux-release.conf.json)
 if [ -n "${VF_BUILD_CONFIG:-}" ]; then CONF+=(--config "$VF_BUILD_CONFIG"); fi
 
-export VULKAN_SDK=${VULKAN_SDK:-/opt/vulkan/1.4.309.0/x86_64}
-export PATH="$VULKAN_SDK/bin:$PATH" CMAKE_PREFIX_PATH="$VULKAN_SDK" LD_LIBRARY_PATH="$VULKAN_SDK/lib"
-export CPLUS_INCLUDE_PATH="$VULKAN_SDK/include"
+. scripts/release/vulkan-env.sh
+
+node scripts/release/licenses.mjs app/src-tauri/third-party-licenses.txt
 
 "${TAURI[@]}" build --no-bundle --features layer-shell,vulkan "${CONF[@]}"
 
@@ -34,7 +34,7 @@ rm -rf "$TARGET/release/bundle" "$OUT"
 "${TAURI[@]}" bundle --bundles deb,rpm --features layer-shell,vulkan "${CONF[@]}"
 # The AppImage gets the same libraries through `appimage.files` (/usr/lib, where linuxdeploy's libtranscribe looks), so
 # the resources would be a second 45 MB copy of the Vulkan backend. linuxdeploy resolves them through LD_LIBRARY_PATH.
-LD_LIBRARY_PATH="$PWD/$LIBS" "${TAURI[@]}" bundle --bundles appimage --features layer-shell,vulkan "${CONF[@]}" --config '{"bundle":{"resources":null}}'
+LD_LIBRARY_PATH="$PWD/$LIBS${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "${TAURI[@]}" bundle --bundles appimage --features layer-shell,vulkan "${CONF[@]}" --config '{"bundle":{"resources":null}}'
 
 mkdir -p "$OUT"
 find "$TARGET/release/bundle" -maxdepth 2 -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.sig' \) \
