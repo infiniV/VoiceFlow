@@ -1,13 +1,15 @@
+pub mod console;
 mod facts;
 pub mod hypr_binds;
 pub mod linux_env;
 pub mod overlay;
+pub mod permission;
 #[cfg(target_os = "linux")]
 mod probe_linux;
 mod report;
 
-pub use facts::{Facts, PortalFacts, WAYLAND_GLOBALS, capabilities};
-pub use report::{Live, report, report_live};
+pub use facts::{Facts, PortalFacts, WAYLAND_GLOBALS, capabilities, macos, windows};
+pub use report::{Live, report, report_live, waits_for_permission};
 
 use vf_core::{Capabilities, CapabilityReport, Settings};
 
@@ -26,22 +28,12 @@ pub fn probe_facts() -> (Option<Facts>, Capabilities) {
     }
     #[cfg(target_os = "macos")]
     {
-        (None, facts::macos(macos_trusted()))
+        (None, macos(permission::allowed().unwrap_or(false)))
     }
     #[cfg(target_os = "windows")]
     {
-        (None, facts::windows())
+        (None, windows())
     }
-}
-
-#[cfg(target_os = "macos")]
-fn macos_trusted() -> bool {
-    #[link(name = "ApplicationServices", kind = "framework")]
-    unsafe extern "C" {
-        fn AXIsProcessTrusted() -> u8;
-    }
-    // SAFETY: AXIsProcessTrusted takes no arguments and only reads the TCC state of this process.
-    unsafe { AXIsProcessTrusted() != 0 }
 }
 
 /// `voiceflow doctor --json`: a `CapabilityReport` (`caps`, `rows`) plus the raw `facts` on Linux.

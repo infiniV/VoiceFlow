@@ -28,6 +28,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             get_settings,
             set_settings,
             get_capabilities,
+            open_system_settings,
             engine_info,
             get_paths,
             notices,
@@ -187,6 +188,11 @@ pub fn run(cli: Cli) {
         // The entry's name is fixed, because packages change the program's own and the old entry would stay behind.
         builder = builder.plugin(tauri_plugin_autostart::Builder::new().app_name(profile.name).build());
     }
+    // Starting at login must not take the focus from whatever the user is typing in.
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.activate_ignoring_other_apps(false);
+    }
     #[allow(clippy::expect_used, reason = "nothing runs without the Tauri app; failing to build it is fatal")]
     let app = builder
         .plugin(single_instance())
@@ -203,6 +209,9 @@ pub fn run(cli: Cli) {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(specta.invoke_handler())
         .setup(move |app| {
+            // tao makes every app a regular one with a Dock icon, whatever LSUIElement in Info.plist says.
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             specta.mount_events(app)?;
             log::info!("{} in {}, {}", profile.name, profile.data_dir.display(), vf_core::channel_mark());
             allow_audio(app, &profile.paths());

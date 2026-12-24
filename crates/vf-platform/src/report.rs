@@ -55,7 +55,17 @@ fn compositor(caps: &Capabilities) -> Option<&Compositor> {
     }
 }
 
+/// macOS has not allowed VoiceFlow to hear or press keys, or has stopped.
+pub fn waits_for_permission(caps: &Capabilities) -> bool {
+    caps.session == Session::MacOs && caps.hotkey.is_empty()
+}
+
 fn hotkey_row(caps: &Capabilities, settings: &Settings, live: &Live) -> CheckRow {
+    if waits_for_permission(caps) {
+        let why =
+            "macOS doesn't let VoiceFlow hear your key yet. The key works as soon as you allow it, without a restart.";
+        return row("hotkey", None, CheckState::Missing, why, Some(accessibility_fix()));
+    }
     let chord = settings.hotkeys.hold.clone().unwrap_or_else(|| Chord(vec![Key::F(9)]));
     let method = match settings.hotkeys.method {
         MethodPref::Force(m) if !caps.hotkey.contains(&m) => {
@@ -194,7 +204,11 @@ fn missing_hotkey_fix(caps: &Capabilities) -> Option<Fix> {
 }
 
 fn accessibility_fix() -> Fix {
-    Fix::OpenSettings { label: "Allow VoiceFlow under Accessibility".into(), pane: "Privacy_Accessibility".into() }
+    Fix::OpenSettings {
+        label: "In Privacy & Security, open Accessibility and turn VoiceFlow on. From macOS 27.3 the page is called System & App Protection Override."
+            .into(),
+        pane: "Privacy_Accessibility".into(),
+    }
 }
 
 /// Compositor config lines that drive `voiceflow ptt`: hold where the compositor reports release, toggle elsewhere.
@@ -383,7 +397,12 @@ fn overlay_row(caps: &Capabilities, settings: &Settings) -> CheckRow {
 
 fn tray_row(caps: &Capabilities) -> CheckRow {
     if caps.tray {
-        return row("tray", Some("StatusNotifierItem".into()), CheckState::Ok, "Works.", None);
+        let method = match caps.session {
+            Session::MacOs => "MenuBar",
+            Session::Windows => "NotificationArea",
+            _ => "StatusNotifierItem",
+        };
+        return row("tray", Some(method.into()), CheckState::Ok, "Works.", None);
     }
     let fix = match (&caps.session, compositor(caps)) {
         (_, Some(Compositor::Gnome)) => Fix::Link {
@@ -408,7 +427,7 @@ fn loopback_row(caps: &Capabilities) -> CheckRow {
     }
     let fix = match caps.session {
         Session::MacOs => Fix::OpenSettings {
-            label: "Allow VoiceFlow under Screen Recording".into(),
+            label: "In Privacy & Security, open Screen & System Audio Recording and turn VoiceFlow on.".into(),
             pane: "Privacy_ScreenCapture".into(),
         },
         _ => Fix::Link {

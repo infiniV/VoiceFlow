@@ -66,6 +66,7 @@ pub struct Core {
     /// What this start has to tell the user, one sentence each.
     pub notices: Vec<String>,
     settings: RwLock<Settings>,
+    /// As found at the start. `caps_now` has what can change since.
     pub caps: Capabilities,
     pub stt: Arc<Supervisor>,
     pub meet_stt: Arc<Supervisor>,
@@ -146,16 +147,24 @@ impl Core {
         stored.into_iter().chain(vf_llm::presets()).find(|p| &p.id == id)
     }
 
+    pub fn caps_now(&self) -> Capabilities {
+        vf_platform::permission::now(&self.caps)
+    }
+
     pub fn report(&self) -> vf_core::CapabilityReport {
         let settings = self.settings();
+        let caps = self.caps_now();
         // Lazily, here rather than in probe(): one read-only `hyprctl binds -j` (capped at 500 ms) tells whether the
         // user added the portal hold bind, which no portal call reports.
         let hyprland = vf_core::Session::Wayland { compositor: vf_core::Compositor::Hyprland };
         let binds = (self.caps.session == hyprland).then(vf_platform::hypr_binds::query).flatten();
         // Busy only for the moment the keys are being changed.
         let reach = self.hotkeys.try_lock().ok().and_then(|h| h.as_ref().map(|h| h.reach())).unwrap_or_default();
-        let mut report = vf_platform::report_live(&self.caps, &settings, &vf_platform::Live { binds, reach });
-        if let Some(why) = lock(&self.hotkey_error).clone() {
+        let mut report = vf_platform::report_live(&caps, &settings, &vf_platform::Live { binds, reach });
+        // Without the permission the key's own error only repeats what the row already says.
+        if !vf_platform::waits_for_permission(&caps)
+            && let Some(why) = lock(&self.hotkey_error).clone()
+        {
             let fix = match &self.caps.session {
                 vf_core::Session::Wayland { compositor } => std::env::current_exe().ok().and_then(|exe| {
                     vf_input::compositor_snippet(compositor, &settings.hotkeys, &exe).map(|text| Fix::Snippet {
@@ -304,6 +313,9 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
         let core = core.clone();
         tauri::async_runtime::spawn(async move { start_hotkeys(core).await });
     }
+    if let Some(allowed) = vf_platform::permission::allowed() {
+        tauri::async_runtime::spawn(follow_permission(core.clone(), allowed));
+    }
     Ok(core)
 }
 
@@ -408,12 +420,29 @@ fn ensure_desktop_file() {
     }
 }
 
+/// Starts the key as soon as the user allows it, and tells the pages when that changes.
+async fn follow_permission(core: Arc<Core>, at_start: bool) {
+    let mut watch = vf_platform::permission::Watch::new(at_start);
+    loop {
+        tokio::time::sleep(vf_platform::permission::LOOK_EVERY).await;
+        let allowed = vf_platform::permission::allowed().unwrap_or(false);
+        let step = watch.look(allowed, core.hotkeys.lock().await.is_some());
+        if step.changed {
+            log::info!("the permission to hear and press keys is {}", if allowed { "given" } else { "gone" });
+            CapabilitiesEvent(core.report()).emit(&core.app).ok();
+        }
+        if step.start {
+            tauri::async_runtime::spawn(start_hotkeys(core.clone()));
+        }
+    }
+}
+
 async fn start_hotkeys(core: Arc<Core>) {
     #[cfg(target_os = "linux")]
     ensure_desktop_file();
     let s = core.settings();
     let (tx, rx) = mpsc::channel(32);
-    match vf_input::start(&core.caps, &s.hotkeys.method, &s.hotkeys, tx).await {
+    match vf_input::start(&core.caps_now(), &s.hotkeys.method, &s.hotkeys, tx).await {
         Ok(h) => {
             log::info!("hotkeys ready: {:?} {:?}", h.method(), h.triggers());
             if let Some(mut changes) = h.changes() {

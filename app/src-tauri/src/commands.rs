@@ -92,6 +92,15 @@ pub async fn get_capabilities(app: AppHandle) -> Res<CapabilityReport> {
     Ok(core::get(&app).report())
 }
 
+/// Opens the page of the system's own settings that a `Fix::OpenSettings` names.
+#[tauri::command]
+pub async fn open_system_settings(pane: String) -> Res<()> {
+    vf_platform::permission::open_settings(&pane).map_err(|e| {
+        log::warn!("opening the system settings: {e:#}");
+        AppError::new("no_settings", "System Settings didn't open. Open it yourself and go to Privacy & Security")
+    })
+}
+
 /// The dictation engine as loaded right now: model and backend ("cpu", "vulkan:<GPU name>", "metal"). None when
 /// no model is loaded (not selected yet, or unloaded while idle).
 #[tauri::command]

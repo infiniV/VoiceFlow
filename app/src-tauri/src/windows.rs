@@ -2,8 +2,12 @@
 //! focus from the paste target.
 
 use crate::core::Core;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, LogicalPosition, Manager, PhysicalPosition, PhysicalSize, Position, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
+};
 use vf_core::{OverlayMethod, Phase, Profile, ProfileKind};
+use vf_platform::overlay::{self, Rect, Screen, Unit};
 
 pub const DASHBOARD: &str = "dashboard";
 /// The dashboard's type is sized for a laptop panel; most desktop windows read better a step larger.
@@ -35,13 +39,17 @@ pub fn open_dashboard(app: &AppHandle, route: &str) -> tauri::Result<()> {
         return w.set_focus();
     }
     let url = if route.is_empty() { "index.html".to_string() } else { format!("index.html#{route}") };
-    window(app, DASHBOARD, url)
+    let w = window(app, DASHBOARD, url)
         .title(Profile::current().name)
         .inner_size(1120.0, 760.0)
         .min_inner_size(820.0, 560.0)
         .zoom_hotkeys_enabled(true)
-        .build()?
-        .set_zoom(DASHBOARD_ZOOM)?;
+        .build()?;
+    w.set_zoom(DASHBOARD_ZOOM)?;
+    if cfg!(target_os = "macos") {
+        // An app without a Dock icon is not in front when its tray menu opens a window. Focusing brings it there.
+        w.set_focus()?;
+    }
     Ok(())
 }
 
@@ -83,10 +91,10 @@ fn overlay_action(wanted: bool, exists: bool) -> OverlayAction {
 /// change and on every phase (a cheap check once the window exists).
 pub fn sync_overlay(core: &Core) {
     let wanted = overlay_wanted(core);
-    let a = core.app.clone();
+    let (a, method) = (core.app.clone(), core.caps.overlay);
     let _ =
         core.app.run_on_main_thread(move || match overlay_action(wanted, a.get_webview_window(OVERLAY).is_some()) {
-            OverlayAction::Create => match create_overlay(&a) {
+            OverlayAction::Create => match create_overlay(&a, method) {
                 Ok(()) => log::info!("overlay created t_ms={}", crate::core::since_start_ms()),
                 Err(e) => log::error!("overlay: {e:#}"),
             },
@@ -101,13 +109,65 @@ pub fn sync_overlay(core: &Core) {
 }
 
 pub fn on_phase(core: &Core, phase: &Phase) {
+    // Only as a take begins, so the pill does not jump while someone talks.
+    if matches!(phase, Phase::Starting { .. }) {
+        place_overlay(&core.app, core.caps.overlay);
+    }
     if !matches!(phase, Phase::Idle) {
         sync_overlay(core);
     }
     crate::pill::on_phase(core, phase);
 }
 
-fn create_overlay(app: &AppHandle) -> anyhow::Result<()> {
+/// Moves the pill to the screen the cursor is on, where the desktop doesn't do that itself. It comes back to the main
+/// thread for it, after whatever that is doing now.
+fn place_overlay(app: &AppHandle, method: OverlayMethod) {
+    let Some(unit) = overlay::unit(method) else { return };
+    let a = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let app = a.clone();
+        let _ = a.run_on_main_thread(move || {
+            let Some(w) = app.get_webview_window(OVERLAY) else { return };
+            if let Err(e) = place(&w, unit) {
+                log::warn!("placing the pill: {e:#}");
+            }
+        });
+    });
+}
+
+fn place(w: &WebviewWindow, unit: Unit) -> anyhow::Result<()> {
+    let rect = |at: PhysicalPosition<i32>, size: PhysicalSize<u32>| Rect {
+        x: at.x.into(),
+        y: at.y.into(),
+        w: size.width.into(),
+        h: size.height.into(),
+    };
+    let screens: Vec<Screen> = w
+        .available_monitors()?
+        .iter()
+        .map(|m| Screen {
+            area: rect(*m.position(), *m.size()),
+            work: rect(m.work_area().position, m.work_area().size),
+            scale: m.scale_factor(),
+        })
+        .collect();
+    let main_scale = w.primary_monitor()?.map_or(1.0, |m| m.scale_factor());
+    let cursor = w.cursor_position()?;
+    let (x, y) = overlay::spot(unit, (cursor.x, cursor.y), main_scale, &screens, OVERLAY_SIZE)
+        .ok_or_else(|| anyhow::anyhow!("no screen"))?;
+    let at: Position = match unit {
+        Unit::Points => LogicalPosition::new(x, y).into(),
+        Unit::Pixels => PhysicalPosition::new(x, y).into(),
+    };
+    w.set_position(at)?;
+    log::info!("pill placed at {x},{y}");
+    Ok(())
+}
+
+fn create_overlay(app: &AppHandle, method: OverlayMethod) -> anyhow::Result<()> {
+    // On macOS and Windows an ordinary window has to be told never to take the focus, a click or a shadow. tao keeps
+    // these three, and writes a window's style anew from what it knows, so a style set behind its back is lost.
+    let ordinary = overlay::unit(method).is_some();
     let w = window(app, OVERLAY, "overlay.html".into())
         .title(format!("{} overlay", Profile::current().name))
         .inner_size(OVERLAY_SIZE.0, OVERLAY_SIZE.1)
@@ -117,18 +177,29 @@ fn create_overlay(app: &AppHandle) -> anyhow::Result<()> {
         .always_on_top(true)
         .skip_taskbar(true)
         .focused(false)
+        .focusable(!ordinary)
+        .shadow(!ordinary)
         .visible(false)
         .build()?;
+    if ordinary {
+        w.set_ignore_cursor_events(true)?;
+        place_overlay(app, method);
+        let app = app.clone();
+        // Moving to a screen with another scale changes the pill's size, so its place has to be worked out again.
+        w.on_window_event(move |e| {
+            if matches!(e, WindowEvent::ScaleFactorChanged { .. }) {
+                place_overlay(&app, method);
+            }
+        });
+    }
     #[cfg(all(target_os = "linux", feature = "layer-shell"))]
     {
         let gtk = w.gtk_window()?;
-        vf_platform::overlay::style_linux(&gtk, None)?;
+        overlay::style_linux(&gtk, None)?;
     }
-    #[cfg(target_os = "windows")]
-    vf_platform::overlay::style_windows(w.hwnd()?.0 as isize)?;
-    #[cfg(target_os = "macos")]
-    vf_platform::overlay::style_macos(w.ns_window()?)?;
     w.show()?;
+    #[cfg(target_os = "macos")]
+    overlay::style_macos(w.ns_window()?)?;
     Ok(())
 }
 
