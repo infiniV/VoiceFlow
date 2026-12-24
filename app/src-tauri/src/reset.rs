@@ -6,6 +6,7 @@
 
 use crate::commands::{AppError, FILES, settings_changed};
 use crate::core::{Core, lock, make_folders};
+use crate::events::CapabilitiesEvent;
 use crate::{crash, logs, report};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -13,6 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tauri::Manager;
+use tauri_specta::Event;
 use vf_core::{ModelStatus, Paths, Settings};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, specta::Type)]
@@ -40,6 +42,8 @@ pub async fn all(core: &Arc<Core>, models: bool) -> Result<Erased, AppError> {
     let (c, mut left) = (core.clone(), Vec::new());
     let blocking = tauri::async_runtime::spawn_blocking(move || {
         let mut left = keys(&c);
+        // Before the database: an open session or a late answer of the desktop would write its token into the new one.
+        c.output.forget();
         match c.store.start_over(&c.paths.db) {
             Ok(()) => c.stand_in.store(false, Ordering::Release),
             Err(e) => left.push(format!("Your history, words and settings could not all be erased: {e:#}.")),
@@ -57,6 +61,7 @@ pub async fn all(core: &Arc<Core>, models: bool) -> Result<Erased, AppError> {
     core.use_settings(Settings::default());
     settings_changed(core, &old, &Settings::default()).await;
     core.mics.forget();
+    CapabilitiesEvent(core.report()).emit(&core.app).ok();
     lock(&core.notices).clear();
     crash::forget();
     report::forget();

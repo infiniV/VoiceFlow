@@ -410,8 +410,8 @@ export function capabilitiesFixture(): CapabilityReport_Serialize {
   };
 }
 
-/** Desktops for setup: `ready` needs nothing, `copy` cannot paste, `lines` wants a change for the key. */
-export function desktopFixture(name: "ready" | "copy" | "lines" | "otherkey"): CapabilityReport_Serialize {
+/** Desktops for setup: `ready` needs nothing, `copy` cannot paste, `asks` wants to be asked before it lets us paste, `lines` wants a change for the key, `otherkey` cannot be asked for the key. */
+export function desktopFixture(name: "ready" | "copy" | "asks" | "lines" | "otherkey"): CapabilityReport_Serialize {
   const report = capabilitiesFixture();
   if (name === "lines") return report;
   const cannotPaste = {
@@ -419,10 +419,18 @@ export function desktopFixture(name: "ready" | "copy" | "lines" | "otherkey"): C
     method: null,
     state: "Missing" as const,
     why: "VoiceFlow can't press the paste keys here, so it copies the text and you paste it.",
-    fix: { Command: { label: "Let VoiceFlow press keys for you", cmd: "sudo udevadm control --reload", needs_root: true } },
+    fix: { Command: { label: "Install VoiceFlow's deb or rpm, or run this and start VoiceFlow again. Every app you run can then press keys", cmd: "sudo udevadm control --reload", needs_root: true } },
   };
   const cannotAsk = { capability: "hotkey", method: "Portal", state: "Degraded" as const, why: "VoiceFlow can't ask GNOME for Ctrl+Super. In Settings, pick a key like F9.", fix: null };
+  const asks = {
+    capability: "paste",
+    method: "RemoteDesktop",
+    state: "Missing" as const,
+    why: "GNOME has to agree once before VoiceFlow can paste. Until then it copies the text and you paste it.",
+    fix: { Allow: { label: "Allow pasting" } },
+  };
   const rows = report.rows.map((r) => {
+    if (name === "asks" && r.capability === "paste") return asks;
     if (name === "copy" && r.capability === "paste") return cannotPaste;
     if (name === "otherkey" && r.capability === "hotkey") return cannotAsk;
     return { ...r, state: "Ok" as const, why: "Works.", fix: null };

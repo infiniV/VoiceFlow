@@ -269,6 +269,51 @@ impl Injector for Desk {
     }
 }
 
+/// One way to press keys on a [`Desk`], under the name it has on a real desktop.
+#[cfg(feature = "file-sink")]
+pub(crate) struct Step {
+    desk: std::sync::Arc<Desk>,
+    method: InjectMethod,
+    allowed: std::sync::atomic::AtomicBool,
+}
+
+#[cfg(feature = "file-sink")]
+impl Step {
+    pub fn new(desk: std::sync::Arc<Desk>, method: InjectMethod) -> Step {
+        Step { desk, method, allowed: (method != InjectMethod::RemoteDesktop).into() }
+    }
+}
+
+#[cfg(feature = "file-sink")]
+impl Injector for Step {
+    fn method(&self) -> InjectMethod {
+        self.method
+    }
+
+    fn allowed(&self) -> bool {
+        self.allowed.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn ask(&self) -> Result<bool> {
+        self.allowed.store(true, std::sync::atomic::Ordering::Relaxed);
+        Ok(true)
+    }
+
+    fn forget(&self) {
+        self.allowed.store(self.method != InjectMethod::RemoteDesktop, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn get_ready(&self) -> Result<()> {
+        anyhow::ensure!(self.allowed(), crate::pipeline::Said(crate::pipeline::NOT_ALLOWED));
+        Ok(())
+    }
+
+    fn paste(&self, chord: PasteChord) -> Result<()> {
+        self.get_ready()?;
+        Injector::paste(&*self.desk, chord)
+    }
+}
+
 /// For the `e2e` control command: puts a window with `id` in front.
 pub fn window(id: &str, app: Option<&str>) -> Window {
     Window { id: id.into(), app: app.map(|a| AppId(a.into())), pid: None }
@@ -290,6 +335,22 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("vf-sink-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn a_named_way_has_to_be_allowed_first_if_a_real_one_would() {
+        let dir = scratch("ladder");
+        let out = Output::file_sink(&dir.join("delivered.txt"), None).with_ladder(&[InjectMethod::RemoteDesktop]);
+        assert!(!out.may_paste());
+        let r = deliver(&out, "one", &Default::default());
+        assert!(matches!(&r, Delivery::NotPasted { reason, .. } if reason == crate::pipeline::NOT_ALLOWED), "{r:?}");
+        assert_eq!(out.desk().unwrap().clipboard(), Some(Content::Text("one".into())));
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        assert!(rt.block_on(out.ask_to_paste()).unwrap() && out.may_paste());
+        assert_eq!(deliver(&out, "two", &Default::default()), Delivery::Pasted { method: InjectMethod::RemoteDesktop });
+        out.forget();
+        assert!(!out.may_paste());
+        assert!(!Output::file_sink(&dir, None).with_ladder(&[]).may_paste());
     }
 
     #[test]

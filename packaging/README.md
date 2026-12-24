@@ -1,6 +1,12 @@
 # Packaging and releases
 
 `linux/` holds what the deb and rpm add to the app: the uinput rule, the script that applies it, and two desktop files.
+
+The rule gives `/dev/uinput` to the person signed in at the screen (`uaccess`), to nobody else, and to no group. It is how
+VoiceFlow pastes on GNOME and KDE. The price: any program that person runs can then send key presses to any window, which
+Wayland otherwise prevents. The package description says so, and the rule file says how to refuse. An AppImage installs no
+rule; it asks GNOME or KDE for permission instead, or shows the command. `verify-linux.sh` refuses a wider rule.
+
 `voiceflow.desktop` is the launcher entry. `io.github.infiniv.VoiceFlow.desktop` is hidden; the desktop portal looks for a
 file with that name before it accepts our hotkey. Neither starts VoiceFlow at login: the app does that when asked.
 

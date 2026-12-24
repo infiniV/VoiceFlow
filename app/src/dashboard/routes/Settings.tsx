@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Link, useLocation } from "react-router";
-import { commands } from "@/lib/bindings";
+import { commands, events } from "@/lib/bindings";
 import type { EngineInfo, OverlayPosition, Retention, Settings_Deserialize, Settings_Serialize, Theme } from "@/lib/bindings";
 import { bytes, chordLabel, plural } from "@/lib/format";
 import { getPath, setPath } from "@/lib/merge";
 import { errorMessage } from "@/lib/platform";
 import { ChordInput } from "@/dashboard/components/ChordInput";
 import { Action, Button, Input, Keys, Option, Select, Switch, useToast } from "@/dashboard/components/ui";
-import { useLoad } from "@/dashboard/hooks";
+import { useEvent, useLoad } from "@/dashboard/hooks";
 import { useSettings } from "@/dashboard/settings";
 import { useV1 } from "@/dashboard/v1";
 import { fields, groups, matches, rows } from "@/dashboard/routes/settingsFields";
@@ -70,6 +70,7 @@ function Page({ settings: s, save }: { settings: Settings_Serialize; save: (p: S
   const models = useLoad(() => commands.listModels());
   const engine = useLoad(() => commands.engineInfo());
   const report = useLoad(() => commands.getCapabilities());
+  useEvent(events.capabilitiesEvent, (r) => report.setData(r));
   const v1 = useV1();
 
   useEffect(() => {
@@ -93,6 +94,8 @@ function Page({ settings: s, save }: { settings: Settings_Serialize; save: (p: S
   const { hold, toggle } = s.hotkeys;
   const { setKey, setTalk } = useKeys(s, save, report.reload);
   const step = report.data?.rows.find((r) => r.capability === "hotkey" && r.state !== "Ok" && r.fix);
+
+  const paste = report.data?.rows.find((r) => r.capability === "paste" && r.state === "Missing");
 
   const setRetention = async (value: Retention) => {
     setShorter(null);
@@ -292,6 +295,11 @@ function Page({ settings: s, save }: { settings: Settings_Serialize; save: (p: S
           if (e.key === "Escape") setQuery("");
         }}
       />
+      {!searching && paste && (
+        <p className="small mt-6">
+          {paste.why} <Link to="/settings/computer">See what to do</Link>
+        </p>
+      )}
       {searching && !rows.some(shown) && (
         <p role="status" className="soft mt-8">
           No setting matches “{query.trim()}”.

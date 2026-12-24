@@ -312,10 +312,20 @@ describe("setup, step 3 passes only on the user's own voice", () => {
     expect(passed()).not.toBeInTheDocument();
   });
 
+  it("offers to ask the desktop before the first dictation", async () => {
+    const { calls } = open(2, { override: { getCapabilities: () => desktopFixture("asks") } });
+    await tryIt();
+    expect(await screen.findByText(/GNOME has to agree once/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Allow pasting" }));
+    await waitFor(() => expect(callsOf(calls, "allowPaste")).toHaveLength(1));
+    expect(await screen.findByText(/VoiceFlow can paste now/)).toBeInTheDocument();
+  });
+
   it("shows the words and says so when this desktop can only copy", async () => {
     open(2, { override: { getCapabilities: () => desktopFixture("copy") } });
     await tryIt();
     expect(await screen.findByText(/can't press the paste keys here/)).toBeInTheDocument();
+    expect(screen.getByText("sudo udevadm control --reload")).toBeInTheDocument();
     await dictate(SAID, notPasted("VoiceFlow could not press the paste keys."));
     expect(passed()).toBeInTheDocument();
     expect(box()).toHaveValue(SAID);

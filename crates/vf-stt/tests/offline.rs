@@ -49,7 +49,8 @@ async fn a_download_obeys_the_offline_switch() {
 
     vf_net::set_offline(true);
     let (tx, mut rx) = mpsc::channel(8);
-    let e = d.download(&spec, tx).await.unwrap_err();
+    let tried = tokio::time::timeout(Duration::from_secs(20), d.download(&spec, tx)).await.expect("it connected");
+    let e = tried.unwrap_err();
     assert!(matches!(e.downcast_ref(), Some(vf_net::Error::Offline)), "{e:#}");
     assert!(matches!(rx.recv().await, Some(ModelStatus::Failed { .. })));
     assert_eq!(connections.load(Ordering::SeqCst), 0);

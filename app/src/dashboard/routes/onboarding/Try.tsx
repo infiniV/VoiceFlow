@@ -174,7 +174,12 @@ export function Try({ settings, save, heard, modelReady, onPassed, onDone, onBac
             </p>
           )}
           {!passed && tapOnly && key?.state === "Degraded" && <p className="small soft">{key.why}</p>}
-          {!passed && paste?.state === "Missing" && <p className="small soft">{paste.why}</p>}
+          {!passed && paste?.state === "Missing" && (
+            <div className="grid gap-2">
+              <p className="small soft">{paste.why}</p>
+              <LetItPaste paste={paste} />
+            </div>
+          )}
           {!passed && hint && !take.key && <p className="small">Nothing happens when you press it? Another program may use this key. Pick another one.</p>}
         </div>
       )}
@@ -263,14 +268,7 @@ function NotPasted({ how, why, paste }: { how: keyof typeof NOT_PASTED; why?: st
     return (
       <div className="note">
         <p>{paste.why} In most apps that is Ctrl V, in most terminals Ctrl Shift V.</p>
-        {paste.fix && (
-          <details>
-            <summary className="act">Let it paste by itself</summary>
-            <div className="mt-3">
-              <Fix fix={paste.fix} />
-            </div>
-          </details>
-        )}
+        <LetItPaste paste={paste} />
       </div>
     );
   }
@@ -280,5 +278,19 @@ function NotPasted({ how, why, paste }: { how: keyof typeof NOT_PASTED; why?: st
         {NOT_PASTED[how]} {why && `${why} `}Dictate once more into the box to see that pasting works here.
       </p>
     </div>
+  );
+}
+
+/** A button to press is shown. A command to run stays folded: dictation works without it. */
+function LetItPaste({ paste: { fix } }: { paste: CheckRow_Serialize }) {
+  if (!fix) return null;
+  if (fix.Allow) return <Fix fix={fix} />;
+  return (
+    <details>
+      <summary className="act">Let it paste by itself</summary>
+      <div className="mt-3">
+        <Fix fix={fix} />
+      </div>
+    </details>
   );
 }

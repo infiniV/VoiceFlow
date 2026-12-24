@@ -202,7 +202,20 @@ call provider_test '{"id":"fake-bad"}' >/dev/null
 call panic "{\"text\":\"$SAID caf\\u00e9\"}" >/dev/null
 is no_crash_is_told_at_the_first_run "$(call crashed_before | tr -d ' ')" '{"ok":false}'
 stop marked
+# From here on the desktop is a GNOME that has to agree to a paste. Its token, as an earlier run would have kept it.
+python3 -I - "$D/voiceflow.db" "token-$MARK" <<'PY'
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('paste_token', ?)", sys.argv[2:])
+db.commit()
+PY
+token() { python3 -I -c 'import sqlite3,sys; print(*[v for (v,) in sqlite3.connect(sys.argv[1]).execute("SELECT value FROM meta WHERE key = ?", ["paste_token"])])' "$D/voiceflow.db"; }
+pasting() { call get_capabilities | py 'print(next(r["state"] for r in d["ok"]["rows"] if r["capability"] == "paste"))'; }
+export VOICEFLOW_FACTS='{"session_type":"wayland","wayland_display":true,"desktop":"GNOME","portal":{"running":true,"remote_desktop":7}}'
 start watched
+unset VOICEFLOW_FACTS
+call allow_paste >/dev/null
+is pasting_was_allowed "$(pasting) $(token)" "Ok token-$MARK"
 is the_next_start_tells_of_the_crash "$(call crashed_before | tr -d ' ')" '{"ok":true}'
 is a_report_is_read_first "$(call report_save "{\"path\":\"$res/early.txt\"}" | code) $(ls "$res/early.txt" 2>/dev/null)" "not_shown "
 call report_text | py 'sys.stdout.write(d["ok"])' >"$res/shown.txt"
@@ -232,6 +245,7 @@ is outside_is_untouched "$(cat "$work/outside/mine.wav")" mine
 counts() { { call history_list '{"query":{"search":null,"offset":0,"limit":0}}'; call dictionary_list; call recordings_list; call providers_list; } |
   python3 -I -c 'import json,sys; h,w,m,p=[json.loads(l)["ok"] for l in sys.stdin]; print(h["total"], len(w), len(m), sum(x["has_key"] for x in p), sum(not x["preset"] for x in p))'; }
 is history_words_meetings_keys_services_are_gone "$(counts)" "0 0 0 0 0"
+is the_permission_to_paste_is_gone "$(pasting) $(token)" "Missing "
 is settings_are_as_on_the_first_start "$(call get_settings)" "$FRESH"
 rest() { (cd "$D" && find . \( -path ./e2e -o -path ./webview -o -path ./models \) -prune -o ! -type d -print | grep -vxE './voiceflow\.db(-wal|-shm)?|./logs/(voiceflow|speech)\.log' | sort | tr '\n' ' '); }
 is no_file_is_left "$(rest)" ""

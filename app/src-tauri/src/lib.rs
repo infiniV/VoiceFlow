@@ -32,6 +32,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             get_settings,
             set_settings,
             get_capabilities,
+            allow_paste,
             engine_info,
             get_paths,
             notices,

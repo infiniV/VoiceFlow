@@ -150,6 +150,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.4",
  "serde",
+ "serde_repr",
  "tokio",
  "zbus 6.8.0",
 ]
@@ -6039,9 +6040,13 @@ version = "2.0.0"
 dependencies = [
  "anyhow",
  "arboard",
+ "ashpd",
  "evdev",
+ "futures-util",
+ "libc",
  "log",
  "rustix",
+ "serde",
  "serde_json",
  "tokio",
  "unicode-segmentation",
@@ -6052,6 +6057,7 @@ dependencies = [
  "wayland-server",
  "windows-sys 0.61.2",
  "x11rb",
+ "zbus 6.8.0",
 ]
 
 [[package]]

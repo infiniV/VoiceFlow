@@ -272,3 +272,18 @@ Notes on U19:
 - Names go in after Rewrite with AI, so that service never gets a file name from the project.
 - A listing over 1.5 s, 50,000 files or 8 MiB is dropped and that project is left alone for 10 minutes. One slow start of a cold disk has the same effect.
 - Not built: folder paths without a file, names said without an ending, code symbols.
+
+| Unit | Commit | Verdict | Evidence |
+|---|---|---|---|
+| U17 GNOME and KDE paste | merge: v2n-u17-gnome-kde | VERIFIED headless against a fake device file, a fake portal and a fake compositor; real GNOME, KDE, `/dev/uinput`, the real portal and an X11 session NOT VERIFIED (`LAPTOP-CHECKS.md`) | deb and rpm paste through a virtual keyboard with four keys that exists only around a paste. An AppImage pastes through the desktop's RemoteDesktop portal after one yes. Every method the app offers has a built injector, over all desktops, sessions and packages (`paste_methods.rs`). The app's own paste keys never count as the talk key, on any route. `scripts/check.sh` exit 0, `scripts/agent-e2e.sh` 147 PASS, `test_release.py` all passed. The merge has the same tree. |
+
+Notes on U17:
+- With no way to paste, the app says so before the first dictation, gives one thing to do, and leaves the text on the clipboard.
+- Key positions come from the user's own layout. When two layouts disagree and the desktop does not say which is on, nothing is pressed.
+- KDE names the window in front. GNOME does so only for GTK apps, so in browsers and many terminals there is no "you moved" check. The app says "Sent".
+- With a talk key made of the paste keys, the app's own paste could start a new take. Fixed on every route.
+- U12's key could stay "taken" when Hyprland read its settings again at the wrong moment. Fixed, with a test that failed 8 of 8.
+- Wayland does not show which other keys are down. A Super or Alt held after the talk key can still mix with the paste.
+- `voiceflow doctor` can't see a portal permission that was given. "Erase everything" does not remove it yet; goes with U18. The KWin script stays loaded until logout.
+- X11 no longer claims a pill that nobody built.
+- After a delete, the keyboard focus was sometimes lost: it went to a row that was about to move. Found through a test that failed 1 run in 16. Fixed on `v2n-focus-fix`, with a test that fails every time without it.

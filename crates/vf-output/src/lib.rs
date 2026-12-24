@@ -17,10 +17,10 @@ mod windows;
 
 use std::sync::Arc;
 
-use vf_core::{AppId, Capabilities, Delivery, PasteChord, Result};
+use vf_core::{AppId, Capabilities, Delivery, InjectMethod, PasteChord, Result};
 
 use pipeline::{ClipboardSink, Desktop, Injector, Pipeline};
-pub use pipeline::{HANDS_WAIT, ModifierProbe};
+pub use pipeline::{HANDS_WAIT, KeysNotice, ModifierProbe};
 
 /// A window text can be pasted into.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +40,33 @@ impl Window {
     }
 }
 
+/// Where the desktop's permission to paste is kept between runs: a token, which each use replaces.
+pub trait PasteMemory: Send + Sync {
+    fn token(&self) -> Option<String>;
+    /// `None`: the permission is gone.
+    fn keep(&self, token: Option<&str>);
+}
+
+/// Keeps nothing. For tests, examples, and desktops that need no permission.
+pub struct Forgets;
+
+impl PasteMemory for Forgets {
+    fn token(&self) -> Option<String> {
+        None
+    }
+    fn keep(&self, _: Option<&str>) {}
+}
+
+/// Whether this build can press the paste keys by `method`. What is not built must never be offered.
+pub fn built(method: InjectMethod) -> bool {
+    #[cfg(target_os = "linux")]
+    return linux::built(method);
+    #[cfg(target_os = "macos")]
+    return method == InjectMethod::MacCgEvent;
+    #[cfg(target_os = "windows")]
+    return method == InjectMethod::WinSendInput;
+}
+
 #[derive(Clone)]
 pub struct Output {
     inner: Pipeline,
@@ -48,10 +75,10 @@ pub struct Output {
 }
 
 impl Output {
-    pub fn new(caps: &Capabilities) -> Output {
-        let (clipboard, desktop, injectors) = platform_parts(caps);
+    pub fn new(caps: &Capabilities, memory: Arc<dyn PasteMemory>) -> Output {
+        let (clipboard, desktop, injectors) = platform_parts(caps, memory);
         Output {
-            inner: Pipeline { clipboard, desktop, injectors, probe: None },
+            inner: Pipeline { clipboard, desktop, injectors, probe: None, notice: None },
             #[cfg(feature = "file-sink")]
             desk: None,
         }
@@ -68,9 +95,21 @@ impl Output {
                 desktop: desk.clone(),
                 injectors: vec![desk.clone()],
                 probe: None,
+                notice: None,
             },
             desk: Some(desk),
         }
+    }
+
+    /// `file-sink` only: the desktop in memory takes keys by `methods` and by nothing else, as a real one would. One the
+    /// user has to agree to starts without permission, and [`Output::ask_to_paste`] gives it.
+    #[cfg(feature = "file-sink")]
+    pub fn with_ladder(mut self, methods: &[InjectMethod]) -> Output {
+        if let Some(desk) = &self.desk {
+            let step = |&m: &InjectMethod| Arc::new(desk::Step::new(desk.clone(), m)) as Arc<dyn Injector>;
+            self.inner.injectors = methods.iter().map(step).collect();
+        }
+        self
     }
 
     /// The desktop behind [`Output::file_sink`].
@@ -85,9 +124,44 @@ impl Output {
         self
     }
 
+    /// Tells whoever listens for the hotkey which keys are the app's own.
+    pub fn with_keys_notice(mut self, notice: KeysNotice) -> Output {
+        self.inner.notice = Some(notice);
+        self
+    }
+
     /// The injector methods in ladder order.
-    pub fn ladder(&self) -> Vec<vf_core::InjectMethod> {
+    pub fn ladder(&self) -> Vec<InjectMethod> {
         self.inner.injectors.iter().map(|i| i.method()).collect()
+    }
+
+    /// Whether a paste can work now. False while the user has not agreed to the only way there is, or while nothing
+    /// says which of the user's layouts is on.
+    pub fn may_paste(&self) -> bool {
+        self.inner.injectors.iter().any(|i| i.allowed() && i.knows_the_keys())
+    }
+
+    /// Has the desktop ask the user whether VoiceFlow may paste, and waits for the answer. Only for a click on a button
+    /// that says so.
+    pub async fn ask_to_paste(&self) -> Result<bool> {
+        let injectors = self.inner.injectors.clone();
+        tokio::task::spawn_blocking(move || match injectors.iter().find(|i| !i.allowed()) {
+            Some(injector) => injector.ask(),
+            None => Ok(!injectors.is_empty()),
+        })
+        .await?
+    }
+
+    /// Gives the permission back, for "Erase everything". The kept token is the caller's to delete, after this: from here
+    /// on nothing puts one back until the user is asked again.
+    pub fn forget(&self) {
+        self.inner.injectors.iter().for_each(|i| i.forget());
+    }
+
+    /// Starts what a paste needs time for, while the text is still being made. An error can wait for the paste.
+    pub fn get_ready(&self) {
+        let inner = self.inner.clone();
+        std::thread::spawn(move || drop(inner.get_ready()));
     }
 
     /// The window that has the focus; `None` when none has, or the desktop does not say.
@@ -130,17 +204,17 @@ pub fn resolve_chord(settings: &vf_core::Output, app: Option<&AppId>) -> PasteCh
 type Parts = (Arc<dyn ClipboardSink>, Arc<dyn Desktop>, Vec<Arc<dyn Injector>>);
 
 #[cfg(target_os = "linux")]
-fn platform_parts(caps: &Capabilities) -> Parts {
-    linux::parts(caps)
+fn platform_parts(caps: &Capabilities, memory: Arc<dyn PasteMemory>) -> Parts {
+    linux::parts(caps, memory)
 }
 
 #[cfg(target_os = "macos")]
-fn platform_parts(_caps: &Capabilities) -> Parts {
+fn platform_parts(_caps: &Capabilities, _memory: Arc<dyn PasteMemory>) -> Parts {
     (Arc::new(arboard_clip::ArboardClipboard::new()), Arc::new(macos::Mac), vec![Arc::new(macos::CgEventInjector)])
 }
 
 #[cfg(target_os = "windows")]
-fn platform_parts(_caps: &Capabilities) -> Parts {
+fn platform_parts(_caps: &Capabilities, _memory: Arc<dyn PasteMemory>) -> Parts {
     (
         Arc::new(arboard_clip::ArboardClipboard::new()),
         Arc::new(windows::Win),
