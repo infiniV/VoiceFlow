@@ -1,0 +1,27 @@
+import { describe, expect, it } from "vitest";
+import { act, fireEvent, screen, within } from "@testing-library/react";
+import { events } from "@/lib/bindings";
+import { callsOf, renderRoute } from "@/test/render";
+
+describe("Models", () => {
+  it("renders the catalog with statuses", async () => {
+    renderRoute("/models");
+    expect(await screen.findByText("Parakeet TDT 0.6B v3")).toBeInTheDocument();
+    expect(screen.getByText("In use")).toBeInTheDocument();
+    expect(screen.getByText(/checksum mismatch/)).toBeInTheDocument();
+    expect(screen.getByRole("progressbar", { name: /Whisper Large v3 Turbo/ })).toBeInTheDocument();
+  });
+
+  it("downloads a model and follows model events", async () => {
+    const { calls } = renderRoute("/models");
+    const row = await screen.findByTestId("model-whisper-base-en");
+    fireEvent.click(within(row).getByRole("button", { name: /Download/ }));
+    await act(async () => {
+      await events.modelEvent.emit({ id: "whisper-base-en", status: { Downloading: { done: 74_000_000, total: 148_000_000, bps: 20_000_000 } } });
+    });
+    expect(callsOf(calls, "downloadModel")[0].args).toEqual({ id: "whisper-base-en" });
+    const bar = await within(row).findByRole("progressbar");
+    expect(bar).toHaveAttribute("aria-valuenow", "50");
+    expect(within(row).getByText(/50%/)).toBeInTheDocument();
+  });
+});

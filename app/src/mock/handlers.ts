@@ -1,0 +1,333 @@
+import { events } from "@/lib/bindings";
+import { deepMerge } from "@/lib/merge";
+import type {
+  DictionaryEntry_Serialize,
+  MockCommandHandlers,
+  ModelRow_Serialize,
+  Recording_Serialize,
+  Settings_Serialize,
+} from "@/lib/bindings";
+import {
+  capabilitiesFixture,
+  devicesFixture,
+  dictionaryFixture,
+  historyFixture,
+  metricsFixture,
+  modelsFixture,
+  pathsFixture,
+  providersFixture,
+  recordingsFixture,
+  segmentsFixture,
+  settingsFixture,
+  statsFixture,
+} from "@/mock/fixtures";
+
+function similar(a: string, b: string): boolean {
+  return a.toLowerCase().replace(/[^a-z]/g, "") === b.toLowerCase().replace(/[^a-z]/g, "");
+}
+
+export function learnFromEdit(before: string, after: string, nextId: () => number): DictionaryEntry_Serialize[] {
+  const a = before.split(/\s+/);
+  const b = after.split(/\s+/);
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  let j = 0;
+  while (j < a.length - i && j < b.length - i && a[a.length - 1 - j] === b[b.length - 1 - j]) j++;
+  const heard = a.slice(i, a.length - j).join(" ").replace(/[.,!?]$/, "");
+  const term = b.slice(i, b.length - j).join(" ").replace(/[.,!?]$/, "");
+  if (!heard || !term || heard === term || term.split(" ").length > 3) return [];
+  return [
+    {
+      id: nextId(),
+      term,
+      heard_as: [heard],
+      kind: "Replacement",
+      expansion: null,
+      apps: [],
+      source: "HistoryEdit",
+      status: similar(heard, term) ? "Active" : "Candidate",
+      stt_bias: true,
+      case_sensitive: false,
+      hits: 1,
+      misses: 0,
+      created_at: new Date().toISOString(),
+      last_used_at: null,
+    },
+  ];
+}
+
+export type MockOptions = { live?: boolean; onboarded?: boolean };
+
+export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandHandlers> {
+  const live = opts.live ?? false;
+  let settings: Settings_Serialize = settingsFixture();
+  if (opts.onboarded === false) settings.general.onboarding_done = false;
+  let history = historyFixture();
+  let dictionary = dictionaryFixture();
+  let models: ModelRow_Serialize[] = modelsFixture();
+  let providers = providersFixture();
+  let recordings: Recording_Serialize[] = recordingsFixture();
+  let seq = 100;
+  const nextId = () => ++seq;
+  let meeting: { id: number; started: number; pausedAt: number | null; pausedMs: number; timer?: ReturnType<typeof setInterval> } | null = null;
+  let micTimer: ReturnType<typeof setInterval> | undefined;
+  const downloads = new Map<string, ReturnType<typeof setInterval>>();
+
+  const setStatus = (id: string, status: ModelRow_Serialize["status"]) => {
+    models = models.map((m) => (m.spec.id === id ? { ...m, status } : m));
+    void events.modelEvent.emit({ id, status });
+  };
+
+  const startDownload = (id: string) => {
+    const row = models.find((m) => m.spec.id === id);
+    if (!row) throw { code: "not_found", message: `No model ${id}` };
+    const total = row.spec.bytes;
+    let done = typeof row.status === "object" && row.status.Downloading ? row.status.Downloading.done : 0;
+    setStatus(id, { Downloading: { done, total, bps: 0 } });
+    if (!live) return;
+    clearInterval(downloads.get(id));
+    downloads.set(
+      id,
+      setInterval(() => {
+        const bps = 22_000_000 + Math.random() * 6_000_000;
+        done = Math.min(total, done + bps / 10);
+        if (done >= total) {
+          clearInterval(downloads.get(id));
+          downloads.delete(id);
+          setStatus(id, "Ready");
+        } else {
+          setStatus(id, { Downloading: { done, total, bps } });
+        }
+      }, 100),
+    );
+  };
+
+  if (live) {
+    for (const m of models) if (typeof m.status === "object" && "Downloading" in m.status) setTimeout(() => startDownload(m.spec.id), 50);
+  }
+
+  const meetingElapsed = () => {
+    if (!meeting) return 0;
+    const now = meeting.pausedAt ?? Date.now();
+    return now - meeting.started - meeting.pausedMs;
+  };
+
+  return {
+    getSettings: () => settings,
+    setSettings: ({ settings: next }) => {
+      settings = deepMerge(settings, next);
+      return settings;
+    },
+    getCapabilities: () => capabilitiesFixture(),
+    getPaths: () => pathsFixture(),
+    resetAll: ({ confirm }) => {
+      if (confirm !== "RESET") throw { code: "confirm", message: "Type RESET to confirm" };
+      settings = settingsFixture();
+      settings.general.onboarding_done = false;
+      return null;
+    },
+    dictationStart: () => null,
+    dictationStop: () => null,
+    dictationCancel: () => null,
+    pasteLast: () => null,
+    listDevices: () => devicesFixture().filter((d) => d.kind === "Mic"),
+    micTest: ({ on }) => {
+      clearInterval(micTimer);
+      if (on && live) {
+        let t = 0;
+        micTimer = setInterval(() => {
+          t += 1;
+          void events.levelEvent.emit({ rms: Math.abs(Math.sin(t / 4)) * 0.6 + Math.random() * 0.2 });
+        }, 33);
+      }
+      return null;
+    },
+    listModels: () => models,
+    downloadModel: ({ id }) => {
+      startDownload(id);
+      return null;
+    },
+    cancelDownload: ({ id }) => {
+      clearInterval(downloads.get(id));
+      downloads.delete(id);
+      setStatus(id, "Missing");
+      return null;
+    },
+    deleteModel: ({ id }) => {
+      setStatus(id, "Missing");
+      return null;
+    },
+    selectModel: ({ id }) => {
+      models = models.map((m) => ({ ...m, selected: m.spec.id === id }));
+      settings = { ...settings, stt: { ...settings.stt, model: id } };
+      return null;
+    },
+    importModelFile: ({ path }) => {
+      const name = path.split("/").pop() ?? path;
+      const row: ModelRow_Serialize = {
+        spec: { ...modelsFixture()[1].spec, id: name.replace(/\.\w+$/, ""), name: `Imported: ${name}`, file: name, url: `file://${path}`, role: "Aux" },
+        status: "Ready",
+        selected: false,
+      };
+      models = [...models, row];
+      return row;
+    },
+    historyList: ({ query }) => {
+      const q = query.search?.toLowerCase().trim();
+      const hits = q ? history.filter((h) => (h.fin ?? h.pasted).toLowerCase().includes(q)) : history;
+      return { items: hits.slice(query.offset, query.offset + query.limit), total: hits.length };
+    },
+    historyEdit: ({ id, fin }) => {
+      const rec = history.find((h) => h.id === id);
+      if (!rec) throw { code: "not_found", message: "No such dictation" };
+      history = history.map((h) => (h.id === id ? { ...h, fin } : h));
+      const learned = learnFromEdit(rec.fin ?? rec.pasted, fin, nextId);
+      dictionary = [...dictionary, ...learned];
+      return learned;
+    },
+    historyDelete: ({ id }) => {
+      history = history.filter((h) => h.id !== id);
+      return null;
+    },
+    stats: () => statsFixture(),
+    learningMetrics: () => ({ ...metricsFixture(), candidates: dictionary.filter((d) => d.status === "Candidate").length, active_rules: dictionary.filter((d) => d.status === "Active").length }),
+    dictionaryList: () => dictionary,
+    dictionaryUpsert: ({ entry }) => {
+      const saved: DictionaryEntry_Serialize = {
+        expansion: null,
+        last_used_at: null,
+        ...entry,
+        id: entry.id > 0 ? entry.id : nextId(),
+      };
+      dictionary = dictionary.some((d) => d.id === saved.id) ? dictionary.map((d) => (d.id === saved.id ? saved : d)) : [...dictionary, saved];
+      return saved;
+    },
+    dictionarySetStatus: ({ id, status }) => {
+      dictionary = dictionary.map((d) => (d.id === id ? { ...d, status } : d));
+      return null;
+    },
+    dictionaryDelete: ({ id }) => {
+      dictionary = dictionary.filter((d) => d.id !== id);
+      return null;
+    },
+    providersList: () => providers,
+    providerUpsert: ({ provider, apiKey }) => {
+      const row = { provider: { default_model: null, ...provider }, has_key: Boolean(apiKey), preset: false };
+      providers = providers.some((p) => p.provider.id === provider.id)
+        ? providers.map((p) => (p.provider.id === provider.id ? { ...row, has_key: row.has_key || p.has_key, preset: p.preset } : p))
+        : [...providers, row];
+      return null;
+    },
+    providerDelete: ({ id }) => {
+      providers = providers.filter((p) => p.provider.id !== id);
+      return null;
+    },
+    providerTest: () => 182,
+    providerModels: ({ id }) => (id === "ollama" ? ["qwen3:4b", "llama3.2:3b"] : ["gpt-5-mini", "gpt-5"]),
+    meetingSources: () => devicesFixture(),
+    meetingStart: ({ mic, loopback }) => {
+      const id = nextId();
+      meeting = { id, started: Date.now(), pausedAt: null, pausedMs: 0 };
+      if (live) {
+        let t = 0;
+        meeting.timer = setInterval(() => {
+          if (!meeting) return;
+          t += 1;
+          const paused = meeting.pausedAt !== null;
+          void events.meetingEvent.emit({
+            id,
+            state: paused ? "Paused" : "Recording",
+            elapsed_ms: meetingElapsed(),
+            level_l: mic === null || paused ? null : 0.25 + Math.abs(Math.sin(t / 3)) * 0.5,
+            level_r: loopback === null || paused ? null : 0.15 + Math.abs(Math.cos(t / 5)) * 0.55,
+          });
+        }, 100);
+      }
+      return id;
+    },
+    meetingPause: () => {
+      if (meeting && meeting.pausedAt === null) meeting.pausedAt = Date.now();
+      return null;
+    },
+    meetingResume: () => {
+      if (meeting && meeting.pausedAt !== null) {
+        meeting.pausedMs += Date.now() - meeting.pausedAt;
+        meeting.pausedAt = null;
+      }
+      return null;
+    },
+    meetingStop: () => {
+      if (!meeting) throw { code: "not_recording", message: "No meeting in progress" };
+      clearInterval(meeting.timer);
+      const now = new Date().toISOString();
+      const rec: Recording_Serialize = {
+        id: meeting.id,
+        title: null,
+        audio_path: `${pathsFixture().recordings}/${meeting.id}.wav`,
+        duration_ms: meetingElapsed(),
+        channels: 2,
+        sources: ["Mic", "Loopback"],
+        state: "Finished",
+        transcript: settings.meetings.auto_transcribe ? "Queued" : "Idle",
+        summary: "Idle",
+        summary_text: null,
+        notes: null,
+        created_at: now,
+        updated_at: now,
+        imported_from_v1: false,
+      };
+      recordings = [rec, ...recordings];
+      meeting = null;
+      return rec;
+    },
+    recordingsList: () => recordings,
+    recordingGet: ({ id }) => {
+      const recording = recordings.find((r) => r.id === id);
+      if (!recording) throw { code: "not_found", message: "No such recording" };
+      return { recording, segments: recording.transcript === "Done" ? segmentsFixture() : [] };
+    },
+    recordingUpdate: ({ id, title, notes }) => {
+      recordings = recordings.map((r) => (r.id === id ? { ...r, title: title ?? r.title, notes: notes ?? r.notes } : r));
+      return recordings.find((r) => r.id === id)!;
+    },
+    recordingDelete: ({ id }) => {
+      recordings = recordings.filter((r) => r.id !== id);
+      return null;
+    },
+    recordingTranscribe: ({ id }) => {
+      recordings = recordings.map((r) => (r.id === id ? { ...r, transcript: "Queued" } : r));
+      void events.jobEvent.emit({ id, kind: "Transcribe", state: "Queued" });
+      if (live) {
+        let p = 0;
+        const timer = setInterval(() => {
+          p += 0.2;
+          const state = p >= 1 ? ("Done" as const) : { Running: { progress: p } };
+          recordings = recordings.map((r) => (r.id === id ? { ...r, transcript: state } : r));
+          void events.jobEvent.emit({ id, kind: "Transcribe", state });
+          if (p >= 1) clearInterval(timer);
+        }, 500);
+      }
+      return null;
+    },
+    recordingSummarize: ({ id }) => {
+      const text = "## Summary\n- The team agreed to ship on the 30th.\n- Release notes are due Monday.";
+      recordings = recordings.map((r) => (r.id === id ? { ...r, summary: "Done", summary_text: text } : r));
+      void events.jobEvent.emit({ id, kind: "Summarize", state: "Done" });
+      return null;
+    },
+    recordingCancelJob: ({ id }) => {
+      recordings = recordings.map((r) => (r.id === id ? { ...r, transcript: "Idle" } : r));
+      void events.jobEvent.emit({ id, kind: "Transcribe", state: "Idle" });
+      return null;
+    },
+    recordingExport: ({ id, format }) => `${pathsFixture().exports}/recording-${id}.${format.toLowerCase()}`,
+    recordingImport: ({ path }) => {
+      const now = new Date().toISOString();
+      const rec: Recording_Serialize = { ...recordingsFixture()[2], id: nextId(), title: path.split("/").pop() ?? null, audio_path: path, imported_from_v1: false, created_at: now, updated_at: now };
+      recordings = [rec, ...recordings];
+      return rec;
+    },
+    openDashboard: () => null,
+    quit: () => null,
+  };
+}

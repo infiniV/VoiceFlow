@@ -1,0 +1,79 @@
+import type { Chord, Delivery, JobState, Key, ModelStatus } from "@/lib/bindings";
+
+export function words(text: string): number {
+  const t = text.trim();
+  return t ? t.split(/\s+/).length : 0;
+}
+
+export function bytes(n: number): string {
+  if (n >= 1e9) return `${(n / 1e9).toFixed(1)} GB`;
+  if (n >= 1e6) return `${Math.round(n / 1e6)} MB`;
+  if (n >= 1e3) return `${Math.round(n / 1e3)} KB`;
+  return `${n} B`;
+}
+
+export function clock(ms: number, withHours = false): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  const mm = String(m).padStart(2, "0");
+  const ss = String(sec).padStart(2, "0");
+  return h > 0 || withHours ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+export function timeOfDay(iso: string): string {
+  return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
+export function dayLabel(iso: string, now = new Date()): string {
+  const d = new Date(iso);
+  const start = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((start(now) - start(d)) / 86400000);
+  if (diff === 0) return "Today";
+  if (diff === 1) return "Yesterday";
+  return d.toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" });
+}
+
+export function keyLabel(key: Key): string {
+  if (typeof key === "string") return key === "Super" ? "Super" : key;
+  if (key.F !== undefined) return `F${key.F}`;
+  if (key.Char !== undefined) return key.Char.toUpperCase();
+  return key.Named ?? "?";
+}
+
+export function chordLabel(chord: Chord | null | undefined): string {
+  return chord && chord.length ? chord.map(keyLabel).join("+") : "Not set";
+}
+
+export function deliveryLabel(d: Delivery): string {
+  if ("Pasted" in d) return "pasted";
+  if ("Typed" in d) return "typed";
+  return "copied";
+}
+
+export function jobLabel(s: JobState): string {
+  if (typeof s === "string") return s.toLowerCase();
+  if (s.Running) return s.Running.progress == null ? "running" : `${Math.round(s.Running.progress * 100)}%`;
+  return "failed";
+}
+
+export function modelStatusLabel(s: ModelStatus): string {
+  if (typeof s === "string") return s.toLowerCase();
+  if ("Downloading" in s) return "downloading";
+  return "failed";
+}
+
+export function percent(done: number, total: number): number {
+  return total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+}
+
+export function rate(bps: number): string {
+  return `${bytes(bps)}/s`;
+}
+
+export function eta(done: number, total: number, bps: number): string {
+  if (bps <= 0 || total <= done) return "";
+  const s = Math.round((total - done) / bps);
+  return s >= 60 ? `${Math.round(s / 60)} min left` : `${s}s left`;
+}
