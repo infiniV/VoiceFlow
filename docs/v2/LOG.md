@@ -131,3 +131,15 @@ Notes on U3:
 - A hung speech worker is replaced only after up to 120 s. U15 shortens this.
 - A really full disk was not tested. No space is reserved for it.
 - "Today" is counted in one place, `Store::stats`, on the local day and only for takes with text.
+
+| Unit | Commit | Verdict | Evidence |
+|---|---|---|---|
+| U8 pill, U22 aurora | merge: v2n-u8-pill | VERIFIED headless; Hyprland, WebKitGTK, tray, real microphone and paste NOT VERIFIED (`LAPTOP-CHECKS.md`) | `scripts/pill-check.mjs`: 20 states, 190 greyscale pairs, the closest differs in 1.7% of pixels (limit 1%); on the old pill transcribing and pasting were the same picture. A page loaded mid-take shows the take. agent-e2e `pill.*` PASS for 8 outcomes. Light under 5% of a core in headless Chromium. `scripts/check.sh` exit 0 and `scripts/agent-e2e.sh` PASS. The merge has the same tree. |
+
+Notes on U8 and U22:
+- Rust owns what the pill shows (`pill.rs`). The page asks `pill_state` when it loads.
+- Long silence, the 30-minute limit, a lost microphone and a disk error are checked as pictures and in the mapping, not triggered in the running app.
+- "Couldn't paste" names Ctrl V, or the key set in Settings. Terminals often want Ctrl Shift V; U7 knows the window and should name the right key.
+- "No text came back" names no retry key until U10 gives the fix key a page that can retry. The wording is built.
+- Nothing rebuilds the overlay window if its web process dies.
+- `scripts/check.sh` runs the pill check on Linux, so CI needs a Chromium there.

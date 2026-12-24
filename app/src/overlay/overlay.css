@@ -1,15 +1,5 @@
-@font-face {
-  font-family: "JetBrains Mono";
-  font-weight: 400;
-  font-display: block;
-  src: url("@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal.woff2") format("woff2");
-}
-@font-face {
-  font-family: "Inter";
-  font-weight: 500;
-  font-display: block;
-  src: url("@fontsource/inter/files/inter-latin-500-normal.woff2") format("woff2");
-}
+@import "../styles/fonts.css";
+@import "../styles/tokens.css";
 
 html,
 body,
@@ -29,28 +19,25 @@ body,
   -webkit-font-smoothing: antialiased;
 }
 
+/* A small window onto the night sky, the same on every desktop. It is opaque: a page cannot blur what is behind it. */
 .pill {
-  --ease: cubic-bezier(0.4, 0, 0.2, 1);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 30px;
+  position: relative;
   box-sizing: border-box;
-  padding: 5px 12px 5px 10px;
-  border-radius: 999px;
-  background: rgba(9, 9, 11, 0.78);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  color: #fafafa;
-  font: 500 12px/1 "Inter", system-ui, sans-serif;
+  min-width: 176px;
+  max-width: calc(100vw - 36px);
+  height: 40px;
+  border-radius: 20px;
+  overflow: hidden;
+  background: linear-gradient(var(--pill-top), var(--pill-low));
+  box-shadow: var(--pill-shadow);
+  color: var(--pill-ink);
+  font: 500 15px/1.3 var(--font);
+  white-space: nowrap;
   opacity: 0;
-  transform: translateY(4px) scale(0.94);
+  transform: translateY(4px) scale(0.96);
   transition:
-    opacity 220ms var(--ease),
-    transform 220ms var(--ease);
-  max-width: calc(100vw - 16px);
+    opacity var(--move) var(--out),
+    transform var(--move) var(--out);
 }
 .pill[data-shown="true"] {
   opacity: 1;
@@ -58,90 +45,195 @@ body,
 }
 .pill[data-leaving="true"] {
   opacity: 0;
-  transform: translateY(-2px) scale(0.96);
+  transform: translateY(-2px) scale(0.98);
 }
-
-.dot {
+/* The edge lies over the light, so the pill has one on any desktop. */
+.pill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--pill-edge);
+}
+.pill .body {
   position: relative;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #22c55e;
-  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  box-sizing: border-box;
+  height: 100%;
+  padding: 0 18px;
 }
-.pill[data-tone="rec"] .dot {
-  background: #f87171;
+.pill b {
+  font-weight: 500;
 }
-.pill[data-tone="busy"] .dot {
-  background: #60a5fa;
+.pill kbd {
+  display: inline-block;
+  padding: 2px 6px;
+  border: 1px solid var(--pill-key);
+  border-bottom-width: 2px;
+  border-radius: 7px;
+  font: 600 13px/1 var(--font);
 }
-.pill[data-tone="done"] .dot {
-  background: #4ade80;
-}
-.dot {
-  transition: background-color 260ms var(--ease);
-}
-.pill[data-state="failed"] .dot {
-  background: #f87171;
+.num {
+  font-variant-numeric: tabular-nums;
 }
 
-.label {
-  font: 400 10px/1 "JetBrains Mono", ui-monospace, monospace;
-  color: rgba(250, 250, 250, 0.55);
-  letter-spacing: 0.02em;
-  flex: none;
+/* recording: the voice, and the words it makes room for */
+.light {
+  position: absolute;
+  inset: 0 auto 0 0;
+  display: none;
+  width: 176px;
+  height: 40px;
 }
-.divider {
-  width: 1px;
-  height: 10px;
-  background: rgba(255, 255, 255, 0.14);
-  flex: none;
+.pill[data-state="recording"] .light {
+  display: block;
 }
-.aurora {
-  width: 64px;
-  height: 16px;
-  flex: none;
+.pill[data-state="recording"][data-words="true"] .light {
+  mask-image: linear-gradient(90deg, #000 88px, transparent 126px);
 }
-.text {
-  max-width: 260px;
+.pill[data-state="recording"][data-words="true"] .body {
+  justify-content: flex-end;
+  padding: 0 14px 0 132px;
+}
+.pill[data-state="recording"][data-words="false"] .body {
+  display: none;
+}
+
+/* writing it down: a line that draws itself, with the light at its tip. It repeats, so it never claims to be nearly done. */
+.line,
+.line::before,
+.line::after {
+  position: absolute;
+  height: 2px;
+  border-radius: 2px;
+}
+.line {
+  inset: 19px 18px auto;
+  background: var(--pill-line-dim);
+}
+.line::before {
+  content: "";
+  inset: 0;
+  background: var(--pill-line);
+  transform-origin: left;
+  animation: draw 1.5s ease-in-out infinite;
+}
+.line::after {
+  content: "";
+  top: -15px;
+  left: -26px;
+  width: 52px;
+  height: 32px;
+  background: radial-gradient(closest-side, var(--pill-tip), transparent);
+  animation: tip 1.5s ease-in-out infinite;
+}
+@keyframes draw {
+  0% {
+    transform: scaleX(0);
+  }
+  85%,
+  100% {
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes tip {
+  0% {
+    transform: none;
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  85% {
+    transform: translateX(140px);
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(140px);
+    opacity: 0;
+  }
+}
+
+/* sent, and the cards */
+.glow {
+  position: absolute;
+  inset: auto -10% -12px;
+  height: 46px;
+  background: radial-gradient(50% 100% at 50% 100%, var(--pill-warn), var(--pill-warn-dim) 48%, transparent);
+}
+.pill[data-state="sent"] .glow {
+  background: radial-gradient(50% 100% at 50% 100%, var(--pill-sent), var(--pill-sent-dim) 45%, transparent);
+}
+.tick {
+  box-sizing: border-box;
+  position: relative;
+  top: -2px;
+  width: 8.4px;
+  height: 14.4px;
+  border: solid var(--pill-ink);
+  border-width: 0 2.4px 2.4px 0;
+  transform: rotate(42deg);
+}
+.flat {
+  width: 34px;
+  height: 2px;
+  background: repeating-linear-gradient(90deg, var(--pill-ink) 0 5px, transparent 5px 9.6px);
+}
+.words {
+  position: relative;
+  min-width: 0;
+}
+.words b,
+.words > span {
+  display: block;
   overflow: hidden;
-  white-space: nowrap;
   text-overflow: ellipsis;
-  color: rgba(250, 250, 250, 0.92);
 }
-.text:empty,
-.text:empty + .hint {
+.words > span:empty {
   display: none;
 }
-.hint {
-  font: 400 10px/1 "JetBrains Mono", ui-monospace, monospace;
-  color: rgba(250, 250, 250, 0.5);
-  flex: none;
+.pill:is([data-state="not-pasted"], [data-state="no-text"], [data-state="kept"], [data-state="silent"]) {
+  height: 64px;
 }
-.hint:empty {
-  display: none;
-}
-.pill[data-state="failed"] .aurora,
-.pill[data-state="failed"] .divider,
-.pill[data-state="copied"] .divider {
-  display: none;
+.pill:is([data-state="not-pasted"], [data-state="no-text"], [data-state="kept"], [data-state="silent"], [data-state="no-mic"]) .body {
+  justify-content: flex-start;
+  padding: 0 22px;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .pill,
   .pill *,
+  .pill *::before,
   .pill *::after {
     animation: none !important;
     transition: none !important;
   }
 }
-.reduced .pill,
-.reduced .pill *,
-.reduced .pill *::after {
+.reduced-motion .pill,
+.reduced-motion .pill *,
+.reduced-motion .pill *::before,
+.reduced-motion .pill *::after {
   animation: none !important;
   transition: none !important;
 }
-.pill[data-state="copied"] .label,
-.pill[data-state="failed"] .label {
-  display: none;
+/* Standing still, the line stops part of the way. */
+@media (prefers-reduced-motion: reduce) {
+  .line::before {
+    transform: scaleX(0.58);
+  }
+  .line::after {
+    transform: translateX(81px);
+  }
+}
+.reduced-motion .line::before {
+  transform: scaleX(0.58);
+}
+.reduced-motion .line::after {
+  transform: translateX(81px);
 }

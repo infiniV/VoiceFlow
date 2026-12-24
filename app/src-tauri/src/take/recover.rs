@@ -79,7 +79,11 @@ pub fn recover(core: &Arc<Core>, lost: Vec<DictationRecord>) {
                 Err(e) => Outcome::Failed { error: format!("{e:#}") },
             };
             log::info!("a dictation from before the restart: {} ms of audio, {} chars", rec.audio_ms, rec.pasted.len());
+            let found = matches!(outcome, Outcome::Kept { .. });
             finish_row(&core, &mut rec, outcome, Path::new(""));
+            if found {
+                crate::pill::recovered(&core);
+            }
         }
     });
 }

@@ -97,7 +97,34 @@ dictate() { # dictate <label>: one hold of the JFK clip; prints what reached the
   tail -c +$((before + 1)) "$SINK" 2>/dev/null
 }
 
-text1=$(dictate first)
+# What the pill showed, in order: `pill_says <name> <mark> "Recording Writing Sent"`. Waits up to 5 s for the last one.
+pill_says() {
+  local got
+  got=$(python3 -I -c '
+import json, sys, time
+path, mark, want = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+def name(p):
+    if isinstance(p, str): return p
+    (k, v), = p.items()
+    if k == "Copied": return f"Copied:{v["press"]}" + (":failed" if v["failed"] else "")
+    if k == "NoText": return "NoText:" + ("kept" if v["kept"] else "lost")
+    if k == "Kept": return "Kept:" + v["why"]
+    return k
+end = time.time() + 5
+while True:
+    seen = []
+    for line in open(path).read().split("\n")[mark:-1]:
+        e = json.loads(line)
+        if e["event"] == "PillEvent" and (n := name(e["payload"]["pill"])) not in seen[-1:]: seen.append(n)
+    got = " ".join(seen)
+    if got == want or time.time() > end: break
+    time.sleep(0.1)
+print(got)' "$VF_AGENT_DATA/e2e/events.jsonl" "$2" "$3")
+  [ "$got" = "$3" ] && pred PASS "$1" "$got" || pred FAIL "$1" "want $3, got $got"
+}
+
+pm=$("$A" mark); text1=$(dictate first)
+pill_says pill.sent_then_gone "$pm" "Recording Writing Sent Hidden"
 printf '%s' "$text1" >"$RES/delivered1.txt"
 [ "$(printf '%s' "$text1" | norm)" = "$SENTENCE" ] && pred PASS step2.jfk_delivered "\"$text1\"" || pred FAIL step2.jfk_delivered "got \"$text1\""
 hist=$(call history_list '{"query":{"search":null,"offset":0,"limit":0}}')
@@ -156,7 +183,8 @@ hotkey_take hotkey.tap_tap 0.1 0.1
 hotkey_take hotkey.hold hold 0
 hotkey_take hotkey.slow_second_press 0.1 0.4
 # A desktop that has reported releases and then misses one: the key may still be down, so the text is only copied.
-hotkey_take hotkey.one_release_lost 0.1 0.4 true false copied
+pm=$("$A" mark); hotkey_take hotkey.one_release_lost 0.1 0.4 true false copied
+pill_says pill.not_pasted "$pm" "Recording Writing Copied:CtrlV:failed"
 # Binds that never report a release: known after the first missing one, so the paste stops waiting for it.
 hotkey_take hotkey.no_releases 0.1 0.4 false false
 
@@ -222,16 +250,28 @@ python3 -I -c "
 import array,random,sys,wave
 random.seed(7); w=wave.open(sys.argv[1],'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
 w.writeframes(array.array('h', (random.randint(-500,500) for _ in range(16000*9))).tobytes()); w.close()" "$NOISE"
-n=$(sink_size); row_is takes.noise_leaves_a_row_with_audio "$(take "$NOISE" stop)" '"Empty"' 9000 "$n"
+pm=$("$A" mark); n=$(sink_size); row_is takes.noise_leaves_a_row_with_audio "$(take "$NOISE" stop)" '"Empty"' 9000 "$n"
+pill_says pill.nothing_heard "$pm" "Recording Writing NothingHeard"
+
+SILENCE=$VF_AGENT_DATA/silence.wav
+python3 -I -c "
+import wave,sys; w=wave.open(sys.argv[1],'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+w.writeframes(b'\0\0'*16000); w.close()" "$SILENCE"
+pm=$("$A" mark); row_is takes.dead_microphone "$(take "$SILENCE" stop)" DeadMic 1000 "$n"
+pill_says pill.silent_microphone "$pm" "Recording Writing Silent"
+pm=$("$A" mark); "$A" ptt start >/dev/null
+pill_says pill.no_microphone "$pm" "NoMic"
 
 call deafen '{"decodes":2}' >/dev/null
-n=$(sink_size); missed=$(take "$CLIP" stop)
+pm=$("$A" mark); n=$(sink_size); missed=$(take "$CLIP" stop)
+pill_says pill.no_text "$pm" "Recording Writing NoText:kept"
 row_is takes.missed_speech_is_not_silence "$missed" MissedSpeech 3300 "$n"
 retry takes.retry_missed_speech "$missed"
 call deafen '{"decodes":1}' >/dev/null
 row_is takes.empty_decode_is_tried_again "$(take "$CLIP" stop)" Delivered 3300
 
-n=$(sink_size); cancelled=$(take "$CLIP" cancel)
+pm=$("$A" mark); n=$(sink_size); cancelled=$(take "$CLIP" cancel)
+pill_says pill.cancel_shows_nothing "$pm" "Recording Hidden"
 row_is takes.cancel_keeps_audio "$cancelled" Cancelled 3300 "$n"
 retry takes.retry_cancelled "$cancelled"
 
@@ -245,6 +285,7 @@ chmod 500 "$VF_AGENT_DATA/takes"; m=$("$A" mark)
 "$A" ptt start --audio-file "$CLIP" >/dev/null
 "$A" wait TakeEvent --contains Failed --contains notice --since "$m" --timeout 10 >/dev/null
 chmod 700 "$VF_AGENT_DATA/takes"
+pill_says pill.nothing_was_kept "$m" "NoText:lost"
 row_is takes.no_audio_file_fails_at_once "$(newest)" Failed 0
 row_is takes.next_take_after_a_failure "$(take "$CLIP" stop)" Delivered 3300
 
@@ -270,12 +311,17 @@ n=$(sink_size); m=$("$A" mark)
 "$A" ptt start --audio-file "$JFK" >/dev/null
 "$A" wait PhaseEvent --contains Recording --since "$m" --timeout 10 >/dev/null
 sleep 8
+# A page that loads now has missed every event of this take.
+now=$(call pill_state)
+echo "$now" | jq_py 'r=d["ok"]["pill"]["Recording"]; sys.exit(not 7500 <= r["elapsed_ms"] <= 10000)' 2>/dev/null &&
+  pred PASS pill.asked_mid_take "$now" || pred FAIL pill.asked_mid_take "$now"
 kill -9 "$(sed -n 's/^app=//p' "$VF_AGENT_DATA/e2e/pids")"
 "$A" stop >/dev/null 2>&1
 m=$("$A" mark)
 "$A" start "$VF_AGENT_DATA" >"$RES/restart.txt" 2>&1 || { pred FAIL takes.crash "no restart: $(tail -1 "$RES/restart.txt")"; exit 1; }
 "$A" wait TakeEvent --contains Restart --since "$m" --timeout 90 >/dev/null || say "INFO no TakeEvent after the restart"
 lost=$(newest)
+pill_says pill.recovered "$m" "Kept:Restart"
 [[ $(field "$lost" pasted) == *"fellow Ameri"[ck]ans* ]] && row_is takes.killed_after_8_s "$lost" Restart 7000 "$n" ||
   pred FAIL takes.killed_after_8_s "$lost"
 running=$(call history_list '{"query":{"search":null,"offset":0,"limit":0}}' | jq_py 'print(sum(x.get("outcome") is None for x in d["ok"]["items"]))')
@@ -284,10 +330,6 @@ running=$(call history_list '{"query":{"search":null,"offset":0,"limit":0}}' | j
 leaks=$(grep -rniE "fellow|ameri[ck]ans" "$VF_AGENT_DATA/logs" "$VF_AGENT_DATA/e2e/app.log" | cut -c1-200 | head -3)
 [ -s "$VF_AGENT_DATA/logs/voiceflow.log" ] && [ -z "$leaks" ] && pred PASS logs.no_dictated_text || pred FAIL logs.no_dictated_text "${leaks:-no log file}"
 
-SILENCE=$VF_AGENT_DATA/silence.wav
-python3 -I -c "
-import wave,sys; w=wave.open(sys.argv[1],'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
-w.writeframes(b'\0\0'*16000); w.close()" "$SILENCE"
 m=$("$A" mark)
 r=$(call meeting_start "{\"mic\":\"file:$SILENCE\",\"loopback\":\"file:$JFK\"}")
 rid=$(echo "$r" | jq_py 'print(d.get("ok",""))' 2>/dev/null)
