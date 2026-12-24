@@ -31,8 +31,6 @@ fn row_to_dictation(r: &Row<'_>) -> rusqlite::Result<DictationRecord> {
     })
 }
 
-/// Turns free text into an FTS5 query: every token becomes a quoted prefix phrase, all of which must match.
-/// `None` when the text holds nothing searchable.
 fn fts_query(search: &str) -> Option<String> {
     let terms: Vec<String> = search
         .split_whitespace()
@@ -98,7 +96,6 @@ impl Store {
         Ok(self.db().query_row(&sql, [id.0], row_to_dictation).optional()?)
     }
 
-    /// Where the dictation's audio was saved, if it was.
     pub fn dictation_audio(&self, id: DictationId) -> Result<Option<PathBuf>> {
         let path: Option<Option<String>> =
             self.db().query_row("SELECT audio_path FROM dictations WHERE id = ?1", [id.0], |r| r.get(0)).optional()?;

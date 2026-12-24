@@ -2,7 +2,6 @@ use anyhow::{Context, bail};
 use rusqlite::Connection;
 use vf_core::Result;
 
-/// `MIGRATIONS[i]` moves `user_version` from `i` to `i + 1`.
 const MIGRATIONS: &[&str] = &[V1];
 
 pub const VERSION: i64 = MIGRATIONS.len() as i64;

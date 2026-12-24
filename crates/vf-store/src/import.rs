@@ -1,5 +1,3 @@
-//! One-shot import of the v1 Pyloid database (CONTRACTS §6, research 01 §3c).
-
 use crate::codec::{enc, path_text};
 use crate::{ImportReport, Store, learning, meetings, save_settings};
 use anyhow::{Context, ensure};
@@ -14,7 +12,6 @@ use vf_core::{
 
 const MARKER: &str = "migrated_from_v1";
 
-/// v1's `LLM_PRESETS` with display names and default endpoints.
 const V1_PRESETS: &[(&str, &str, &str)] = &[
     ("openai", "OpenAI", "https://api.openai.com/v1"),
     ("groq", "Groq", "https://api.groq.com/openai/v1"),
@@ -38,7 +35,6 @@ fn provider_id(preset: &str) -> ProviderId {
     ProviderId(preset.trim().to_ascii_lowercase())
 }
 
-/// A `file:` URI path: percent-encoded, forward slashes, rooted.
 fn uri_path(p: &Path) -> String {
     let s = p.to_string_lossy().replace('\\', "/");
     let mut out = String::with_capacity(s.len() + 1);
@@ -345,7 +341,6 @@ fn map_settings(kv: &HashMap<String, String>) -> (Settings, Option<Provider>) {
         s.meetings.auto_title = b;
     }
 
-    // v1 defaults apply to missing rows: hold on with ctrl+win, toggle off with ctrl+shift+win.
     s.hotkeys.hold = if flag("hold_hotkey_enabled").unwrap_or(true) {
         get("hold_hotkey").unwrap_or("ctrl+win").parse::<Chord>().ok().or_else(|| Hotkeys::default().hold)
     } else {
@@ -381,7 +376,6 @@ fn map_settings(kv: &HashMap<String, String>) -> (Settings, Option<Provider>) {
     (validated(s), provider)
 }
 
-/// Resets fields that fail validation to their defaults.
 fn validated(mut s: Settings) -> Settings {
     let errors = match s.clone().validate() {
         Ok(v) => return v,

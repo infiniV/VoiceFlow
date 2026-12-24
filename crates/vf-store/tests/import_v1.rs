@@ -1,6 +1,3 @@
-//! v1 import against a fixture built from v1's schema (`git show main:src-pyloid/services/database.py`,
-//! confirmed against `sqlite3 -readonly .schema` of the operator's database).
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -76,7 +73,6 @@ fn snapshot(db: &Path) -> Snapshot {
     Snapshot { bytes: std::fs::read(db).unwrap(), mtime: std::fs::metadata(db).unwrap().modified().unwrap(), listing }
 }
 
-/// `<tmp>/.VoiceFlow/VoiceFlow.db` built from v1's schema; the connection is closed before returning.
 fn fixture(tmp: &Path) -> PathBuf {
     let root = tmp.join(".VoiceFlow");
     std::fs::create_dir_all(root.join("recordings")).unwrap();
@@ -117,7 +113,6 @@ fn import_maps_every_table_and_never_writes_the_source() {
         ]
     );
 
-    // settings
     let s = store.settings().unwrap();
     assert_eq!(report.v1_settings.as_ref(), Some(&s));
     assert!(s.general.onboarding_done);
@@ -140,7 +135,6 @@ fn import_maps_every_table_and_never_writes_the_source() {
         }]
     );
 
-    // history -> dictations, newest first
     let page = store.list_dictations(&HistoryQuery::default()).unwrap();
     assert_eq!(page.total, 3);
     let texts: Vec<&str> = page.items.iter().map(|d| d.pasted.as_str()).collect();
@@ -157,7 +151,6 @@ fn import_maps_every_table_and_never_writes_the_source() {
         1
     );
 
-    // recordings keep their ids and audio paths
     let r1 = store.recording(RecordingId(1)).unwrap().unwrap();
     assert_eq!(
         r1,
@@ -192,7 +185,6 @@ fn import_maps_every_table_and_never_writes_the_source() {
     assert_eq!(seg_text(5), ["only"]);
     assert!(store.segments(RecordingId(1)).unwrap().iter().all(|s| s.speaker == Speaker::Unknown));
 
-    // once only
     assert_eq!(store.meta("migrated_from_v1").unwrap(), Some(v1.to_string_lossy().into_owned()));
     assert_eq!(store.import_v1(&v1).unwrap(), vf_store::ImportReport::default());
     assert_eq!(store.list_dictations(&HistoryQuery::default()).unwrap().total, 3);

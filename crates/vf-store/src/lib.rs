@@ -1,5 +1,3 @@
-//! SQLite store (CONTRACTS §6): migrations on `user_version`, one repo per table, and the v1 importer.
-
 mod codec;
 mod dictations;
 mod import;
@@ -28,7 +26,6 @@ pub struct ImportReport {
     pub segments: u32,
     /// The mapped v1 settings were written to the store (only when it held no settings document yet).
     pub settings: bool,
-    /// The mapped v1 settings, when there were any.
     pub v1_settings: Option<Settings>,
     /// v1 LLM presets whose keyring entry (`VoiceFlow / llm:<preset>`) should move to `provider:<id>`, with their
     /// new provider ids. The store cannot see the keyring, so this lists every v1 preset; the runtime moves the
