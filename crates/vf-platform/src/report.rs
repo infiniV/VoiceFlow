@@ -112,9 +112,23 @@ fn accessibility_fix() -> Fix {
     Fix::OpenSettings { label: "Allow VoiceFlow under Accessibility".into(), pane: "Privacy_Accessibility".into() }
 }
 
+/// The GlobalShortcuts id VoiceFlow registers for the hold key (app id + action id).
+const HOLD_SHORTCUT: &str = "io.github.infiniv.VoiceFlow:hold";
+
 /// Compositor config lines that drive `voiceflow ptt`: hold where the compositor reports release, toggle elsewhere.
 fn bind_snippet(caps: &Capabilities, chord: &Chord) -> Fix {
     let (label, text) = match (&caps.session, compositor(caps)) {
+        // The portal's global shortcut needs no `voiceflow` on PATH and reports both press and release.
+        (_, Some(Compositor::Hyprland)) if caps.hotkey.contains(&HotkeyMethod::Portal) => {
+            let keys = hypr_keys(chord);
+            (
+                "Add to ~/.config/hypr/bindings.lua",
+                format!(
+                    "hl.bind(\"{keys}\", hl.dsp.global(\"{HOLD_SHORTCUT}\"), {{ description = \"VoiceFlow: hold to dictate\" }})\n\
+                     hl.bind(\"{keys}\", hl.dsp.global(\"{HOLD_SHORTCUT}\"), {{ release = true, description = \"VoiceFlow: release\" }})"
+                ),
+            )
+        }
         (_, Some(Compositor::Hyprland)) => {
             let keys = hypr_keys(chord);
             (

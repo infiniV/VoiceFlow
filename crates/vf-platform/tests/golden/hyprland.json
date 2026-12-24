@@ -32,7 +32,7 @@
       "fix": {
         "Snippet": {
           "label": "Add to ~/.config/hypr/bindings.lua",
-          "text": "hl.bind(\"CTRL + Super_L\", hl.dsp.exec_cmd(\"voiceflow ptt start\"))\nhl.bind(\"CTRL + Super_L\", hl.dsp.exec_cmd(\"voiceflow ptt stop\"), { release = true })"
+          "text": "hl.bind(\"CTRL + Super_L\", hl.dsp.global(\"io.github.infiniv.VoiceFlow:hold\"), { description = \"VoiceFlow: hold to dictate\" })\nhl.bind(\"CTRL + Super_L\", hl.dsp.global(\"io.github.infiniv.VoiceFlow:hold\"), { release = true, description = \"VoiceFlow: release\" })"
         }
       }
     },
