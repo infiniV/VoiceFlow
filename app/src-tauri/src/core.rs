@@ -758,7 +758,7 @@ mod tests {
         let tap = |t| Some(t < 120);
         assert_eq!(beside(&[(0, PRESS), (120, RELEASE)], tap, 1500).await, (1, vec![]));
         assert_eq!(beside(&[(0, PRESS)], tap, 1500).await, (1, vec![]), "the tap's release got lost");
-        let (begins, ends) = beside(&[(0, PRESS), (900, PRESS)], |t| Some(t < 120 || t >= 900), 1500).await;
+        let (begins, ends) = beside(&[(0, PRESS), (900, PRESS)], |t| Some(!(120..900).contains(&t)), 1500).await;
         assert_eq!((begins, ends.len()), (1, 1), "the second press still ends it: {ends:?}");
     }
 
