@@ -1,0 +1,87 @@
+//! Shapes the UI bridge (CONTRACTS §5) names but §3 does not define.
+
+use crate::{MeetingSegment, ModelSpec, ModelStatus, Recording};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+pub struct Paths {
+    pub data_dir: PathBuf,
+    pub db: PathBuf,
+    pub models: PathBuf,
+    pub recordings: PathBuf,
+    pub audio: PathBuf,
+    pub exports: PathBuf,
+    pub logs: PathBuf,
+}
+
+impl Paths {
+    /// The children CONTRACTS §2 lists, under `data_dir`.
+    pub fn under(data_dir: PathBuf) -> Paths {
+        Paths {
+            db: data_dir.join("voiceflow.db"),
+            models: data_dir.join("models"),
+            recordings: data_dir.join("recordings"),
+            audio: data_dir.join("audio"),
+            exports: data_dir.join("exports"),
+            logs: data_dir.join("logs"),
+            data_dir,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+pub struct ModelRow {
+    pub spec: ModelSpec,
+    pub status: ModelStatus,
+    pub selected: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, specta::Type)]
+pub struct HistoryQuery {
+    pub search: Option<String>,
+    pub offset: u32,
+    pub limit: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+pub struct Page<T> {
+    pub items: Vec<T>,
+    pub total: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, specta::Type)]
+pub struct Stats {
+    pub dictations: u64,
+    pub words: u64,
+    pub audio_ms: u64,
+    pub words_today: u64,
+    /// Median of t_tail_ms + t_rules_ms + t_paste_ms over the last 100 dictations.
+    pub release_to_paste_p50_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, specta::Type)]
+pub struct LearningMetrics {
+    /// Word edits per 100 pasted words over the window.
+    pub edits_per_100_words: f32,
+    pub zero_edit_rate: f32,
+    pub repeat_error_rate: f32,
+    pub active_rules: u32,
+    pub candidates: u32,
+    /// Number of dictations the rates cover.
+    pub window: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+pub struct RecordingDetail {
+    pub recording: Recording,
+    pub segments: Vec<MeetingSegment>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub enum ExportFormat {
+    Txt,
+    Md,
+    Srt,
+    Json,
+}

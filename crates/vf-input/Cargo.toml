@@ -1,0 +1,16 @@
+[package]
+name = "vf-input"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+vf-core.workspace = true
+anyhow.workspace = true
+log.workspace = true
+serde.workspace = true
+tokio = { workspace = true, features = ["rt", "time"] }
+handy-keys = "0.3.6"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.14.3", default-features = false, features = ["tokio", "global_shortcuts"] }

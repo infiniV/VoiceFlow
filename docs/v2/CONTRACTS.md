@@ -296,7 +296,7 @@ pub enum Phase {
     Idle,
     Recording { s: SessionId, mode: Mode, since_ms: u64 },
     Transcribing { s: SessionId },
-    Cleaning { s: SessionId },
+    Cleaning { s: SessionId, text: String },   // after-rules text, delivered if cleanup fails
     Delivering { s: SessionId },
     Failed { message: String },
 }
@@ -332,7 +332,10 @@ pub fn step(p: &Phase, i: Input, pol: &Policy, next_session: SessionId, now_ms: 
 | Transcribing | SttDone, cleanup off | Delivering | Deliver, Emit |
 | Transcribing | SttFailed | Failed | Cue(Error), Emit, ClearErrorAfter 1000 (R6) |
 | Cleaning | CleanupDone | Delivering | Deliver(cleaned), Emit |
-| Cleaning | CleanupFailed | Delivering | Deliver(after-rules text), Emit. Cleanup never loses a dictation |
+| Cleaning | CleanupFailed | Delivering | Deliver(after-rules text held in `Cleaning`), Emit. Cleanup never loses a dictation |
+| Failed | HoldDown, TogglePress, CliToggle, CliStart | Recording | as from Idle (a press during the error flash is not lost) |
+| Recording (either mode) | CliStop, CliToggle | Transcribing | EndCapture, Cue(Stop), Emit |
+| Transcribing, Cleaning | Cancel | Idle | AbortCapture, Cue(Cancel), Emit |
 | Delivering | Delivered | Idle | Persist, Emit |
 | Failed | ClearError | Idle | Emit |
 | Transcribing, Cleaning, Delivering | HoldDown, TogglePress, Cli* | unchanged | Cue(Busy) |
@@ -342,7 +345,8 @@ The runtime actor in `app/src-tauri` is the only caller of `step` and the only w
 
 ## 5. UI bridge (tauri-specta)
 
-Commands (all `async`, all return `Result<T, AppError>` where `AppError { code: String, message: String }`):
+Commands (all `async`, all return `Result<T, AppError>` where `AppError { code: String, message: String }`).
+The shapes named here but not in §3 (`Paths`, `ModelRow`, `HistoryQuery`, `Page<T>`, `Stats`, `LearningMetrics`, `RecordingDetail`, `ExportFormat`) live in `vf-core/src/api.rs`.
 
 | Group | Commands |
 |---|---|

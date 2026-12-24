@@ -1,0 +1,134 @@
+use crate::{AppId, DictationId, EntryId, InjectMethod, ModelId};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
+pub enum EntryKind {
+    Vocab,
+    Replacement,
+    Snippet,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
+pub enum EntrySource {
+    Manual,
+    HistoryEdit,
+    FixLast,
+    Import,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
+pub enum EntryStatus {
+    Candidate,
+    Active,
+    Rejected,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+pub struct DictionaryEntry {
+    pub id: EntryId,
+    pub term: String,
+    pub heard_as: Vec<String>,
+    pub kind: EntryKind,
+    pub expansion: Option<String>,
+    pub apps: Vec<AppId>,
+    pub source: EntrySource,
+    pub status: EntryStatus,
+    pub stt_bias: bool,
+    pub case_sensitive: bool,
+    pub hits: u32,
+    pub misses: u32,
+    pub created_at: String,
+    pub last_used_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub enum MatchMode {
+    WordCi,
+    Exact,
+    Fuzzy,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub enum RulePhase {
+    PostStt,
+    PostLlm,
+    Both,
+}
+
+impl RulePhase {
+    /// Whether a rule tagged `self` runs in pass `pass` (`PostStt` or `PostLlm`).
+    pub fn runs_in(self, pass: RulePhase) -> bool {
+        self == RulePhase::Both || self == pass
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+pub struct ReplacementRule {
+    pub id: i64,
+    pub entry: Option<EntryId>,
+    pub pattern: String,
+    pub mode: MatchMode,
+    pub replace: String,
+    pub apps: Vec<AppId>,
+    pub priority: i32,
+    pub phase: RulePhase,
+    pub status: EntryStatus,
+    pub hit_count: u32,
+    pub last_hit_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub enum EditOp {
+    Sub { from: String, to: String, at: u32 },
+    Ins { to: String, at: u32 },
+    Del { from: String, at: u32 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub enum Stage {
+    Stt,
+    Rules,
+    Llm,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+pub struct CorrectionEvent {
+    pub dictation: DictationId,
+    pub via: EntrySource,
+    pub pasted: String,
+    pub fin: String,
+    pub ops: Vec<EditOp>,
+    pub edit_distance_words: u32,
+    pub edit_rate: f32,
+    pub stage: Stage,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+pub enum Delivery {
+    Pasted { method: InjectMethod },
+    Typed { method: InjectMethod },
+    Copied { reason: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+pub struct DictationRecord {
+    pub id: Option<DictationId>,
+    pub created_at: String,
+    pub app: Option<AppId>,
+    pub raw: String,
+    pub after_rules: String,
+    pub after_llm: Option<String>,
+    pub pasted: String,
+    pub fin: Option<String>,
+    pub edit_rate: Option<f32>,
+    pub audio_ms: u64,
+    pub stt_model: ModelId,
+    pub llm_model: Option<String>,
+    pub t_stt_ms: u64,
+    pub t_tail_ms: u64,
+    pub t_rules_ms: u64,
+    pub t_llm_ms: Option<u64>,
+    pub t_paste_ms: u64,
+    pub delivery: Delivery,
+}

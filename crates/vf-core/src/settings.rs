@@ -1,0 +1,457 @@
+use crate::{AppId, Chord, DeviceKey, HotkeyMethod, ModelId, ProviderId};
+use serde::{Deserialize, Serialize};
+
+/// Catalog ids `validate` accepts. Imported model files use the `custom:` prefix.
+pub const KNOWN_MODELS: &[&str] =
+    &["cohere-2-nano-q8", "cohere-2-nano-q4", "parakeet-v3-q8", "parakeet-110m-q8", "cohere-2-q4", "whisper-turbo-q4"];
+pub const DEFAULT_MODEL: &str = "cohere-2-nano-q8";
+pub const CUSTOM_MODEL_PREFIX: &str = "custom:";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(default)]
+pub struct Settings {
+    pub version: u32,
+    pub general: General,
+    pub hotkeys: Hotkeys,
+    pub audio: Audio,
+    pub stt: Stt,
+    pub text: Text,
+    pub output: Output,
+    pub ui: Ui,
+    pub history: History,
+    pub meetings: Meetings,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(default)]
+pub struct General {
+    pub onboarding_done: bool,
+    pub launch_at_login: bool,
+    pub learning: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(default)]
+pub struct Hotkeys {
+    pub hold: Option<Chord>,
+    pub toggle: Option<Chord>,
+    pub fix_last: Option<Chord>,
+    pub paste_last: Option<Chord>,
+    pub method: MethodPref<HotkeyMethod>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, specta::Type)]
+pub enum MethodPref<T> {
+    #[default]
+    Auto,
+    Force(T),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(default)]
+pub struct Audio {
+    pub input: Option<DeviceKey>,
+    pub cues: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(default)]
+pub struct Stt {
+    pub model: ModelId,
+    pub language: Language,
+    pub compute: ComputePref,
+    pub incremental: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, specta::Type)]
+pub enum Language {
+    #[default]
+    Auto,
+    Code(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, specta::Type)]
+pub enum ComputePref {
+    #[default]
+    Auto,
+    Cpu,
+    Gpu,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(default)]
+pub struct Text {
+    pub fillers: bool,
+    pub spoken_punctuation: bool,
+    pub scratch_that: bool,
+    pub cleanup: Cleanup,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, specta::Type)]
+#[serde(default)]
+pub struct Cleanup {
+    pub enabled: bool,
+    pub provider: Option<ProviderId>,
+    pub model: String,
+    pub style: Style,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, specta::Type)]
+pub enum Style {
+    #[default]
+    Natural,
+    Formal,
+    Casual,
+    Code,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(default)]
+pub struct Output {
+    pub mode: OutputMode,
+    pub chord: PasteChord,
+    pub restore_clipboard: bool,
+    pub prepend_space: bool,
+    pub per_app: Vec<AppOverride>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, specta::Type)]
+pub enum OutputMode {
+    #[default]
+    Paste,
+    Type,
+    ClipboardOnly,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, specta::Type)]
+pub enum PasteChord {
+    #[default]
+    Auto,
+    CtrlV,
+    CtrlShiftV,
+    ShiftInsert,
+    CmdV,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+pub struct AppOverride {
+    pub app: AppId,
+    pub chord: Option<PasteChord>,
+    pub cleanup: Option<bool>,
+    pub style: Option<Style>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(default)]
+pub struct Ui {
+    pub theme: Theme,
+    pub overlay: bool,
+    pub overlay_position: OverlayPosition,
+    pub reduced_motion: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, specta::Type)]
+pub enum Theme {
+    #[default]
+    System,
+    Dark,
+    Light,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, specta::Type)]
+pub enum OverlayPosition {
+    #[default]
+    Bottom,
+    Top,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, specta::Type)]
+#[serde(default)]
+pub struct History {
+    pub retention: Retention,
+    pub keep_audio: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, specta::Type)]
+pub enum Retention {
+    Days7,
+    Days30,
+    Days90,
+    #[default]
+    Forever,
+}
+
+impl Retention {
+    pub fn days(self) -> Option<u32> {
+        match self {
+            Retention::Days7 => Some(7),
+            Retention::Days30 => Some(30),
+            Retention::Days90 => Some(90),
+            Retention::Forever => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(default)]
+pub struct Meetings {
+    pub mic: Option<DeviceKey>,
+    pub loopback: Option<DeviceKey>,
+    pub auto_transcribe: bool,
+    pub auto_summarize: bool,
+    pub auto_title: bool,
+    pub summary_provider: Option<ProviderId>,
+    pub summary_model: String,
+    pub summary_prompt: Option<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            version: 1,
+            general: General::default(),
+            hotkeys: Hotkeys::default(),
+            audio: Audio::default(),
+            stt: Stt::default(),
+            text: Text::default(),
+            output: Output::default(),
+            ui: Ui::default(),
+            history: History::default(),
+            meetings: Meetings::default(),
+        }
+    }
+}
+
+impl Default for General {
+    fn default() -> Self {
+        General { onboarding_done: false, launch_at_login: false, learning: true }
+    }
+}
+
+impl Default for Hotkeys {
+    fn default() -> Self {
+        Hotkeys {
+            hold: Some(Chord(vec![crate::Key::Ctrl, crate::Key::Super])),
+            toggle: None,
+            fix_last: None,
+            paste_last: None,
+            method: MethodPref::Auto,
+        }
+    }
+}
+
+impl Default for Audio {
+    fn default() -> Self {
+        Audio { input: None, cues: true }
+    }
+}
+
+impl Default for Stt {
+    fn default() -> Self {
+        Stt {
+            model: ModelId(DEFAULT_MODEL.into()),
+            language: Language::Auto,
+            compute: ComputePref::Auto,
+            incremental: true,
+        }
+    }
+}
+
+impl Default for Text {
+    fn default() -> Self {
+        Text { fillers: true, spoken_punctuation: true, scratch_that: true, cleanup: Cleanup::default() }
+    }
+}
+
+impl Default for Output {
+    fn default() -> Self {
+        Output {
+            mode: OutputMode::Paste,
+            chord: PasteChord::Auto,
+            restore_clipboard: true,
+            prepend_space: false,
+            per_app: Vec::new(),
+        }
+    }
+}
+
+impl Default for Ui {
+    fn default() -> Self {
+        Ui { theme: Theme::System, overlay: true, overlay_position: OverlayPosition::Bottom, reduced_motion: false }
+    }
+}
+
+impl Default for Meetings {
+    fn default() -> Self {
+        Meetings {
+            mic: None,
+            loopback: None,
+            auto_transcribe: true,
+            auto_summarize: false,
+            auto_title: true,
+            summary_provider: None,
+            summary_model: String::new(),
+            summary_prompt: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+pub struct FieldError {
+    pub field: String,
+    pub message: String,
+}
+
+impl Settings {
+    /// Normalizes chords and rejects duplicate chords across bindings (R13) and unknown model ids.
+    pub fn validate(mut self) -> Result<Settings, Vec<FieldError>> {
+        let mut errors = Vec::new();
+        let mut seen: Vec<(&'static str, Chord)> = Vec::new();
+        let h = &mut self.hotkeys;
+        for (field, slot) in [
+            ("hotkeys.hold", &mut h.hold),
+            ("hotkeys.toggle", &mut h.toggle),
+            ("hotkeys.fix_last", &mut h.fix_last),
+            ("hotkeys.paste_last", &mut h.paste_last),
+        ] {
+            let Some(chord) = slot.take() else { continue };
+            match chord.normalize() {
+                Ok(chord) => {
+                    if let Some((other, _)) = seen.iter().find(|(_, c)| *c == chord) {
+                        errors.push(FieldError {
+                            field: field.into(),
+                            message: format!("{chord} is already bound to {other}"),
+                        });
+                    }
+                    seen.push((field, chord.clone()));
+                    *slot = Some(chord);
+                }
+                Err(e) => errors.push(FieldError { field: field.into(), message: e.to_string() }),
+            }
+        }
+        let model = self.stt.model.0.as_str();
+        if !KNOWN_MODELS.contains(&model) && !model.starts_with(CUSTOM_MODEL_PREFIX) {
+            errors.push(FieldError { field: "stt.model".into(), message: format!("unknown model '{model}'") });
+        }
+        if errors.is_empty() { Ok(self) } else { Err(errors) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Key, NamedKey};
+
+    fn every_field_changed() -> Settings {
+        Settings {
+            version: 7,
+            general: General { onboarding_done: true, launch_at_login: true, learning: false },
+            hotkeys: Hotkeys {
+                hold: Some("Alt+Space".parse().unwrap()),
+                toggle: Some("Ctrl+Shift+F9".parse().unwrap()),
+                fix_last: Some("Super+F".parse().unwrap()),
+                paste_last: Some("Super+V".parse().unwrap()),
+                method: MethodPref::Force(HotkeyMethod::Portal),
+            },
+            audio: Audio { input: Some(DeviceKey("usb-mic".into())), cues: false },
+            stt: Stt {
+                model: ModelId("parakeet-v3-q8".into()),
+                language: Language::Code("de".into()),
+                compute: ComputePref::Gpu,
+                incremental: false,
+            },
+            text: Text {
+                fillers: false,
+                spoken_punctuation: false,
+                scratch_that: false,
+                cleanup: Cleanup {
+                    enabled: true,
+                    provider: Some(ProviderId("groq".into())),
+                    model: "llama".into(),
+                    style: Style::Code,
+                },
+            },
+            output: Output {
+                mode: OutputMode::Type,
+                chord: PasteChord::CtrlShiftV,
+                restore_clipboard: false,
+                prepend_space: true,
+                per_app: vec![AppOverride {
+                    app: AppId("foot".into()),
+                    chord: Some(PasteChord::ShiftInsert),
+                    cleanup: Some(false),
+                    style: Some(Style::Casual),
+                }],
+            },
+            ui: Ui { theme: Theme::Dark, overlay: false, overlay_position: OverlayPosition::Top, reduced_motion: true },
+            history: History { retention: Retention::Days30, keep_audio: true },
+            meetings: Meetings {
+                mic: Some(DeviceKey("mic".into())),
+                loopback: Some(DeviceKey("monitor".into())),
+                auto_transcribe: false,
+                auto_summarize: true,
+                auto_title: false,
+                summary_provider: Some(ProviderId("anthropic".into())),
+                summary_model: "claude-sonnet-5-5".into(),
+                summary_prompt: Some("Bullet points".into()),
+            },
+        }
+    }
+
+    #[test]
+    fn json_round_trips_every_field() {
+        let s = every_field_changed();
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back, s);
+        // Every top-level section differs from its default, so a dropped field would show up above.
+        let d = Settings::default();
+        assert_ne!(s.general, d.general);
+        assert_ne!(s.hotkeys, d.hotkeys);
+        assert_ne!(s.audio, d.audio);
+        assert_ne!(s.stt, d.stt);
+        assert_ne!(s.text, d.text);
+        assert_ne!(s.output, d.output);
+        assert_ne!(s.ui, d.ui);
+        assert_ne!(s.history, d.history);
+        assert_ne!(s.meetings, d.meetings);
+    }
+
+    #[test]
+    fn old_documents_load_and_unknown_fields_are_ignored() {
+        let s: Settings = serde_json::from_str(r#"{"ui":{"theme":"Dark"},"future":1}"#).unwrap();
+        assert_eq!(s.ui.theme, Theme::Dark);
+        assert!(s.ui.overlay);
+        assert_eq!(s.stt.model.0, DEFAULT_MODEL);
+    }
+
+    #[test]
+    fn default_validates() {
+        assert_eq!(Settings::default().validate().unwrap(), Settings::default());
+    }
+
+    #[test]
+    fn duplicate_chords_are_rejected() {
+        let mut s = Settings::default();
+        s.hotkeys.toggle = Some(Chord(vec![Key::Super, Key::Ctrl]));
+        let errs = s.validate().unwrap_err();
+        assert_eq!(errs.len(), 1);
+        assert_eq!(errs[0].field, "hotkeys.toggle");
+    }
+
+    #[test]
+    fn validate_normalizes_chords() {
+        let mut s = Settings::default();
+        s.hotkeys.hold = Some(Chord(vec![Key::Named(NamedKey::Space), Key::Alt]));
+        let s = s.validate().unwrap();
+        assert_eq!(s.hotkeys.hold.unwrap().0, vec![Key::Alt, Key::Named(NamedKey::Space)]);
+    }
+
+    #[test]
+    fn unknown_model_is_rejected_and_custom_is_allowed() {
+        let mut s = Settings::default();
+        s.stt.model = ModelId("nope".into());
+        assert_eq!(s.clone().validate().unwrap_err()[0].field, "stt.model");
+        s.stt.model = ModelId("custom:my-model".into());
+        assert!(s.validate().is_ok());
+    }
+}

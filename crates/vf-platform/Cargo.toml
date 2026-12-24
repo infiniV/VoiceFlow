@@ -1,0 +1,20 @@
+[package]
+name = "vf-platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# Overlay as a wlr layer surface. Needs gtk-layer-shell-0 at build time; release builds enable it.
+layer-shell = ["dep:gtk-layer-shell"]
+
+[dependencies]
+vf-core.workspace = true
+anyhow.workspace = true
+log.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+gtk-layer-shell = { version = "0.8.2", features = ["v0_6"], optional = true }
+webkit2gtk-sys = "2.0"

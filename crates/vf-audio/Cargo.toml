@@ -1,0 +1,14 @@
+[package]
+name = "vf-audio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+vf-core.workspace = true
+anyhow.workspace = true
+log.workspace = true
+tokio.workspace = true
+cpal = "0.18.2"
+rubato = "5.1.1"
+hound = "3.5.1"

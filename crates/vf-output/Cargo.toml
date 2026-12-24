@@ -1,0 +1,12 @@
+[package]
+name = "vf-output"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+vf-core.workspace = true
+anyhow.workspace = true
+log.workspace = true
+tokio = { workspace = true, features = ["rt", "time", "process"] }
+arboard = { version = "3.7.0", features = ["wayland-data-control"] }

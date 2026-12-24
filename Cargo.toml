@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "2.0.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.88"
+
+[workspace.dependencies]
+vf-core = { path = "crates/vf-core" }
+anyhow = "1"
+async-trait = "0.1.92"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+specta = { version = "=2.0.0-rc.29", features = ["derive"] }
+tokio = { version = "1.55.0", features = ["sync"] }
+log = "0.4"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+panic = "unwind"
