@@ -1,4 +1,5 @@
 use crate::events::{CapabilitiesEvent, JobEvent, MeetingEvent, ModelEvent};
+use crate::take::{self, Msg};
 use anyhow::Context;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -8,9 +9,9 @@ use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 use tokio::sync::mpsc;
 use vf_core::{
-    Capabilities, CaptureSource, CheckRow, CheckState, ComputePref, DeviceKind, Fix, Input, JobKind, JobState,
-    MeetingSegment, ModelId, ModelSpec, ModelStatus, Paths, Provider, ProviderId, Recording, RecordingId,
-    RecordingState, Settings, Speaker, SpeechEngine, TalkKey,
+    Capabilities, CaptureSource, CheckRow, CheckState, ComputePref, DeviceKind, Fix, JobKind, JobState, MeetingSegment,
+    ModelId, ModelSpec, ModelStatus, Paths, Provider, ProviderId, Recording, RecordingId, RecordingState, Settings,
+    Speaker, SpeechEngine, TalkKey,
 };
 use vf_meetings::{JobOutput, JobQueue, JobUpdate, Recorder};
 use vf_store::Store;
@@ -72,9 +73,14 @@ pub struct Core {
     pub caps: Capabilities,
     pub stt: Arc<Supervisor>,
     pub meet_stt: Arc<Supervisor>,
+    pub redo: take::Redo,
+    /// Held by the take that feeds the dictation worker.
+    pub live_turn: tokio::sync::Mutex<()>,
+    /// Held while `stt` loads a model, so a take that starts meanwhile does not load it again.
+    loading: tokio::sync::Mutex<()>,
     pub downloader: Arc<Downloader>,
     pub output: vf_output::Output,
-    pub inputs: mpsc::UnboundedSender<Input>,
+    pub inputs: mpsc::UnboundedSender<Msg>,
     pub mic: Mutex<Option<vf_audio::MicSource>>,
     pub mic_test: Mutex<bool>,
     pub hotkeys: tokio::sync::Mutex<Option<vf_input::HotkeyHandle>>,
@@ -105,8 +111,8 @@ impl Core {
         Ok(())
     }
 
-    pub fn send(&self, input: Input) {
-        let _ = self.inputs.send(input);
+    pub fn send(&self, msg: impl Into<Msg>) {
+        let _ = self.inputs.send(msg.into());
     }
 
     pub fn models(&self) -> Vec<ModelSpec> {
@@ -128,6 +134,7 @@ impl Core {
             ModelEvent { id: id.clone(), status: ModelStatus::Missing }.emit(&self.app).ok();
             return Ok(false);
         }
+        let _one = if std::ptr::eq(engine, &*self.stt) { Some(self.loading.lock().await) } else { None };
         if engine.info().is_some_and(|i| &i.model == id) {
             return Ok(true);
         }
@@ -197,7 +204,7 @@ impl Core {
 
 pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
     let paths = Paths::under(data_dir());
-    for d in [&paths.models, &paths.recordings, &paths.audio, &paths.exports, &paths.logs] {
+    for d in [&paths.models, &paths.recordings, &paths.audio, &paths.takes, &paths.exports, &paths.logs] {
         std::fs::create_dir_all(d).with_context(|| format!("creating {}", d.display()))?;
     }
     #[cfg(feature = "e2e")]
@@ -217,7 +224,7 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
 
     let exe = std::env::current_exe().context("current exe")?;
     let stt = Arc::new(Supervisor::new(exe.clone()));
-    let meet_stt = Arc::new(Supervisor::new(exe));
+    let meet_stt = Arc::new(Supervisor::new(exe.clone()));
     let downloader = Arc::new(Downloader::new(paths.models.clone()));
     let hands = Arc::new(vf_input::Hands::default());
     let on_keys = hands.clone();
@@ -235,6 +242,9 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
         caps,
         stt,
         meet_stt,
+        redo: take::Redo::new(exe),
+        live_turn: Default::default(),
+        loading: Default::default(),
         downloader,
         output,
         inputs,
@@ -249,11 +259,12 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
     });
     app.manage(core.clone());
     recover_recordings(&core);
-    crate::history_audio::sweep(&core);
-    crate::runtime::spawn(core.clone(), input_rx);
+    let lost = take::recover::unfinished(&core);
+    take::spawn(core.clone(), input_rx);
+    take::recover::recover(&core, lost);
+    take::recover::sweep(&core);
     spawn_job_updates(core.clone(), job_rx);
     spawn_partials(core.clone());
-    crate::idle::spawn_reaper(core.clone());
 
     {
         let core = core.clone();
@@ -431,22 +442,29 @@ pub async fn handle_keys(core: Arc<Core>, mut rx: mpsc::Receiver<vf_input::KeyEd
             }
             KeyEdge::Down(Action::FixLast) => crate::windows::open_fix_last(&core.app),
             edge => {
-                if let Some(input) = dictation_input(edge) {
-                    core.send(input);
+                if let Some(event) = take_event(edge) {
+                    core.send(event);
                 }
             }
         }
     }
 }
 
-/// The reducer input for a key edge, if it is about dictation.
-fn dictation_input(edge: vf_input::KeyEdge) -> Option<Input> {
+/// What a key edge means to the take machine, if it is about dictation.
+fn take_event(edge: vf_input::KeyEdge) -> Option<vf_core::Event> {
     use vf_input::{Action, KeyEdge};
     match edge {
-        KeyEdge::Down(Action::Hold) => Some(Input::HoldDown { key: TalkKey::Main }),
-        KeyEdge::Down(Action::LanguageHold) => Some(Input::HoldDown { key: TalkKey::Language }),
-        KeyEdge::Down(Action::Toggle) => Some(Input::TogglePress),
-        KeyEdge::Up { action, held } if action.is_held() => Some(Input::HoldUp { held_ms: held.as_millis() as u64 }),
+        KeyEdge::Down(Action::Hold) => Some(vf_core::Event::KeyDown(TalkKey::Main)),
+        KeyEdge::Down(Action::LanguageHold) => Some(vf_core::Event::KeyDown(TalkKey::Language)),
+        KeyEdge::Down(Action::Toggle) => Some(vf_core::Event::TogglePress),
+        KeyEdge::Up { action, held } => {
+            let key = match action {
+                Action::Hold => TalkKey::Main,
+                Action::LanguageHold => TalkKey::Language,
+                _ => return None,
+            };
+            Some(vf_core::Event::KeyUp { key, held_ms: held.as_millis() as u64 })
+        }
         _ => None,
     }
 }
@@ -456,8 +474,8 @@ fn spawn_partials(core: Arc<Core>) {
     tauri::async_runtime::spawn(async move {
         loop {
             match rx.recv().await {
-                Ok((_, text)) => {
-                    crate::events::PartialEvent { text }.emit(&core.app).ok();
+                Ok((s, text)) => {
+                    crate::events::PartialEvent { s, text }.emit(&core.app).ok();
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
                 Err(_) => return,
@@ -573,7 +591,7 @@ pub fn ensure_parent(p: &Path) -> anyhow::Result<()> {
 mod tests {
     use super::*;
     use std::time::Duration;
-    use vf_core::{Delivery, Effect, Phase, Policy, SessionId, step};
+    use vf_core::{Delivery, Effect, Machine};
     use vf_input::{Action, Hands, HotkeyEvent, Watchdog};
 
     const PRESS: HotkeyEvent = HotkeyEvent::Pressed(Action::Hold);
@@ -604,21 +622,20 @@ mod tests {
         let on_keys = hands.clone();
         let out = vf_output::Output::file_sink(&sink, Some(Arc::new(fingers)))
             .with_modifier_probe(Arc::new(move || on_keys.on_keys(Instant::now())));
-        let (mut wd, mut phase, mut next) = (Watchdog::new(None), Phase::Idle, SessionId(1));
+        let (mut wd, mut machine) = (Watchdog::new(None), Machine::default());
         let mut ran = Ran { begins: 0, ends: 0, landed: String::new(), delivery: None, end_to_text: Duration::ZERO };
         let mut paste = None;
         for (at, ev) in heard {
             tokio::time::sleep_until((t0 + Duration::from_millis(*at)).into()).await;
             for edge in wd.event(*ev, t0.elapsed()) {
                 hands.edge(&edge, Instant::now());
-                let Some(input) = dictation_input(edge) else { continue };
-                let (p, effects) = step(&phase, input, &Policy::default(), next, *at);
-                if p.session() == Some(next) {
-                    next = next.next();
+                let Some(event) = take_event(edge) else { continue };
+                let mut effects = machine.step(event, *at);
+                if let Some(Effect::OpenMic(s)) = effects.last().cloned() {
+                    effects.extend(machine.step(vf_core::Event::MicOpened(s), *at));
                 }
-                phase = p;
-                ran.begins += effects.iter().filter(|e| matches!(e, Effect::BeginCapture { .. })).count();
-                if effects.iter().any(|e| matches!(e, Effect::EndCapture { .. })) {
+                ran.begins += effects.iter().filter(|e| matches!(e, Effect::Begin { .. })).count();
+                if effects.iter().any(|e| matches!(e, Effect::Seal(_))) {
                     ran.ends += 1;
                     let (out, ended) = (out.clone(), Instant::now());
                     paste = Some(tokio::spawn(async move {

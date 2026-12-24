@@ -12,8 +12,9 @@ async function boot() {
   await Promise.all([
     events.phaseEvent.listen((e) => overlay.phase(e.payload)),
     events.levelEvent.listen((e) => overlay.level(e.payload.rms)),
-    events.partialEvent.listen((e) => overlay.partial(e.payload.text)),
+    events.partialEvent.listen((e) => overlay.partial(e.payload.s, e.payload.text)),
     events.deliveredEvent.listen((e) => overlay.delivered(e.payload)),
+    events.takeEvent.listen((e) => overlay.notice(e.payload.notice ?? null)),
   ]);
   commands
     .getSettings()

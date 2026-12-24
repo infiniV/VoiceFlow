@@ -54,6 +54,8 @@ pub struct SttOptions {
     pub language: Language,
     pub vocabulary: Vec<String>,
     pub word_timestamps: bool,
+    /// Decode the whole file, not only what the voice gate calls speech.
+    pub no_vad: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]

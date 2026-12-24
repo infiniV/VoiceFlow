@@ -1,4 +1,4 @@
-use crate::{AppId, DictationId, EntryId, InjectMethod, ModelId};
+use crate::{AppId, DictationId, EntryId, InjectMethod, ModelId, Outcome};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
@@ -139,4 +139,13 @@ pub struct DictationRecord {
     /// Starred in history; the retention sweep keeps it.
     #[serde(default)]
     pub saved: bool,
+    /// `None` while the take is recorded or processed. `delivery` means something only after `Delivered`.
+    #[serde(default)]
+    pub outcome: Option<Outcome>,
+    /// Set on takes 2.0 recorded: their audio goes a day after this.
+    #[serde(default)]
+    pub ended_at: Option<String>,
+    /// The audio can be played and tried again.
+    #[serde(default)]
+    pub has_audio: bool,
 }

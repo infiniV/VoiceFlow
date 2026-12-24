@@ -2,7 +2,7 @@ use anyhow::{Context, bail};
 use rusqlite::Connection;
 use vf_core::Result;
 
-const MIGRATIONS: &[&str] = &[V1, V2];
+const MIGRATIONS: &[&str] = &[V1, V2, V3];
 
 pub const VERSION: i64 = MIGRATIONS.len() as i64;
 
@@ -61,6 +61,16 @@ CREATE INDEX recording_segments_recording ON recording_segments(recording_id, st
 /// Starred ("saved") dictations survive the retention sweep.
 const V2: &str = "ALTER TABLE dictations ADD COLUMN saved INTEGER NOT NULL DEFAULT 0;";
 
+/// Takes. `uid` names the audio file; `outcome` is NULL until the take ends, and rows from before 2.0 (and imported
+/// ones) have ended; `ended_at` starts the day the audio is kept; `language` is what the take was spoken in.
+const V3: &str = r#"
+ALTER TABLE dictations ADD COLUMN uid TEXT;
+ALTER TABLE dictations ADD COLUMN outcome TEXT DEFAULT '"Delivered"';
+ALTER TABLE dictations ADD COLUMN ended_at TEXT;
+ALTER TABLE dictations ADD COLUMN language TEXT;
+CREATE UNIQUE INDEX dictations_uid ON dictations(uid);
+"#;
+
 pub fn migrate(conn: &mut Connection) -> Result<()> {
     let current: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if current > VERSION {
@@ -82,7 +92,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn migration_v2_adds_saved_column() {
+    fn a_version_1_row_survives_every_migration() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("v1.db");
         {
@@ -90,17 +100,20 @@ mod tests {
             c.execute_batch(V1).unwrap();
             c.pragma_update(None, "user_version", 1).unwrap();
             c.execute(
-                "INSERT INTO dictations (created_at, raw, after_rules, pasted, words, chars, audio_ms, stt_model, delivery) \
-                 VALUES ('2026-12-01T00:00:00Z', 'hi', 'hi', 'hi', 1, 2, 0, 'm', '\"x\"')",
+                "INSERT INTO dictations (created_at, raw, after_rules, pasted, words, chars, audio_path, audio_ms, \
+                 stt_model, delivery) \
+                 VALUES ('2026-12-01T00:00:00Z', 'hi', 'hi', 'hi', 1, 2, '/a.wav', 0, 'm', '{\"Copied\":{\"reason\":\"\"}}')",
                 [],
             )
             .unwrap();
         }
         let store = crate::Store::open(&path).unwrap();
-        drop(store);
-        let c = Connection::open(&path).unwrap();
-        let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        let saved: i64 = c.query_row("SELECT saved FROM dictations", [], |r| r.get(0)).unwrap();
-        assert_eq!((v, saved), (2, 0));
+        let d = store.last_dictation().unwrap().unwrap();
+        assert_eq!((d.pasted.as_str(), d.saved, d.has_audio), ("hi", false, true));
+        assert_eq!(d.outcome, Some(vf_core::Outcome::Delivered));
+        assert_eq!(d.ended_at, None);
+        assert!(store.unfinished_takes().unwrap().is_empty());
+        let v: i64 = store.db().query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, 3);
     }
 }

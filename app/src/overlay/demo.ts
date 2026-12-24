@@ -18,21 +18,21 @@ export function runDemo(overlay: Overlay): void {
   const run = async (state: string) => {
     if (state === "recording") {
       await recording();
-      await events.partialEvent.emit({ text: words.slice(0, 7).join(" ") });
+      await events.partialEvent.emit({ s, text: words.slice(0, 7).join(" ") });
     } else if (state === "transcribing") {
       await recording();
-      await events.partialEvent.emit({ text: words.slice(0, 7).join(" ") });
+      await events.partialEvent.emit({ s, text: words.slice(0, 7).join(" ") });
       await events.phaseEvent.emit({ Transcribing: { s } });
     } else if (state === "delivering") {
       await recording();
-      await events.partialEvent.emit({ text: words.slice(0, 7).join(" ") });
+      await events.partialEvent.emit({ s, text: words.slice(0, 7).join(" ") });
       await events.phaseEvent.emit({ Delivering: { s } });
     } else if (state === "copied") {
       await events.deliveredEvent.emit({ text: words.join(" "), delivery: { Copied: { reason: "No focused field" } } });
     } else if (state === "pasted") {
       await events.deliveredEvent.emit({ text: words.join(" "), delivery: { Pasted: { method: "VirtualKeyboard" } } });
     } else if (state === "failed") {
-      await events.phaseEvent.emit({ Failed: { message: "Microphone unavailable" } });
+      await events.takeEvent.emit({ id: 1, outcome: { Failed: { error: "" } }, notice: "Dictation failed. Try again from history." });
     }
   };
   if (demo !== "cycle") {
@@ -44,7 +44,7 @@ export function runDemo(overlay: Overlay): void {
     await recording();
     for (let i = 1; i <= words.length; i += 3) {
       await new Promise((r) => setTimeout(r, 700));
-      await events.partialEvent.emit({ text: words.slice(i - 1, i + 2).join(" ") });
+      await events.partialEvent.emit({ s, text: words.slice(i - 1, i + 2).join(" ") });
     }
     await events.phaseEvent.emit({ Transcribing: { s } });
     await new Promise((r) => setTimeout(r, 900));
