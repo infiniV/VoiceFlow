@@ -27,11 +27,11 @@ step() {
   return $rc
 }
 
-# Packages whose files changed against the merge base with v2 (or HEAD), plus uncommitted and untracked files.
+# Packages whose files changed against $CHECK_BASE (default: the merge base with origin/v2, else HEAD), plus uncommitted and untracked files.
 # Prints "ALL" when a workspace-wide file changed.
 changed_packages() {
   local base
-  base=$(git merge-base HEAD origin/v2 2>/dev/null || git rev-parse HEAD)
+  base=${CHECK_BASE:-$(git merge-base HEAD origin/v2 2>/dev/null || git rev-parse HEAD)}
   { git diff --name-only "$base"; git ls-files -o --exclude-standard; } | sort -u | awk '
     /^(Cargo\.toml|Cargo\.lock|clippy\.toml|rustfmt\.toml)$/ { all = 1 }
     /^crates\/[^\/]+\// { split($0, p, "/"); pk[p[2]] = 1 }
@@ -70,11 +70,22 @@ rust_lane() {
   step "bindings drift" bindings_drift
 }
 
+# The frontend tools don't share state, so they run side by side; outputs print in a fixed order.
 frontend_lane() {
-  step "typecheck" pnpm -C app typecheck
-  step "eslint" pnpm -C app lint
-  step "vitest" pnpm -C app test
-  [ $FAST = 1 ] || step "vite build" pnpm -C app build
+  local rc=0
+  ( step "typecheck" pnpm -C app typecheck ) >"$logs/fe-tsc" 2>&1 &
+  local tsc=$!
+  ( step "eslint" pnpm -C app lint ) >"$logs/fe-eslint" 2>&1 &
+  local eslint=$!
+  ( step "vitest" pnpm -C app test ) >"$logs/fe-vitest" 2>&1 &
+  local vitest=$!
+  if [ $FAST = 0 ]; then ( step "vite build" pnpm -C app build ) >"$logs/fe-build" 2>&1 || rc=1; fi
+  wait $tsc || rc=1
+  wait $eslint || rc=1
+  wait $vitest || rc=1
+  cat "$logs"/fe-tsc "$logs"/fe-eslint "$logs"/fe-vitest
+  [ $FAST = 1 ] || cat "$logs/fe-build"
+  return $rc
 }
 
 [ -d app/node_modules ] || pnpm -C app install --frozen-lockfile
