@@ -9,8 +9,13 @@ vf-core.workspace = true
 anyhow.workspace = true
 log.workspace = true
 serde.workspace = true
-tokio = { workspace = true, features = ["rt", "time"] }
+tokio = { workspace = true, features = ["rt", "time", "macros"] }
 handy-keys = "0.3.6"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.14.3", default-features = false, features = ["tokio", "global_shortcuts"] }
+futures-util = { version = "0.3", default-features = false }
+x11rb = { version = "0.13", features = ["xinput"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
