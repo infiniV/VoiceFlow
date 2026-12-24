@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { events } from "@/lib/bindings";
 import type { CapabilityReport_Serialize } from "@/lib/bindings";
 import { renderRoute } from "@/test/render";
 
@@ -31,6 +32,15 @@ describe("This computer", () => {
     renderRoute("/settings/computer");
     expect(await screen.findByText("PipeWire Sound Server.")).toBeInTheDocument();
     expect(await screen.findByText("Running on your graphics card (NVIDIA GeForce RTX 3060 Laptop GPU)")).toBeInTheDocument();
+  });
+
+  it("follows the speech model to another processor", async () => {
+    let backend = "vulkan:NVIDIA GeForce RTX 3060 Laptop GPU";
+    renderRoute("/settings/computer", { override: { engineInfo: () => ({ model: "cohere-2-nano-q8", backend, load_ms: 1 }) } });
+    await screen.findByText(/graphics card/);
+    backend = "cpu";
+    await act(() => events.modelEvent.emit({ id: "cohere-2-nano-q8", status: "Ready" }));
+    await waitFor(() => expect(screen.queryByText(/graphics card/)).not.toBeInTheDocument());
   });
 
   it("says when the chosen microphone is gone", async () => {

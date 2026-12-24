@@ -15,11 +15,11 @@ voiceflow (main process, Tauri 2.13, Rust)
   ├─ store                SQLite (WAL), one connection per thread via r2d2-like pool or Mutex
   ├─ windows              dashboard (created on open, destroyed on close)
   │                       overlay   (created on first use, destroyed after 30 s idle)
-  └─ stt supervisor ──stdio──> voiceflow stt-worker (child, same binary)
+  └─ stt supervisor ──stdio──> voiceflow stt-worker (one child, same binary, for takes, meetings and files)
                                  transcribe.cpp model, Silero VAD, incremental decode
 ```
 
-Why the worker is a child process: a GPU driver fault or hang can't kill the app, unloading returns all model memory, and the supervisor restarts it CPU-only after a GPU fault (Handy's `engine_supervisor` pattern, research 03 §7).
+Why the worker is a child process: a GPU driver fault or hang can't kill the app, unloading returns all model memory, and the supervisor restarts it on the CPU for one take after a GPU fault (Handy's `engine_supervisor` pattern, research 03 §7).
 
 CLI on the same binary:
 
@@ -40,7 +40,7 @@ repo/                                  git worktree, branch v2 (from main)
     vf-core/       types below + the take machine. No IO, no async runtime deps except trait defs
     vf-audio/      cpal capture, pre-roll ring, resample to 16 kHz mono, level meter, device list,
                    loopback capture (PipeWire monitor / WASAPI loopback / CoreAudio tap), WavWriter
-    vf-stt/        SpeechEngine impl: supervisor + worker + wire protocol, catalog, downloader
+    vf-stt/        supervisor, process watchdog, worker, wire protocol, catalog, downloader
     vf-input/      Chord parsing, hotkey backends, compositor bind snippets, stuck-key watchdog
     vf-output/     clipboard, injector ladder, focused AppId, Delivery
     vf-platform/   capability probe + CheckRow report, WebKit env policy, overlay surface styling
@@ -204,20 +204,25 @@ pub struct SttResult { pub text: String, pub language: Option<String>, pub segme
 pub enum Channel { Mono, Left, Right }
 pub struct EngineInfo { pub model: ModelId, pub backend: String /* "cpu", "vulkan:RTX 3060", "metal" */, pub load_ms: u64 }
 
+// What vf-meetings needs. Takes use vf_stt::Supervisor directly.
+pub struct FileJob { pub model: ModelSpec, pub model_path: PathBuf, pub compute: ComputePref, pub wav: PathBuf, pub ch: Channel, pub opts: SttOptions, pub from: u64 }
+pub struct Piece { pub upto: u64 /* samples at 16 kHz */, pub progress: f32, pub segments: Vec<TimedText> }
 #[async_trait::async_trait]
 pub trait SpeechEngine: Send + Sync {
-    async fn load(&self, spec: &ModelSpec, path: &Path, compute: ComputePref) -> Result<EngineInfo>;
-    async fn begin(&self, s: SessionId, opts: SttOptions) -> Result<()>;
-    async fn push(&self, s: SessionId, pcm16k: Vec<f32>) -> Result<()>;   // while held: a long take is cut at pauses and decoded
-    async fn finish(&self, s: SessionId) -> Result<SttResult>;            // on release: decode the rest, or all of a take of 28 s or less
-    async fn cancel(&self, s: SessionId);
-    async fn transcribe_file(&self, wav: &Path, ch: Channel, opts: SttOptions,
-                             progress: tokio::sync::mpsc::Sender<f32>) -> Result<SttResult>;
-    fn partials(&self) -> tokio::sync::broadcast::Receiver<(SessionId, String)>;
+    async fn transcribe_file(&self, job: FileJob, pieces: tokio::sync::mpsc::UnboundedSender<Piece>) -> Result<SttResult>;
 }
 ```
 
-Worker wire format: length-prefixed (u32 LE) `postcard` frames of `Request { Load, Begin, Push, Finish, Cancel, File, Shutdown }` and `Response { Loaded, Partial, Final, Progress, Error }`. stdout is frames only. stderr is logs.
+One worker process serves takes, meetings and files. `vf_stt::Supervisor` has `load` (the model for dictation), `begin`, `push`, `finish`, `cancel` for a take, `take_file` for the recording of one, and `unload`.
+
+- **Order.** From `Begin` to `Finish` no chunk of a meeting starts. A chunk that runs when the take ends is stopped and decoded again later. A take's file with `Lane::Live` goes before everything else in a file. Pings are answered by a thread of their own.
+- **Models.** Loaded models stay beside each other. A meeting with another model than dictation loads it as a second one and frees it when the job ends.
+- **Stuck.** No answer to a ping for 3 s, or no end of a decode after 4 s plus what its audio may take (three times what the last decode took for each second of audio, at most 28 s of audio, 6 s more for the second look). Time is counted in ticks of 250 ms, so sleep does not count. The process is killed and whoever waits is told at once. A load has 15 s plus the time to read the file, and 90 s more until the GPU has loaded a model once.
+- **After it.** A take is decoded again from its file, once. A meeting goes on in the new process from its last piece, and fails when two processes in a row end without a new piece. A GPU error costs one take on the CPU. A GPU that hangs twice, or crashes before it ever loaded a model, is left alone until the model or the processor is changed.
+- **Pieces.** `recordings/<id>.pieces` holds an unfinished transcript, one JSON line a piece, first a line that says for which audio, model and language. It is deleted when the transcript is saved or cancelled, or the recording is deleted.
+- **Changes.** A new model or processor replaces the process after the take that is being recorded.
+
+Worker wire format: length-prefixed (u32 LE) `postcard` frames of `Request { Load, Free, Begin, Push, Finish, Cancel, File, Drop, Ping, Shutdown }` and `Response { Loaded, Partial, Final, Piece, Failed, Pong }`. `Final` and `Failed` name the model, take or job they belong to, and the supervisor drops an answer nobody waits for. stdout is frames only. stderr is logs.
 
 ### 3.6 Audio
 
@@ -328,7 +333,7 @@ pub enum Empty { NoSpeech, DeadMic, MissedSpeech }
 - `Effect::Begin` creates `takes/<uid>.wav` and the row before `OpenMic`. Every `Begin` gets one `Finish`.
 - A press under 500 ms (`TAP_MS`) latches, a longer one is hold-to-talk, a second press ends any take. Under 300 ms leaves nothing behind.
 - 60 s of silence ends a held take (a lost release), 5 minutes a latched one, 30 minutes any. These, a lost microphone and a full disk end as `Kept`: the text goes to history, never to the cursor or the clipboard.
-- Every wait has a deadline. A live transcript that fails or hangs is decoded again from the file by another worker on the CPU. An empty one that sounded like a voice is decoded again without the voice gate, then ends as `Empty(MissedSpeech)`.
+- Every wait has a deadline. A live transcript that fails or hangs is decoded again from the file, on the CPU. An empty one that sounded like a voice ends as `Empty(MissedSpeech)`.
 - The voice gate only finds pauses. It never drops audio: a take in which it hears nobody is decoded whole. Words from such audio count only if the model writes them again with silence after it (`docs/v2/evidence/speech.md`).
 - Cleanup never loses a dictation: if it fails, the after-rules text goes out.
 

@@ -68,12 +68,9 @@ pub struct Core {
     settings: RwLock<Settings>,
     pub caps: Capabilities,
     pub stt: Arc<Supervisor>,
-    pub meet_stt: Arc<Supervisor>,
-    pub redo: take::Redo,
-    /// Held by the take that feeds the dictation worker.
+    /// Held by the take that feeds the speech worker, and by whoever changes its model or processor: a change waits for
+    /// the take.
     pub live_turn: tokio::sync::Mutex<()>,
-    /// Held while `stt` loads a model, so a take that starts meanwhile does not load it again.
-    loading: tokio::sync::Mutex<()>,
     pub downloader: Arc<Downloader>,
     pub output: vf_output::Output,
     pub inputs: mpsc::UnboundedSender<Msg>,
@@ -123,22 +120,36 @@ impl Core {
         self.models().into_iter().find(|m| &m.id == id)
     }
 
-    /// Loads `id` into `engine` if it is on disk. Returns false when the model is missing.
-    pub async fn load_model(&self, engine: &Supervisor, id: &ModelId, compute: ComputePref) -> anyhow::Result<bool> {
+    /// A model and its file. `None` when it is not downloaded, and the pages are told.
+    pub fn on_disk(&self, id: &ModelId) -> anyhow::Result<Option<(ModelSpec, PathBuf)>> {
         let spec = self.model(id).with_context(|| format!("unknown model {}", id.0))?;
         if !matches!(self.downloader.status(&spec), ModelStatus::Ready) {
             log::warn!("model {} is not downloaded; not loading", id.0);
             ModelEvent { id: id.clone(), status: ModelStatus::Missing }.emit(&self.app).ok();
-            return Ok(false);
-        }
-        let _one = if std::ptr::eq(engine, &*self.stt) { Some(self.loading.lock().await) } else { None };
-        if engine.info().is_some_and(|i| &i.model == id) {
-            return Ok(true);
+            return Ok(None);
         }
         let path = self.downloader.path(&spec);
-        let info = engine.load(&spec, &path, compute).await?;
-        log::info!("stt model loaded: {} on {} in {} ms", info.model.0, info.backend, info.load_ms);
+        Ok(Some((spec, path)))
+    }
+
+    /// Makes `id` the model for dictation and loads it, for the holder of `live_turn`. False when it is missing.
+    pub async fn load_model(&self, id: &ModelId, compute: ComputePref) -> anyhow::Result<bool> {
+        let Some((spec, path)) = self.on_disk(id)? else { return Ok(false) };
+        let before = self.stt.info();
+        let info = self.stt.load(&spec, &path, compute).await?;
+        if before.as_ref() != Some(&info) {
+            log::info!("stt model loaded: {} on {} in {} ms", info.model.0, info.backend, info.load_ms);
+            // The pages show which processor it runs on.
+            ModelEvent { id: id.clone(), status: ModelStatus::Ready }.emit(&self.app).ok();
+        }
         Ok(true)
+    }
+
+    /// Loads the model that is chosen in the settings, after the take that is being recorded.
+    pub async fn load_chosen_model(&self) -> anyhow::Result<bool> {
+        let _turn = self.live_turn.lock().await;
+        let stt = self.settings().stt;
+        self.load_model(&stt.model, stt.compute).await.with_context(|| format!("loading {}", stt.model.0))
     }
 
     pub fn provider(&self, id: &ProviderId) -> Option<Provider> {
@@ -230,15 +241,14 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
     let store = Arc::new(store);
 
     let exe = std::env::current_exe().context("current exe")?;
-    let stt = Arc::new(Supervisor::new(exe.clone()));
-    let meet_stt = Arc::new(Supervisor::new(exe.clone()));
+    let stt = Arc::new(Supervisor::new(exe, tauri::async_runtime::handle().inner().clone()));
     let downloader = Arc::new(Downloader::new(paths.models.clone()));
     let hands = Arc::new(vf_input::Hands::default());
     let on_keys = hands.clone();
     let output = output_for(&caps).with_modifier_probe(Arc::new(move || on_keys.on_keys(Instant::now())));
 
     let (job_tx, job_rx) = mpsc::channel::<JobUpdate>(64);
-    let jobs = JobQueue::new(meet_stt.clone() as Arc<dyn SpeechEngine>, None, job_tx);
+    let jobs = JobQueue::new(stt.clone() as Arc<dyn SpeechEngine>, None, job_tx);
     let (inputs, input_rx) = mpsc::unbounded_channel();
 
     let mics = take::mics(&store);
@@ -251,10 +261,7 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
         settings: RwLock::new(settings.clone()),
         caps,
         stt,
-        meet_stt,
-        redo: take::Redo::new(exe),
         live_turn: Default::default(),
-        loading: Default::default(),
         downloader,
         output,
         inputs,
@@ -280,9 +287,8 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
     {
         let core = core.clone();
         tauri::async_runtime::spawn(async move {
-            let s = core.settings();
-            if let Err(e) = core.load_model(&core.stt, &s.stt.model, s.stt.compute).await {
-                log::error!("loading {}: {e:#}", s.stt.model.0);
+            if let Err(e) = core.load_chosen_model().await {
+                log::error!("{e:#}");
             }
             // After the model for dictation, which someone may be waiting for.
             if let Err(e) = crate::meetings::resume(&core, &repaired) {
@@ -502,7 +508,13 @@ fn spawn_job_updates(core: Arc<Core>, mut rx: mpsc::Receiver<JobUpdate>) {
 }
 
 fn apply_job_update(core: &Arc<Core>, u: JobUpdate) -> anyhow::Result<()> {
-    let Some(mut rec) = core.store.recording(u.id)? else { return Ok(()) };
+    let terminal = matches!(u.state, JobState::Done | JobState::Failed { .. } | JobState::Idle);
+    let Some(mut rec) = core.store.recording(u.id)? else {
+        if terminal {
+            vf_meetings::forget_pieces(&core.paths.recordings, u.id);
+        }
+        return Ok(());
+    };
     match u.kind {
         JobKind::Transcribe => rec.transcript = u.state.clone(),
         JobKind::Summarize => rec.summary = u.state.clone(),
@@ -526,15 +538,14 @@ fn apply_job_update(core: &Arc<Core>, u: JobUpdate) -> anyhow::Result<()> {
     }
     rec.updated_at = now_iso();
     core.store.update_recording(&rec)?;
-    let terminal = matches!(u.state, JobState::Done | JobState::Failed { .. } | JobState::Idle);
     if terminal && u.kind == JobKind::Transcribe {
         crate::meetings::transcript_ended(core, u.id);
+        // After a failure they stay, so pressing the button again goes on from there.
+        if !matches!(u.state, JobState::Failed { .. }) {
+            vf_meetings::forget_pieces(&core.paths.recordings, u.id);
+        }
     }
     core.emit_job(u.id, u.kind, u.state);
-    if terminal && core.jobs.is_idle() {
-        let stt = core.meet_stt.clone();
-        tauri::async_runtime::spawn(async move { stt.unload().await });
-    }
     if then_summarize {
         let core = core.clone();
         tauri::async_runtime::spawn(async move {

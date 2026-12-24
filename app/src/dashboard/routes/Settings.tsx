@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Link, useLocation } from "react-router";
-import { commands } from "@/lib/bindings";
+import { commands, events } from "@/lib/bindings";
 import type { EngineInfo, OverlayPosition, Retention, Settings_Deserialize, Settings_Serialize, Theme } from "@/lib/bindings";
 import { bytes, chordLabel, plural } from "@/lib/format";
 import { getPath, setPath } from "@/lib/merge";
 import { errorMessage } from "@/lib/platform";
 import { ChordInput } from "@/dashboard/components/ChordInput";
 import { Action, Button, Input, Keys, Option, Select, Switch, useToast } from "@/dashboard/components/ui";
-import { useLoad } from "@/dashboard/hooks";
+import { useEvent, useLoad } from "@/dashboard/hooks";
 import { useSettings } from "@/dashboard/settings";
 import { fields, groups, matches, rows } from "@/dashboard/routes/settingsFields";
 import type { Row, RowId } from "@/dashboard/routes/settingsFields";
@@ -68,6 +68,7 @@ function Page({ settings: s, save }: { settings: Settings_Serialize; save: (p: S
   const devices = useLoad(() => commands.listDevices());
   const models = useLoad(() => commands.listModels());
   const engine = useLoad(() => commands.engineInfo());
+  useEvent(events.modelEvent, () => void engine.reload());
   const report = useLoad(() => commands.getCapabilities());
   const v1 = useLoad(() => commands.v1Waiting());
   const [copying, setCopying] = useState(false);

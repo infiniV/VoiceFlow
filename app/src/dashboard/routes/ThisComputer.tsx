@@ -44,6 +44,8 @@ export function ThisComputerPage() {
   const engine = useLoad(() => commands.engineInfo());
   const devices = useLoad(() => commands.listDevices());
   useEvent(events.capabilitiesEvent, (r) => report.setData(r));
+  // Also sent when the model moves to another processor.
+  useEvent(events.modelEvent, () => void engine.reload());
 
   const copy = useCopy();
 

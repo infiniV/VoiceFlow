@@ -8,8 +8,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use tokio::sync::mpsc;
 use vf_core::{
-    DeviceKind, ExportFormat, JobState, MeetingSegment, ModelId, ModelSpec, ModelStatus, Recording, RecordingId,
-    RecordingState, Settings, Speaker, SpeechEngine, SttOptions, SttResult, TimedText,
+    DeviceKind, ExportFormat, FileJob, JobState, MeetingSegment, ModelId, ModelSpec, ModelStatus, Piece, Recording,
+    RecordingId, RecordingState, Settings, Speaker, SpeechEngine, SttOptions,
 };
 
 /// Exit code when the model is not on disk.
@@ -87,24 +87,34 @@ async fn transcribe(
 
     eprintln!("loading {}", model_id.0);
     let exe = std::env::current_exe().context("locating the voiceflow executable")?;
-    let engine = vf_stt::Supervisor::new(exe);
-    engine.load(&spec, &downloader.path(&spec), settings.stt.compute).await?;
+    let engine = vf_stt::Supervisor::new(exe, tokio::runtime::Handle::current());
+    let model_path = downloader.path(&spec);
+    engine.load(&spec, &model_path, settings.stt.compute).await?;
 
     let opts = SttOptions { language: settings.stt.language.clone(), word_timestamps: true, ..Default::default() };
     let channels = vf_meetings::channels_for(info.channels as u8);
     let mut results = Vec::new();
     for ch in channels {
-        let (tx, mut rx) = mpsc::channel::<f32>(64);
+        let (tx, mut rx) = mpsc::unbounded_channel::<Piece>();
+        let job = FileJob {
+            model: spec.clone(),
+            model_path: model_path.clone(),
+            compute: settings.stt.compute,
+            wav: wav.clone(),
+            ch,
+            opts: opts.clone(),
+            from: 0,
+        };
         let label = format!("{ch:?}");
         let relay = tokio::spawn(async move {
             while let Some(p) = rx.recv().await {
-                eprint!("\rtranscribing {label}: {:3.0}%", p.clamp(0.0, 1.0) * 100.0);
+                eprint!("\rtranscribing {label}: {:3.0}%", p.progress.clamp(0.0, 1.0) * 100.0);
             }
             eprintln!();
         });
-        let result = engine.transcribe_file(&wav, ch, opts.clone(), tx).await;
+        let result = engine.transcribe_file(job, tx).await;
         let _ = relay.await;
-        results.push(timed(result.with_context(|| format!("transcribing the {ch:?} channel"))?));
+        results.push(result.with_context(|| format!("transcribing the {ch:?} channel"))?.segments);
     }
     let segments: Vec<MeetingSegment> = match &results[..] {
         [left, right] => vf_meetings::merge_channels(left, right),
@@ -151,14 +161,6 @@ async fn transcribe(
 
 fn find_model(models_dir: &Path, id: &ModelId) -> Option<ModelSpec> {
     vf_stt::catalog::find(id).or_else(|| vf_stt::imported_models(models_dir).into_iter().find(|m| &m.id == id))
-}
-
-/// Same fallback as the meeting job queue: an engine without segment timings still yields one segment.
-fn timed(r: SttResult) -> Vec<TimedText> {
-    if r.segments.is_empty() && !r.text.trim().is_empty() {
-        return vec![TimedText { start_ms: 0, end_ms: r.timings.audio_ms, text: r.text }];
-    }
-    r.segments
 }
 
 struct RemoveOnDrop(PathBuf);

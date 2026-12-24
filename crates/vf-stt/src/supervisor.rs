@@ -73,8 +73,10 @@ impl State {
             End::Fault | End::Asked => false,
         };
         if always {
+            log::warn!("stt: the CPU does it until another model or processor is chosen");
             self.cpu = OnCpu::Always;
         } else if self.cpu == OnCpu::No {
+            log::warn!("stt: this take runs on the CPU");
             self.cpu = OnCpu::Once;
         }
     }
@@ -165,6 +167,7 @@ impl Supervisor {
                 }
                 (st.cpu, st.gpu_worked, st.gpu_hung) = (OnCpu::No, false, false);
             }
+            st.try_gpu_again();
         }
         self.ready().await
     }
