@@ -383,23 +383,24 @@ SLOW=$VF_AGENT_DATA/orrery-slow
 mkdir -p "$SLOW" && touch "$SLOW/settingsFields.ts" && GIT_CONFIG_GLOBAL=/dev/null git -C "$SLOW" init -q
 python3 -I -c "$OPEN_TERMINAL" "$SLOW" >/dev/null 2>&1 &
 SLOW_PID=$!
-late_click() { # late_click <switch>: prints the ms from the release to the end of the take
+# Without the time in the speech model, which moves by a second or more when the machine is busy.
+late_click() { # late_click <switch>: prints the ms from the release to the end of the take, outside the speech model
   call set_settings "$(call get_settings | jq_py "s=d['ok']; s['text']['file_names']=$1; print(json.dumps({'settings': s}))")" >/dev/null
   desktop '{"focus":{"id":"main","app":"firefox"}}' '' >/dev/null
   call hear "{\"text\":\"$SAID\"}" >/dev/null
-  local m t; m=$("$A" mark)
+  local m t ms; m=$("$A" mark)
   "$A" ptt start --audio-file "$CLIP" >/dev/null
   "$A" wait AudioFileEnd --contains Dictation --since "$m" --timeout 30 >/dev/null
   desktop "{\"focus\":{\"id\":\"main\",\"app\":\"foot\",\"pid\":$SLOW_PID}}" '' >/dev/null
   m=$("$A" mark); t=$(date +%s%3N)
   "$A" ptt stop >/dev/null
   "$A" wait TakeEvent --since "$m" --timeout 60 >/dev/null
-  echo $(($(date +%s%3N) - t))
+  ms=$(($(date +%s%3N) - t)); echo $((ms - $(field "$(newest)" t_stt_ms)))
 }
 off_ms=$(late_click False)
 touch "$RES/bin/slow"; n=$(sink_size); slow_ms=$(late_click True); got=$(tail -c +$((n + 1)) "$SINK"); rm -f "$RES/bin/slow"
-detail="$slow_ms ms from release to the end, $off_ms with the switch off, git hangs 5000: \"$got\""
-[ -e "$RES/bin/hung" ] && [ "$got" = "$SAID" ] && [ $((slow_ms - off_ms)) -lt 1000 ] && pred PASS names.a_slow_listing_delays_nothing "$detail" || pred FAIL names.a_slow_listing_delays_nothing "$detail"
+detail="$slow_ms ms from release to the end outside the speech model, $off_ms with the switch off, git hangs 5000: \"$got\""
+[ -e "$RES/bin/hung" ] && [ "$got" = "$SAID" ] && [ $((slow_ms - off_ms)) -lt 500 ] && pred PASS names.a_slow_listing_delays_nothing "$detail" || pred FAIL names.a_slow_listing_delays_nothing "$detail"
 kill "$TERM_PID" "$SLOW_PID"; TERM_PID= SLOW_PID=
 call set_settings "$(call get_settings | jq_py "s=d['ok']; s['text']['file_names']=True; print(json.dumps({'settings': s}))")" >/dev/null
 desktop '{"focus":{"id":"main","app":null}}' '' >/dev/null
