@@ -75,7 +75,9 @@ fn lines(bindings: &Hotkeys, target: BindTarget) -> Vec<(Line, Vec<Trigger>)> {
             (BindTarget::Exec(_), Action::Hold) => &[(false, "start"), (true, "stop")],
             (BindTarget::Exec(_), Action::Toggle) => &[(false, "toggle")],
             (BindTarget::Exec(_), _) => &[],
-            (BindTarget::Global(_), Action::Hold | Action::LanguageHold | Action::Command) => &[(false, ""), (true, "")],
+            (BindTarget::Global(_), Action::Hold | Action::LanguageHold | Action::Command) => {
+                &[(false, ""), (true, "")]
+            }
             (BindTarget::Global(_), _) => &[(false, "")],
         };
         for &(release, verb) in edges {

@@ -865,6 +865,7 @@ pub async fn history_retranscribe(app: AppHandle, id: DictationId, model: Option
 #[tauri::command]
 pub async fn history_audio(app: AppHandle, id: DictationId) -> Res<Option<PathBuf>> {
     Ok(core::get(&app).store.dictation_audio(id)?.filter(|p| p.is_file()))
+}
 
 #[tauri::command]
 pub async fn prompts_export(app: AppHandle, path: PathBuf) -> Res<u32> {

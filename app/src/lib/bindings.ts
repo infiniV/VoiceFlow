@@ -61,6 +61,16 @@ export const commands = {
 	recordingImport: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<Recording_Serialize>("recording_import", { path }, options),
 	/** Fix-last: learn from the corrected text like a history edit, then copy it. */
 	fixLastApply: (id: DictationId, fin: string, options?: InvokeOptions) => __TAURI_INVOKE<DictionaryEntry_Serialize[]>("fix_last_apply", { id, fin }, options),
+	historySetSaved: (id: DictationId, saved: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("history_set_saved", { id, saved }, options),
+	/** How many dictations `retention` would delete now (starred rows are never counted). */
+	historyRetentionPreview: (retention: Retention, options?: InvokeOptions) => __TAURI_INVOKE<number>("history_retention_preview", { retention }, options),
+	/** Transcribes the dictation's saved audio again and returns the new after-rules text without saving it. */
+	historyRetranscribe: (id: DictationId, model: ModelId | null, options?: InvokeOptions) => __TAURI_INVOKE<string>("history_retranscribe", { id, model }, options),
+	/** The dictation's saved WAV, if it still exists on disk. */
+	historyAudio: (id: DictationId, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("history_audio", { id }, options),
+	promptsExport: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<number>("prompts_export", { path }, options),
+	/** The current prompts with the file's merged in. Does not save; the UI saves via `set_settings`. */
+	promptsImport: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<CleanupPrompt[]>("prompts_import", { path }, options),
 	openDashboard: (route: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_dashboard", { route }, options),
 	quit: (options?: InvokeOptions) => __TAURI_INVOKE<null>("quit", undefined, options),
 };
@@ -129,6 +139,8 @@ export type AppOverride_Deserialize = {
 	chord?: PasteChord | null,
 	cleanup?: boolean | null,
 	style?: Style | null,
+	/**  Prompt id for this app; `None` uses `Cleanup.prompt`. */
+	prompt?: string | null,
 };
 
 export type AppOverride_Serialize = {
@@ -136,6 +148,8 @@ export type AppOverride_Serialize = {
 	chord: PasteChord | null,
 	cleanup: boolean | null,
 	style: Style | null,
+	/**  Prompt id for this app; `None` uses `Cleanup.prompt`. */
+	prompt: string | null,
 };
 
 export type Audio = Audio_Serialize | Audio_Deserialize;
@@ -223,11 +237,21 @@ export type Chord = Key[];
 
 export type Cleanup = Cleanup_Serialize | Cleanup_Deserialize;
 
+/**  A named cleanup prompt. `template` may use `${output}`, `${app}` and `${vocabulary}`. */
+export type CleanupPrompt = {
+	id: string,
+	name: string,
+	template: string,
+};
+
 export type Cleanup_Deserialize = {
 	enabled?: boolean,
 	provider?: ProviderId | null,
 	model?: string,
 	style?: Style,
+	prompts?: CleanupPrompt[],
+	/**  Selected prompt id; `None` uses the built-in prompt with `style`. */
+	prompt?: string | null,
 };
 
 export type Cleanup_Serialize = {
@@ -235,6 +259,9 @@ export type Cleanup_Serialize = {
 	provider: ProviderId | null,
 	model: string,
 	style: Style,
+	prompts: CleanupPrompt[],
+	/**  Selected prompt id; `None` uses the built-in prompt with `style`. */
+	prompt: string | null,
 };
 
 export type ClipboardMethod = "DataControl" | "Portal" | "X11" | "MacPasteboard" | "WinClipboard" | "WlCopyBin";
@@ -290,6 +317,8 @@ export type DictationRecord_Deserialize = {
 	t_llm_ms?: number | null,
 	t_paste_ms: number,
 	delivery: Delivery,
+	/**  Starred in history; the retention sweep keeps it. */
+	saved?: boolean,
 };
 
 export type DictationRecord_Serialize = {
@@ -311,6 +340,8 @@ export type DictationRecord_Serialize = {
 	t_llm_ms: number | null,
 	t_paste_ms: number,
 	delivery: Delivery,
+	/**  Starred in history; the retention sweep keeps it. */
+	saved: boolean,
 };
 
 export type DictionaryEntry = DictionaryEntry_Serialize | DictionaryEntry_Deserialize;
@@ -423,6 +454,8 @@ export type Hotkeys_Deserialize = {
 	toggle?: Chord | null,
 	fix_last?: Chord | null,
 	paste_last?: Chord | null,
+	/**  Second hold key that dictates in `stt.alt_language`. */
+	language_hold?: Chord | null,
 	/**  Command mode: hold, speak an instruction, and the selection is rewritten (F9). */
 	command?: Chord | null,
 	method?: MethodPref<HotkeyMethod>,
@@ -433,6 +466,8 @@ export type Hotkeys_Serialize = {
 	toggle: Chord | null,
 	fix_last: Chord | null,
 	paste_last: Chord | null,
+	/**  Second hold key that dictates in `stt.alt_language`. */
+	language_hold: Chord | null,
 	/**  Command mode: hold, speak an instruction, and the selection is rewritten (F9). */
 	command: Chord | null,
 	method: MethodPref<HotkeyMethod>,
@@ -833,6 +868,8 @@ export type Stt_Deserialize = {
 	language?: Language,
 	compute?: ComputePref,
 	incremental?: boolean,
+	/**  Language forced while the `hotkeys.language_hold` key is held. */
+	alt_language?: Language,
 	unload_after?: UnloadAfter,
 };
 
@@ -841,6 +878,8 @@ export type Stt_Serialize = {
 	language: Language,
 	compute: ComputePref,
 	incremental: boolean,
+	/**  Language forced while the `hotkeys.language_hold` key is held. */
+	alt_language: Language,
 	unload_after: UnloadAfter,
 };
 
@@ -959,6 +998,12 @@ export type MockCommandHandlers = {
     recordingExport: (args: { id: RecordingId; format: ExportFormat }) => string | Promise<string>,
     recordingImport: (args: { path: string }) => Recording_Serialize | Promise<Recording_Serialize>,
     fixLastApply: (args: { id: DictationId; fin: string }) => DictionaryEntry_Serialize[] | Promise<DictionaryEntry_Serialize[]>,
+    historySetSaved: (args: { id: DictationId; saved: boolean }) => null | Promise<null>,
+    historyRetentionPreview: (args: { retention: Retention }) => number | Promise<number>,
+    historyRetranscribe: (args: { id: DictationId; model: ModelId | null }) => string | Promise<string>,
+    historyAudio: (args: { id: DictationId }) => string | null | Promise<string | null>,
+    promptsExport: (args: { path: string }) => number | Promise<number>,
+    promptsImport: (args: { path: string }) => CleanupPrompt[] | Promise<CleanupPrompt[]>,
     openDashboard: (args: { route: string }) => null | Promise<null>,
     quit: () => null | Promise<null>,
 };
@@ -1091,6 +1136,12 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): MockC
             case "recording_export": calls.push({ command: "recordingExport", args }); return mockCommandHandler(mockHandlers.recordingExport, "recording_export", args);
             case "recording_import": calls.push({ command: "recordingImport", args }); return mockCommandHandler(mockHandlers.recordingImport, "recording_import", args);
             case "fix_last_apply": calls.push({ command: "fixLastApply", args }); return mockCommandHandler(mockHandlers.fixLastApply, "fix_last_apply", args);
+            case "history_set_saved": calls.push({ command: "historySetSaved", args }); return mockCommandHandler(mockHandlers.historySetSaved, "history_set_saved", args);
+            case "history_retention_preview": calls.push({ command: "historyRetentionPreview", args }); return mockCommandHandler(mockHandlers.historyRetentionPreview, "history_retention_preview", args);
+            case "history_retranscribe": calls.push({ command: "historyRetranscribe", args }); return mockCommandHandler(mockHandlers.historyRetranscribe, "history_retranscribe", args);
+            case "history_audio": calls.push({ command: "historyAudio", args }); return mockCommandHandler(mockHandlers.historyAudio, "history_audio", args);
+            case "prompts_export": calls.push({ command: "promptsExport", args }); return mockCommandHandler(mockHandlers.promptsExport, "prompts_export", args);
+            case "prompts_import": calls.push({ command: "promptsImport", args }); return mockCommandHandler(mockHandlers.promptsImport, "prompts_import", args);
             case "open_dashboard": calls.push({ command: "openDashboard", args }); return mockCommandHandler(mockHandlers.openDashboard, "open_dashboard", args);
             case "quit": calls.push({ command: "quit", args }); return mockCommandHandler(mockHandlers.quit, "quit", args);
             default:
