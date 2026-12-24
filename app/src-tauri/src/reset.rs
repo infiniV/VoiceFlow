@@ -96,7 +96,6 @@ async fn stop_work(core: &Core) {
     while (loading() || !core.jobs.is_idle()) && since.elapsed() < STOPPING {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    core.meet_stt.unload().await;
     core.stt.unload().await;
 }
 

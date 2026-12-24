@@ -3,8 +3,9 @@
 # clip into the file sink, correct it and accept the suggested spelling, dictate again, drive the hotkey (tap, hold, slow
 # press), lose takes in every way (noise, cancel, missed speech, a kill) and find them in history, record a file-backed meeting (mic = silence,
 # loopback = JFK) and transcribe it, delete its folder and fill its disk while it records, and kill the app twice in the
-# middle of a transcript. Before that, scripts/e2e-data.sh starts the app on damaged data folders and
-# scripts/e2e-privacy.sh checks staying offline, the problem report and "Erase everything".
+# middle of a transcript. Then dictate beside a long transcript, and with the speech worker killed, stopped and
+# unloaded. Before all that, scripts/e2e-data.sh starts the app on damaged data folders and scripts/e2e-privacy.sh
+# checks staying offline, the problem report and "Erase everything".
 # Then a second instance where setup is not done and the speech model comes late, and one for each way GNOME and KDE
 # can paste, or not.
 #
@@ -87,7 +88,7 @@ done < <("$ROOT/scripts/e2e-data.sh" "$RES/data" 2>"$RES/data.err")
 while read -r verdict name detail; do
   case $verdict in PASS | FAIL) pred "$verdict" "$name" "${detail#:: }" ;; esac
 done < <("$ROOT/scripts/e2e-privacy.sh" "$RES/privacy" 2>"$RES/privacy.err")
-[ "$(grep -c ' privacy\.' "$SUMMARY")" -ge 33 ] || pred FAIL privacy.ran "$(tail -3 "$RES/privacy.err")"
+[ "$(grep -c ' privacy\.' "$SUMMARY")" -ge 35 ] || pred FAIL privacy.ran "$(tail -3 "$RES/privacy.err")"
 
 # The app finds this git first. It is the real one, and hangs while the file `slow` is there.
 mkdir -p "$RES/bin"
@@ -516,13 +517,11 @@ kept_proof=$(mic_is 'p')
 # Our own start sound, as loud as the file is, is not a word.
 row_is takes.the_start_sound_is_not_a_word "$(take "$ROOT/app/src-tauri/cues/start.wav" stop)" '"Empty"' 500 "$n"
 
-call deafen '{"decodes":2}' >/dev/null
+call deafen '{"decodes":1}' >/dev/null
 pm=$("$A" mark); n=$(sink_size); missed=$(take "$CLIP" stop)
 pill_says pill.no_text "$pm" "Recording Writing NoText:kept"
 row_is takes.missed_speech_is_not_silence "$missed" MissedSpeech 3300 "$n"
 retry takes.retry_missed_speech "$missed"
-call deafen '{"decodes":1}' >/dev/null
-row_is takes.empty_decode_is_tried_again "$(take "$CLIP" stop)" Delivered 3300
 
 pm=$("$A" mark); n=$(sink_size); cancelled=$(take "$CLIP" cancel)
 pill_says pill.cancel_shows_nothing "$pm" "Recording Hidden"
@@ -711,6 +710,59 @@ for _ in $(seq 100); do r=$(field "$(recording "$full")" transcript); [[ $r == *
 m=$("$A" mark); call recording_transcribe "{\"id\":$full,\"model\":null}" >/dev/null
 "$A" wait JobEvent --contains Transcribe --contains '"Done"' --since "$m" --timeout 180 >/dev/null &&
   pred PASS step6.starts_again_when_asked || pred FAIL step6.starts_again_when_asked "$(recording "$full")"
+
+# One speech worker for everything. The transcript of a long file is under way while somebody dictates.
+worker() { call stt_worker | jq_py "w=d['ok']; print($1)"; }
+workers() { pgrep -P "$(app_pid)" -f 'stt-worker' | wc -l; }
+said_once() { [ "$(tail -c +$(($1 + 1)) "$SINK" | grep -oE "fellow Ameri[ck]ans" | wc -l)" = 1 ]; }
+tail_ms() { python3 -I -c 'import json,sys; x=json.loads(sys.argv[1]); print(sum(x.get(k) or 0 for k in ("t_tail_ms","t_rules_ms","t_paste_ms")))' "$1"; }
+BIG=$VF_AGENT_DATA/big.wav
+python3 -I -c "
+import sys,wave
+with wave.open(sys.argv[1]) as r: p, pcm = r.getparams(), r.readframes(r.getnframes())
+with wave.open(sys.argv[2],'wb') as w: w.setparams(p); [w.writeframes(pcm) for _ in range(60)]" "$JFK" "$BIG"
+idle=$(tail_ms "$(take "$CLIP" stop)")
+full=$(call recording_import "{\"path\":\"$BIG\"}" | jq_py 'print(d["ok"]["id"])')
+m=$("$A" mark); call recording_transcribe "{\"id\":$full,\"model\":null}" >/dev/null; writing
+job_runs() { [[ $(field "$(recording "$full")" transcript) == *Running* ]]; }
+n=$(sink_size); r=$(take "$CLIP" stop); busy=$(tail_ms "$r")
+got="$busy ms from release to text, $idle ms when idle, $(workers) worker"
+said_once "$n" && job_runs && [ "$(workers)" = 1 ] && [ "$busy" -le $((idle + 1000)) ] && pred PASS worker.dictation_beside_a_transcript "$got" ||
+  pred FAIL worker.dictation_beside_a_transcript "$got; $r; $(recording "$full")"
+
+# worker_fails <name> <signal>: the worker gets it 1 s into a take. The text still comes, once, and soon.
+worker_fails() {
+  local pid before t m r
+  pid=$(worker 'w["pid"]'); before=$(worker 'w["restarts"]'); n=$(sink_size); m=$("$A" mark)
+  "$A" ptt start --audio-file "$CLIP" >/dev/null
+  sleep 1
+  [ "$(ps -o ppid= -p "$pid" | tr -d ' ')" = "$(app_pid)" ] && kill "$2" "$pid" || say "INFO $1: $pid is not our worker"
+  "$A" wait AudioFileEnd --contains Dictation --since "$m" --timeout 30 >/dev/null
+  t=$(now_ms); "$A" ptt stop >/dev/null
+  "$A" wait TakeEvent --since "$m" --timeout 90 >/dev/null
+  t=$(($(now_ms) - t)); r=$(newest)
+  got="$t ms to the text, restarts $before then $(worker 'w["restarts"]'), outcome=$(field "$r" outcome)"
+  said_once "$n" && [[ $(field "$r" outcome) == *Delivered* ]] && [ "$t" -le 20000 ] && ! kill -0 "$pid" 2>/dev/null &&
+    [ "$(worker 'w["restarts"]')" = $((before + 1)) ] && pred PASS "$1" "$got" || pred FAIL "$1" "$got; $r"
+}
+worker_fails worker.killed_during_a_take -9
+job_runs || say "INFO the transcript was over before the worker was stopped"
+worker_fails worker.stopped_during_a_take -STOP
+"$A" wait JobEvent --contains Transcribe --contains '"Done"' --contains "\"id\":$full," --since "$m" --timeout 400 >/dev/null
+got=$(call recording_get "{\"id\":$full}" | jq_py '
+r, s = d["ok"]["recording"], d["ok"]["segments"]
+n = sum(x["text"].count("fellow") for x in s)
+print("ok" if r["transcript"] == "Done" and n == 60 else "bad", r["transcript"], n, "of 60 sentences")')
+[[ $got = ok* ]] && [ -z "$(find "$VF_AGENT_DATA/recordings" -name '*.pieces*')" ] && pred PASS worker.transcript_survives_both "$got" ||
+  pred FAIL worker.transcript_survives_both "$got $(find "$VF_AGENT_DATA/recordings" -name '*.pieces*')"
+
+pid=$(worker 'w["pid"]'); call unload_after_ms '{"ms":1500}' >/dev/null
+for _ in $(seq 50); do [ "$(worker 'w["pid"]')" = None ] && break; sleep 0.2; done
+[ "$(worker 'w["pid"]')" = None ] && [ "$(workers)" = 0 ] && ! kill -0 "$pid" 2>/dev/null && pred PASS worker.leaves_when_idle ||
+  pred FAIL worker.leaves_when_idle "$(call stt_worker), $(workers) running"
+call unload_after_ms '{"ms":0}' >/dev/null
+n=$(sink_size); r=$(take "$CLIP" stop)
+said_once "$n" && row_is worker.the_next_take_brings_it_back "$r" Delivered 3300 || pred FAIL worker.the_next_take_brings_it_back "$r"
 
 grep -E "ERROR|panicked" "$VF_AGENT_DATA/e2e/app.log" | head -5 | sed 's/^/INFO app.log: /' | tee -a "$SUMMARY"
 

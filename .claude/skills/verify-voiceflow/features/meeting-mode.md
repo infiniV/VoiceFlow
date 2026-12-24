@@ -47,4 +47,4 @@ Preconditions:
 - A file source keeps sending silence after its end until `meeting_stop`; duration is wall-clock, not file length.
 - One source gives a mono WAV and every segment is labelled by that source (`Me` for mic only, `Them` for loopback only).
 - `recording_summarize` needs an LLM provider (network, keys): NOT VERIFIED headless unless a local mock provider is configured.
-- Long recordings: `read_wav` loads the whole file into the meeting worker (~2 GB peak for 2 hours). Don't feed hour-long files in a routine run.
+- Long recordings: `read_wav` loads the whole file into the speech worker (~2 GB peak for 2 hours). Don't feed hour-long files in a routine run.

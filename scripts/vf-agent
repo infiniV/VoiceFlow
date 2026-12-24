@@ -16,7 +16,7 @@
 # D-Bus session (no tray, portal, MPRIS or single-instance collision), WAYLAND_DISPLAY/DISPLAY unset, and the app's
 # own --headless (no tray, windows, hotkeys, mic, cues, media pause, v1 import; output to $DATA/e2e/delivered.txt).
 #
-# Env: VF_AGENT_BIN (binary), CARGO_TARGET_DIR, VF_AGENT_PROFILE, VF_AGENT_SPEECH_MODEL / VF_AGENT_VAD_MODEL (linked
+# Env: VF_AGENT_BIN (binary), CARGO_TARGET_DIR, VF_AGENT_PROFILE, VF_AGENT_FEATURES (more for `build`), VF_AGENT_SPEECH_MODEL / VF_AGENT_VAD_MODEL (linked
 # into DATA/models at start; VF_AGENT_MODELS=0 skips), VOICEFLOW_LOG (debug for more).
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -53,7 +53,7 @@ guard_default_dir() {
 
 cmd_build() {
   # --workspace: the same library features as scripts/check.sh, so its build is reused.
-  (cd "$ROOT" && cargo build --workspace --bin voiceflow --profile "$PROFILE" --features voiceflow/e2e) || die "build failed"
+  (cd "$ROOT" && cargo build --workspace --bin voiceflow --profile "$PROFILE" --features "voiceflow/e2e${VF_AGENT_FEATURES:+,$VF_AGENT_FEATURES}") || die "build failed"
   echo "BIN=$BIN"
 }
 

@@ -6,7 +6,7 @@
 //! for the memory numbers (`/proc/<pid>/status`).
 #![allow(clippy::print_stdout, clippy::print_stderr, reason = "command-line example: output is the point")]
 use std::time::Instant;
-use vf_core::{ComputePref, ModelFamily, ModelId, ModelRole, ModelSpec, SpeechEngine};
+use vf_core::{ComputePref, ModelFamily, ModelId, ModelRole, ModelSpec};
 use vf_stt::Supervisor;
 
 const DEFAULT_MODEL: &str = "/data/voiceflow-v2/evidence/stt/models/cohere-transcribe-2.0-nano-Q4_K_M.gguf";
@@ -46,7 +46,7 @@ fn main() -> anyhow::Result<()> {
     }
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     rt.block_on(async move {
-        let sup = Supervisor::new(std::env::current_exe()?);
+        let sup = Supervisor::new(std::env::current_exe()?, tokio::runtime::Handle::current());
         let spec = ModelSpec {
             id: ModelId("custom:unload-rss".into()),
             name: "unload-rss".into(),
@@ -65,7 +65,7 @@ fn main() -> anyhow::Result<()> {
         for round in 1..=2 {
             let t = Instant::now();
             let info = sup.load(&spec, model.as_ref(), compute).await?;
-            let pid = sup.worker_pid().await.ok_or_else(|| anyhow::anyhow!("no worker after load"))?;
+            let pid = sup.worker_pid().ok_or_else(|| anyhow::anyhow!("no worker after load"))?;
             println!(
                 "round {round}: loaded in {} ms on {}; worker {pid}: {}",
                 t.elapsed().as_millis(),
@@ -78,7 +78,7 @@ fn main() -> anyhow::Result<()> {
                 "round {round}: unloaded in {} ms; info={:?} worker_pid={:?}; /proc/{pid}: {}",
                 t.elapsed().as_millis(),
                 sup.info(),
-                sup.worker_pid().await,
+                sup.worker_pid(),
                 mem(pid)
             );
             anyhow::ensure!(sup.info().is_none() && mem(pid) == "gone", "worker {pid} survived the unload");

@@ -1,10 +1,11 @@
-//! The `stt-worker` side: a request loop over an [`Engine`], cutting a long take at its pauses.
-use crate::protocol::{self, Request, Response};
-use std::io::{Read, Write};
+//! What the `stt-worker` does with audio: a long take is cut at its pauses, a meeting into chunks. `serve.rs` decides
+//! what comes first.
 use std::path::Path;
-use std::sync::mpsc;
+use std::sync::Arc;
 use std::time::Instant;
-use vf_core::{Channel, ComputePref, EngineInfo, ModelSpec, SessionId, SttOptions, SttResult, SttTimings, TimedText};
+use vf_core::{
+    Channel, ComputePref, EngineInfo, ModelSpec, Piece, SessionId, SttOptions, SttResult, SttTimings, TimedText,
+};
 
 pub const RATE: usize = 16_000;
 
@@ -29,7 +30,10 @@ pub struct Decoded {
     pub segments: Vec<(u64, u64, String)>,
 }
 
-pub trait Engine {
+/// `true` stops the decode that is running, from any thread; `false` allows the next one.
+pub type Stopper = Arc<dyn Fn(bool) + Send + Sync>;
+
+pub trait Engine: Send {
     fn load(&mut self, spec: &ModelSpec, path: &Path, compute: ComputePref) -> Result<EngineInfo, Fault>;
     fn decode(&mut self, pcm: &[f32], opts: &SttOptions, timestamps: bool) -> Result<Decoded, Fault>;
     /// Longest clip `decode` accepts, in samples.
@@ -43,6 +47,45 @@ pub trait Engine {
     fn vad_reset(&mut self);
     /// Speech spans `(start, end)` in samples over a whole clip, or `None` without VAD.
     fn vad_spans(&mut self, pcm: &[f32]) -> Option<Vec<(usize, usize)>>;
+    /// An engine that only has the VAD, for a file beside the take that uses this one. `None` when there is no VAD.
+    fn listener(&self) -> Result<Option<Box<dyn Engine>>, Fault> {
+        Ok(None)
+    }
+    fn stopper(&self) -> Option<Stopper> {
+        None
+    }
+}
+
+/// The model of one engine with the ear of another.
+struct Pair<'a> {
+    model: &'a mut dyn Engine,
+    ear: Option<&'a mut Box<dyn Engine>>,
+}
+
+impl Engine for Pair<'_> {
+    fn load(&mut self, spec: &ModelSpec, path: &Path, compute: ComputePref) -> Result<EngineInfo, Fault> {
+        self.model.load(spec, path, compute)
+    }
+    fn decode(&mut self, pcm: &[f32], opts: &SttOptions, timestamps: bool) -> Result<Decoded, Fault> {
+        self.model.decode(pcm, opts, timestamps)
+    }
+    fn max_samples(&self) -> usize {
+        self.model.max_samples()
+    }
+    fn vad_frame(&self) -> Option<usize> {
+        self.ear.as_ref()?.vad_frame()
+    }
+    fn vad_feed(&mut self, pcm: &[f32]) -> Vec<f32> {
+        self.ear.as_mut().map_or_else(Vec::new, |e| e.vad_feed(pcm))
+    }
+    fn vad_reset(&mut self) {
+        if let Some(e) = &mut self.ear {
+            e.vad_reset();
+        }
+    }
+    fn vad_spans(&mut self, pcm: &[f32]) -> Option<Vec<(usize, usize)>> {
+        self.ear.as_mut()?.vad_spans(pcm)
+    }
 }
 
 /// Speech probability from which a VAD frame counts as a voice.
@@ -109,7 +152,11 @@ impl Dictation {
         }
     }
 
-    fn text(&self) -> String {
+    pub(crate) fn id(&self) -> SessionId {
+        self.s
+    }
+
+    pub(crate) fn text(&self) -> String {
         join(self.pieces.iter().map(|p| p.text.as_str()))
     }
 
@@ -250,103 +297,6 @@ fn join<'a>(parts: impl Iterator<Item = &'a str>) -> String {
     parts.map(str::trim).filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
-/// Serves the protocol until `Shutdown` or EOF. Returns the process exit code.
-pub fn serve(engine: &mut dyn Engine, input: impl Read + Send + 'static, mut output: impl Write) -> i32 {
-    let (tx, rx) = mpsc::channel::<std::io::Result<Request>>();
-    std::thread::spawn(move || {
-        let mut input = input;
-        loop {
-            let msg = match protocol::read_frame(&mut input) {
-                Ok(Some(body)) => protocol::decode::<Request>(&body),
-                Ok(None) => return,
-                Err(e) => Err(e),
-            };
-            let stop = msg.is_err();
-            if tx.send(msg).is_err() || stop {
-                return;
-            }
-        }
-    });
-
-    let mut session: Option<Dictation> = None;
-    let mut loaded = false;
-    let send = |out: &mut dyn Write, r: Response| protocol::write_frame(out, &r).is_ok();
-    for msg in rx {
-        let req = match msg {
-            Ok(r) => r,
-            Err(e) => {
-                log::error!("stt-worker: bad frame: {e}");
-                return 2;
-            }
-        };
-        let ok = match req {
-            Request::Load { spec, path, compute } => match engine.load(&spec, &path, compute) {
-                Ok(info) => {
-                    loaded = true;
-                    send(&mut output, Response::Loaded(info))
-                }
-                Err(f) => send(&mut output, Response::Error { message: f.message, gpu_fault: f.gpu }),
-            },
-            Request::Begin { s, opts } => {
-                engine.vad_reset();
-                let mut d = Dictation::new(s, opts, Cuts::default());
-                if !loaded {
-                    d.fault = Some(Fault::new("no model loaded"));
-                }
-                session = Some(d);
-                true
-            }
-            Request::Push { s, pcm } => match session.as_mut() {
-                Some(d) if d.s == s && d.fault.is_none() => {
-                    if d.push(engine, pcm) {
-                        let text = d.text();
-                        send(&mut output, Response::Partial { s, text })
-                    } else {
-                        true
-                    }
-                }
-                _ => true,
-            },
-            Request::Finish { s } => {
-                let received = Instant::now();
-                let r = match session.take() {
-                    Some(d) if d.s == s => d.finish(engine, received),
-                    _ => Err(Fault::new(format!("no session {}", s.0))),
-                };
-                match r {
-                    Ok(res) => send(&mut output, Response::Final(res)),
-                    Err(f) => send(&mut output, Response::Error { message: f.message, gpu_fault: f.gpu }),
-                }
-            }
-            Request::Cancel { s } => {
-                if session.as_ref().is_some_and(|d| d.s == s) {
-                    session = None;
-                    engine.vad_reset();
-                }
-                true
-            }
-            Request::File { wav, ch, opts } => {
-                let r = if loaded {
-                    transcribe_file(engine, &wav, ch, &opts, &mut |p| {
-                        send(&mut output, Response::Progress(p));
-                    })
-                } else {
-                    Err(Fault::new("no model loaded"))
-                };
-                match r {
-                    Ok(res) => send(&mut output, Response::Final(res)),
-                    Err(f) => send(&mut output, Response::Error { message: f.message, gpu_fault: f.gpu }),
-                }
-            }
-            Request::Shutdown => return 0,
-        };
-        if !ok {
-            return 3;
-        }
-    }
-    0
-}
-
 /// Reads a WAV as 16 kHz mono f32, picking `ch` from a stereo file (Mono averages the channels).
 pub fn read_wav(path: &Path, ch: Channel) -> Result<Vec<f32>, Fault> {
     let mut r = hound::WavReader::open(path).map_err(|e| Fault::new(format!("{}: {e}", path.display())))?;
@@ -406,57 +356,134 @@ pub fn chunks(spans: &[(usize, usize)], pcm: &[f32], max: usize) -> Vec<(usize, 
     out
 }
 
-pub fn transcribe_file(
-    engine: &mut dyn Engine,
-    wav: &Path,
-    ch: Channel,
-    opts: &SttOptions,
-    progress: &mut dyn FnMut(f32),
-) -> Result<SttResult, Fault> {
-    let started = Instant::now();
-    let pcm = read_wav(wav, ch)?;
-    let max = engine.max_samples();
-    let heard = engine.vad_spans(&pcm);
-    let voice = heard.as_ref().is_none_or(|spans| !spans.is_empty());
-    // A short file without a voice may be a whispered take. A long one is a silent meeting channel.
-    let whole = opts.no_vad || (!voice && pcm.len() <= max);
-    let plan = match heard {
-        Some(spans) if !whole => chunks(&spans, &pcm, max),
-        _ => chunks(&[(0, pcm.len())], &pcm, max),
-    };
-    let total: usize = plan.iter().map(|(s, e)| e - s).sum::<usize>().max(1);
-    let mut done = 0;
-    let mut segments = Vec::new();
-    let mut language = None;
-    progress(0.0);
-    if plan.is_empty() {
-        progress(1.0);
+/// One side of a meeting, decoded one chunk at a time.
+pub struct Pages {
+    pcm: Vec<f32>,
+    plan: Vec<(usize, usize)>,
+    next: usize,
+    /// Somebody speaks in it.
+    voice: bool,
+    language: Option<String>,
+    decode_ms: u64,
+}
+
+impl Pages {
+    /// Reads the file and finds the speech in it. The same file always gives the same chunks, so `from` takes up where
+    /// an earlier run stopped.
+    pub fn new(
+        wav: &Path,
+        ch: Channel,
+        from: u64,
+        max: usize,
+        ear: Option<&mut Box<dyn Engine>>,
+    ) -> Result<Pages, Fault> {
+        let pcm = read_wav(wav, ch)?;
+        let heard = ear.and_then(|e| e.vad_spans(&pcm));
+        let voice = heard.as_ref().is_none_or(|spans| !spans.is_empty());
+        // A short file without a voice may be a whisper. A long one is a silent meeting channel.
+        let whole = !voice && pcm.len() <= max;
+        let plan = match heard {
+            Some(spans) if !whole => chunks(&spans, &pcm, max),
+            _ => chunks(&[(0, pcm.len())], &pcm, max),
+        };
+        let next = plan.partition_point(|(_, e)| *e as u64 <= from);
+        Ok(Pages { pcm, plan, next, voice, language: None, decode_ms: 0 })
     }
-    for (s, e) in plan {
-        let d = decode_checked(engine, &pcm[s..e], opts, true, voice)?;
-        language = language.or(d.language);
-        if d.segments.is_empty() {
-            let text = d.text.trim().to_string();
-            if !text.is_empty() {
-                segments.push(TimedText { start_ms: ms(s), end_ms: ms(e), text });
-            }
-        } else {
-            for (a, b, text) in d.segments {
-                let text = text.trim().to_string();
-                if !text.is_empty() {
-                    segments.push(TimedText { start_ms: ms(s) + a, end_ms: ms(s) + b, text });
-                }
+
+    pub fn is_done(&self) -> bool {
+        self.next == self.plan.len()
+    }
+
+    /// How far it is, with the text of the last chunk.
+    pub fn piece(&self, segments: Vec<TimedText>) -> Piece {
+        let len = |plan: &[(usize, usize)]| plan.iter().map(|(s, e)| e - s).sum::<usize>();
+        let progress = match len(&self.plan) {
+            0 => 1.0,
+            all => len(&self.plan[..self.next]) as f32 / all as f32,
+        };
+        let upto = match self.next.checked_sub(1) {
+            _ if self.is_done() => self.pcm.len(),
+            Some(last) => self.plan[last].1,
+            None => 0,
+        };
+        Piece { upto: upto as u64, progress, segments }
+    }
+
+    /// Decodes the next chunk. `stopped` is asked right after the decode: if it says yes nothing counts, and the same
+    /// chunk is still the next one. A stopped decode can look like one that heard nothing.
+    pub fn step(
+        &mut self,
+        engine: &mut dyn Engine,
+        opts: &SttOptions,
+        stopped: impl FnOnce() -> bool,
+    ) -> Result<Option<Piece>, Fault> {
+        let Some(&(s, e)) = self.plan.get(self.next) else { return Ok(None) };
+        let t = Instant::now();
+        let d = decode_checked(engine, &self.pcm[s..e], opts, true, self.voice);
+        if stopped() {
+            return Ok(None);
+        }
+        let d = d?;
+        self.decode_ms += t.elapsed().as_millis() as u64;
+        self.next += 1;
+        if self.language.is_none() {
+            self.language = d.language;
+        }
+        let timed = if d.segments.is_empty() { vec![(0, ms(e) - ms(s), d.text)] } else { d.segments };
+        let said = timed.into_iter().map(|(a, b, text)| TimedText {
+            start_ms: ms(s) + a,
+            end_ms: ms(s) + b,
+            text: text.trim().to_string(),
+        });
+        Ok(Some(self.piece(said.filter(|t| !t.text.is_empty()).collect())))
+    }
+
+    /// What the pieces do not say.
+    pub fn result(&mut self) -> SttResult {
+        SttResult {
+            text: String::new(),
+            language: self.language.take(),
+            segments: Vec::new(),
+            timings: SttTimings { audio_ms: ms(self.pcm.len()), decode_ms: self.decode_ms, tail_ms: 0 },
+        }
+    }
+}
+
+/// The recording of a take, decoded by the same code and cut at the same places as when it is recorded.
+pub struct Replay {
+    pcm: Vec<f32>,
+    at: usize,
+    ear: Option<Box<dyn Engine>>,
+    take: Dictation,
+}
+
+impl Replay {
+    pub fn new(wav: &Path, opts: SttOptions, ear: Option<Box<dyn Engine>>) -> Result<Replay, Fault> {
+        let pcm = read_wav(wav, Channel::Mono)?;
+        Ok(Replay { pcm, at: 0, ear, take: Dictation::new(SessionId(0), opts, Cuts::default()) })
+    }
+
+    pub fn progress(&self) -> f32 {
+        self.at as f32 / self.pcm.len().max(1) as f32
+    }
+
+    /// Goes on until one segment is decoded. False when only [`Replay::finish`] is left.
+    pub fn step(&mut self, engine: &mut dyn Engine) -> bool {
+        let mut engine = Pair { model: engine, ear: self.ear.as_mut() };
+        while self.at < self.pcm.len() {
+            let end = (self.at + CHUNK).min(self.pcm.len());
+            let decoded = self.take.push(&mut engine, self.pcm[self.at..end].to_vec());
+            self.at = end;
+            if decoded {
+                return true;
             }
         }
-        done += e - s;
-        progress(done as f32 / total as f32);
+        false
     }
-    Ok(SttResult {
-        text: join(segments.iter().map(|t| t.text.as_str())),
-        language,
-        segments,
-        timings: SttTimings { audio_ms: ms(pcm.len()), decode_ms: started.elapsed().as_millis() as u64, tail_ms: 0 },
-    })
+
+    pub fn finish(mut self, engine: &mut dyn Engine) -> Result<SttResult, Fault> {
+        self.take.finish(&mut Pair { model: engine, ear: self.ear.as_mut() }, Instant::now())
+    }
 }
 
 #[cfg(test)]
@@ -558,30 +585,81 @@ mod tests {
         assert!(e.decodes.iter().all(|n| *n <= 28 * RATE), "{:?}", e.decodes);
     }
 
+    fn pages(e: &mut Fake, wav: &Path, from: u64) -> Vec<Piece> {
+        let mut ear: Box<dyn Engine> = Box::new(fake(e.vad));
+        let mut p = Pages::new(wav, Channel::Mono, from, e.max_samples(), Some(&mut ear)).unwrap();
+        let mut out = vec![p.piece(vec![])];
+        while !p.is_done() {
+            out.extend(p.step(e, &SttOptions::default(), || false).unwrap());
+        }
+        out
+    }
+
+    fn write(path: &Path, audio: &[f32]) {
+        let (channels, sample_rate) = (1, 16_000);
+        let sample_format = hound::SampleFormat::Float;
+        let spec = hound::WavSpec { channels, sample_rate, bits_per_sample: 32, sample_format };
+        let mut w = hound::WavWriter::create(path, spec).unwrap();
+        audio.iter().for_each(|v| w.write_sample(*v).unwrap());
+        w.finalize().unwrap();
+    }
+
+    fn folder(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("vf-stt-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_meeting_goes_on_from_any_piece_and_says_the_same() {
+        let (dir, mut e) = (folder("pages"), fake(true));
+        let wav = dir.join("a.wav");
+        write(&wav, &[tone(20_000), quiet(400), tone(50_000)].concat());
+        let all = pages(&mut e, &wav, 0);
+        assert_eq!((all[0].upto, all[0].progress), (0, 0.0));
+        assert!(all.len() >= 4, "{all:?}");
+        for (i, p) in all.iter().enumerate() {
+            assert_eq!(pages(&mut e, &wav, p.upto)[1..], all[i + 1..], "from {}", p.upto);
+        }
+        let last = all.last().unwrap();
+        assert_eq!((last.upto, last.progress), (70_400 * 16, 1.0));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_take_from_its_file_is_the_take_that_was_recorded() {
+        let (dir, mut e) = (folder("replay"), fake(true));
+        let wav = dir.join("a.wav");
+        let whisper = |seconds: usize| vec![SPEECH_LEVEL / 2.0; seconds * RATE];
+        let long = [tone(20_000), quiet(400), tone(10_600), quiet(1_000), tone(1_000)].concat();
+        for audio in [tone(900), quiet(900), whisper(5), whisper(40), long, vec![]] {
+            let live = take(&mut e, Cuts::default(), &audio, 1600);
+            let decodes = std::mem::take(&mut e.decodes);
+            write(&wav, &audio);
+            // Another take is under way on the same engine: its own VAD stream must not notice.
+            e.vad_feed(&tone(10));
+            let before = e.pending.clone();
+            let mut r = Replay::new(&wav, SttOptions::default(), Some(Box::new(fake(true)))).unwrap();
+            while r.step(&mut e) {}
+            let again = r.finish(&mut e).unwrap();
+            assert_eq!((again.text, again.segments), (live.text, live.segments));
+            assert_eq!((&e.decodes, &e.pending), (&decodes, &before));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn a_file_without_a_voice_is_decoded_unless_it_is_long() {
-        let dir = std::env::temp_dir().join(format!("vf-stt-whisper-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let text = |level: f32, seconds: usize, no_vad: bool| {
-            let path = dir.join("a.wav");
-            let spec = hound::WavSpec {
-                channels: 1,
-                sample_rate: 16_000,
-                bits_per_sample: 32,
-                sample_format: hound::SampleFormat::Float,
-            };
-            let mut w = hound::WavWriter::create(&path, spec).unwrap();
-            (0..seconds * RATE).for_each(|_| w.write_sample(level).unwrap());
-            w.finalize().unwrap();
-            let opts = SttOptions { no_vad, ..Default::default() };
-            transcribe_file(&mut fake(true), &path, Channel::Mono, &opts, &mut |_| {}).unwrap().text
+        let dir = folder("whisper");
+        let wav = dir.join("a.wav");
+        let text = |level: f32, seconds: usize| {
+            write(&wav, &vec![level; seconds * RATE]);
+            let pieces = pages(&mut fake(true), &wav, 0);
+            join(pieces.iter().flat_map(|p| &p.segments).map(|t| t.text.as_str()))
         };
-        for no_vad in [false, true] {
-            assert_eq!(text(SPEECH_LEVEL / 2.0, 5, no_vad), "w80000", "a whispered take tried again");
-            assert_eq!(text(0.0, 1, no_vad), "", "an empty one stays empty");
-        }
-        assert_eq!(text(SPEECH_LEVEL / 2.0, 60, false), "", "a silent meeting channel is not decoded");
-        assert_eq!(text(SPEECH_LEVEL / 2.0, 60, true).split(' ').count(), 3, "a long whispered take is, in pieces");
+        assert_eq!(text(SPEECH_LEVEL / 2.0, 5), "w80000", "a whisper");
+        assert_eq!(text(0.0, 1), "", "an empty one stays empty");
+        assert_eq!(text(SPEECH_LEVEL / 2.0, 60), "", "a silent meeting channel is not decoded");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
