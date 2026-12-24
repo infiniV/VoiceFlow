@@ -72,6 +72,7 @@ pub struct Stt {
     pub language: Language,
     pub compute: ComputePref,
     pub incremental: bool,
+    pub unload_after: UnloadAfter,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, specta::Type)]
@@ -218,6 +219,28 @@ pub struct Meetings {
     pub summary_prompt: Option<String>,
 }
 
+/// How long the dictation STT worker may sit idle before it exits to return its memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, specta::Type)]
+pub enum UnloadAfter {
+    #[default]
+    Never,
+    Min5,
+    Min15,
+    Hour1,
+}
+
+impl UnloadAfter {
+    pub fn duration(self) -> Option<std::time::Duration> {
+        let mins = match self {
+            UnloadAfter::Never => return None,
+            UnloadAfter::Min5 => 5,
+            UnloadAfter::Min15 => 15,
+            UnloadAfter::Hour1 => 60,
+        };
+        Some(std::time::Duration::from_secs(mins * 60))
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Settings {
@@ -266,6 +289,7 @@ impl Default for Stt {
             language: Language::Auto,
             compute: ComputePref::Auto,
             incremental: true,
+            unload_after: UnloadAfter::Never,
         }
     }
 }
@@ -373,6 +397,7 @@ mod tests {
                 language: Language::Code("de".into()),
                 compute: ComputePref::Gpu,
                 incremental: false,
+                unload_after: UnloadAfter::Min15,
             },
             text: Text {
                 fillers: false,
@@ -467,5 +492,14 @@ mod tests {
         assert_eq!(s.clone().validate().unwrap_err()[0].field, "stt.model");
         s.stt.model = ModelId("custom:my-model".into());
         assert!(s.validate().is_ok());
+    }
+
+    #[test]
+    fn unload_after_durations() {
+        assert_eq!(Settings::default().stt.unload_after, UnloadAfter::Never);
+        assert_eq!(UnloadAfter::Never.duration(), None);
+        assert_eq!(UnloadAfter::Min5.duration(), Some(std::time::Duration::from_secs(300)));
+        assert_eq!(UnloadAfter::Min15.duration(), Some(std::time::Duration::from_secs(900)));
+        assert_eq!(UnloadAfter::Hour1.duration(), Some(std::time::Duration::from_secs(3600)));
     }
 }

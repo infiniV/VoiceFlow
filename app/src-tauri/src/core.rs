@@ -223,6 +223,7 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
     crate::runtime::spawn(core.clone(), input_rx);
     spawn_job_updates(core.clone(), job_rx);
     spawn_partials(core.clone());
+    crate::idle::spawn_reaper(core.clone());
 
     {
         let core = core.clone();
@@ -422,7 +423,12 @@ fn apply_job_update(core: &Arc<Core>, u: JobUpdate) -> anyhow::Result<()> {
     }
     rec.updated_at = now_iso();
     core.store.update_recording(&rec)?;
+    let terminal = matches!(u.state, JobState::Done | JobState::Failed { .. } | JobState::Idle);
     core.emit_job(u.id, u.kind, u.state);
+    if terminal && core.jobs.is_idle() {
+        let stt = core.meet_stt.clone();
+        tauri::async_runtime::spawn(async move { stt.unload().await });
+    }
     if then_summarize {
         let core = core.clone();
         tauri::async_runtime::spawn(async move {

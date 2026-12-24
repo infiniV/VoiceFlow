@@ -146,6 +146,41 @@ async fn transcribe_file_reports_progress() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+fn alive(pid: u32) -> bool {
+    // A reaped child has no /proc entry; a zombie would show state Z.
+    match std::fs::read_to_string(format!("/proc/{pid}/status")) {
+        Ok(status) => !status.lines().any(|l| l.starts_with("State:") && l.contains('Z')),
+        Err(_) => false,
+    }
+}
+
+async fn unload_stops_worker_and_reload_works() {
+    let sup = supervisor();
+    sup.load(&spec(), Path::new("/fake.gguf"), ComputePref::Cpu).await.unwrap();
+    let pid = sup.worker_pid().await.unwrap();
+    assert!(sup.info().is_some());
+
+    sup.unload().await;
+    assert!(sup.info().is_none(), "info is cleared");
+    assert_eq!(sup.worker_pid().await, None);
+    if cfg!(target_os = "linux") {
+        assert!(!alive(pid), "worker {pid} is gone");
+    }
+    sup.unload().await;
+
+    // A session after an unload respawns the worker with the kept model.
+    assert_eq!(dictate(&sup, 1, vec![0.0; 3_200]).await.unwrap(), "3200 samples");
+    assert_ne!(sup.worker_pid().await.unwrap(), pid);
+    assert_eq!(sup.restarts().await, 0, "a reload after unload is not a crash restart");
+
+    sup.unload().await;
+    let info = sup.load(&spec(), Path::new("/fake.gguf"), ComputePref::Cpu).await.unwrap();
+    assert_eq!(info.backend, "cpu");
+    assert_eq!(sup.info(), Some(info));
+    assert_eq!(dictate(&sup, 2, vec![0.0; 1_600]).await.unwrap(), "1600 samples");
+    assert_eq!(sup.restarts().await, 0);
+}
+
 type Test = std::pin::Pin<Box<dyn std::future::Future<Output = ()>>>;
 
 fn main() {
@@ -155,10 +190,11 @@ fn main() {
     }
     let filter = std::env::args().skip(1).find(|a| !a.starts_with('-'));
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
-    let tests: [(&str, Test); 3] = [
+    let tests: [(&str, Test); 4] = [
         ("restarts_after_the_worker_is_killed", Box::pin(restarts_after_the_worker_is_killed())),
         ("gpu_fault_restarts_cpu_only", Box::pin(gpu_fault_restarts_cpu_only())),
         ("transcribe_file_reports_progress", Box::pin(transcribe_file_reports_progress())),
+        ("unload_stops_worker_and_reload_works", Box::pin(unload_stops_worker_and_reload_works())),
     ];
     let mut ran = 0;
     for (name, test) in tests {

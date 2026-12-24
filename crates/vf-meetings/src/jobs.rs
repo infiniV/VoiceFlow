@@ -2,6 +2,7 @@ use crate::transcript::{channels_for, merge_channels, tag};
 use anyhow::{Context, bail};
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -63,6 +64,7 @@ type SharedLlm = Arc<Mutex<Option<Arc<dyn TextGenerator>>>>;
 pub struct JobQueue {
     cmds: mpsc::UnboundedSender<Cmd>,
     llm: SharedLlm,
+    pending: Arc<AtomicUsize>,
 }
 
 impl JobQueue {
@@ -73,7 +75,16 @@ impl JobQueue {
     ) -> JobQueue {
         let (cmds, rx) = mpsc::unbounded_channel();
         let llm: SharedLlm = Arc::new(Mutex::new(llm));
-        let worker = Worker { engine, llm: llm.clone(), updates, rx, queue: VecDeque::new(), closed: false };
+        let pending = Arc::new(AtomicUsize::new(0));
+        let worker = Worker {
+            engine,
+            llm: llm.clone(),
+            updates,
+            rx,
+            queue: VecDeque::new(),
+            closed: false,
+            pending: pending.clone(),
+        };
         std::thread::Builder::new()
             .name("vf-meeting-jobs".into())
             .spawn(move || {
@@ -84,7 +95,13 @@ impl JobQueue {
                 }
             })
             .expect("spawning the meeting job thread");
-        JobQueue { cmds, llm }
+        JobQueue { cmds, llm, pending }
+    }
+
+    /// True when no job is queued or running. Updated before a job's final update is sent, so a receiver of
+    /// a terminal update sees the queue as it stands after that job.
+    pub fn is_idle(&self) -> bool {
+        self.pending.load(Ordering::SeqCst) == 0
     }
 
     pub fn set_llm(&self, llm: Option<Arc<dyn TextGenerator>>) {
@@ -109,9 +126,15 @@ struct Worker {
     rx: mpsc::UnboundedReceiver<Cmd>,
     queue: VecDeque<Job>,
     closed: bool,
+    /// Queued jobs plus the running one; read by `JobQueue::is_idle`.
+    pending: Arc<AtomicUsize>,
 }
 
 impl Worker {
+    fn count(&self, running: bool) {
+        self.pending.store(self.queue.len() + usize::from(running), Ordering::SeqCst);
+    }
+
     async fn run(mut self) {
         loop {
             if let Some(job) = self.queue.pop_front() {
@@ -138,12 +161,14 @@ impl Worker {
                     Some(q) => *q = job,
                     None => self.queue.push_back(job),
                 }
+                self.count(running.is_some());
                 self.emit(id, kind, JobState::Queued, None).await;
                 false
             }
             Cmd::Cancel(id) => {
                 let (dropped, kept): (Vec<Job>, Vec<Job>) = self.queue.drain(..).partition(|q| q.id == id);
                 self.queue = kept.into();
+                self.count(running.is_some() && running != Some(id));
                 for job in dropped {
                     self.emit(job.id, job.kind, JobState::Idle, None).await;
                 }
@@ -153,6 +178,7 @@ impl Worker {
     }
 
     async fn run_job(&mut self, job: Job) {
+        self.count(true);
         self.emit(job.id, job.kind, JobState::Running { progress: 0.0 }, None).await;
         let (progress_tx, mut progress_rx) = mpsc::channel::<f32>(64);
         let engine = self.engine.clone();
@@ -163,6 +189,7 @@ impl Worker {
         loop {
             tokio::select! {
                 result = &mut work => {
+                    self.count(false);
                     match result {
                         Ok(output) => self.emit(job.id, job.kind, JobState::Done, Some(output)).await,
                         Err(e) => {

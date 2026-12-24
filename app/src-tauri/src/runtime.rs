@@ -179,6 +179,7 @@ impl Actor {
                 if matches!(phase, Phase::Idle) {
                     crate::media::on_end(&core); // also covers an empty or too-short dictation
                 }
+                crate::idle::set_idle(matches!(phase, Phase::Idle));
                 crate::tray::set_phase(&core.app, &phase);
                 crate::windows::on_phase(&core, &phase);
                 PhaseEvent(phase).emit(&core.app).ok();
@@ -214,7 +215,7 @@ impl Actor {
             vocabulary: vocabulary.clone(),
             word_timestamps: false,
         };
-        let (tx, rx) = mpsc::channel::<PcmChunk>(512);
+        let (tx, rx) = mpsc::channel::<PcmChunk>(2048);
         let capture = match lock(&core.pending_audio).take() {
             Some(path) => {
                 let stop = Arc::new(AtomicBool::new(false));
@@ -317,6 +318,7 @@ fn stop_capture(core: &Core, capture: &Capture) {
 }
 
 async fn pump(core: Arc<Core>, s: SessionId, opts: SttOptions, mut rx: mpsc::Receiver<PcmChunk>) -> u64 {
+    crate::idle::ensure_loaded(&core).await;
     let began = core.stt.begin(s, opts).await;
     if let Err(e) = &began {
         log::error!("stt begin: {e:#}");

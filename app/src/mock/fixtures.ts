@@ -28,7 +28,7 @@ export function settingsFixture(): Settings_Serialize {
       method: "Auto",
     },
     audio: { input: null, cues: true, pause_media: false },
-    stt: { model: "parakeet-tdt-0.6b-v3", language: "Auto", compute: "Auto", incremental: true },
+    stt: { model: "parakeet-tdt-0.6b-v3", language: "Auto", compute: "Auto", incremental: true, unload_after: "Never" },
     text: {
       fillers: true,
       spoken_punctuation: true,
