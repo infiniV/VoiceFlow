@@ -18,6 +18,7 @@ Each gate exists because an agent made the mistake once.
 | repo rules | a crate without `[lints] workspace = true`, two examples/bins with one name, a golden file no test names, filler data (`lorem`, `John Doe`, ...) in `app/src`, `TODO`/`FIXME` markers | `scripts/lint-repo.mjs` |
 | ESLint | `console.log`, `debugger`, `@tauri-apps/api` imports outside `src/lib`, `src/mock`, tests, `lucide-react` anywhere (actions are words) | `app/eslint.config.js` |
 | pill check (Linux, needs a Chromium) | two pill states that look alike in greyscale, wrong or cut-off words, text under 4.5:1, a page loaded during a take that misses it, motion while hidden or with reduced motion, more than 30 frames a second | `scripts/pill-check.mjs` |
+| cue sounds (Linux, needs numpy) | a sound that `scripts/gen-cues.py` does not make byte for byte, or a file nobody made | `scripts/gen-cues.py --check` |
 | contrast test | text under 4.5:1 or a control edge under 3:1, light or dark, also over the aurora | `app/src/styles/contrast.test.ts` |
 | bindings drift | hand-edited or stale `bindings.ts`, including commands the `e2e` feature would add | `scripts/check.sh` |
 | package rules | a deb, rpm or AppImage with an undeclared library, a missing licence, a stray file, or too big; versions that disagree | `scripts/release/verify-linux.sh`, `preflight.sh`; `scripts/release/test_release.py` breaks stand-ins to prove both |
