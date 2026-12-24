@@ -10,7 +10,7 @@ Sources for each decision are in `research/01` to `research/07`.
 voiceflow (main process, Tauri 2.13, Rust)
   ├─ runtime actor        steps the take machine, runs its Effects, the only writer of dictation state
   ├─ input                hotkey backends -> HotkeyEvent channel
-  ├─ audio                mic always-open stream with 500 ms pre-roll; meeting mic + loopback
+  ├─ audio                mic stream with 500 ms pre-roll, open until closing is proven safe; meeting mic + loopback
   ├─ output               clipboard + paste ladder
   ├─ store                SQLite (WAL), one connection per thread via r2d2-like pool or Mutex
   ├─ windows              dashboard (created on open, destroyed on close)
@@ -251,7 +251,7 @@ pub trait CaptureSource: Send {
 }
 ```
 
-The mic source stays open for the whole app session and keeps a 500 ms ring. `start` replays the ring first, so the first word is never lost (R1). Level is computed in vf-audio and sent at no more than 30 Hz.
+An open mic source keeps a 500 ms ring. `start` replays the ring first, so the first word is never lost (R1). `vf_audio::Mics` decides when it is open: always, until 50 takes in a row on that device show that closing would clip no first word. Then it closes 60 to 90 s after a take and opens at key down; one clipped word opens it for good again, and the count starts over. How a clip is found: top of `crates/vf-audio/src/first_word.rs`. The counts are JSON in the store's `meta` row `mic_first_words`. Level is computed in vf-audio and sent at no more than 30 Hz.
 
 ### 3.7 Text generation
 

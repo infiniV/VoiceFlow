@@ -2,7 +2,7 @@ use crate::devices::{self, find, key_of, name_of};
 use crate::{LevelMeter, Resampler};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, mpsc};
 use vf_core::{CaptureSource, DeviceInfo, DeviceKey, DeviceKind, PcmChunk, Result, SAMPLE_RATE};
@@ -10,6 +10,10 @@ use vf_core::{CaptureSource, DeviceInfo, DeviceKey, DeviceKind, PcmChunk, Result
 const PREROLL_MS: u64 = 500;
 const LEVEL_HZ: u32 = 30;
 const OPEN_TIMEOUT: Duration = Duration::from_secs(3);
+/// An open microphone delivers many times a second. This long without anything and it is gone.
+const GONE_AFTER: Duration = Duration::from_secs(1);
+/// A headset that wakes up sends digital zeros first; a muted microphone sends nothing else.
+const ONLY_ZEROS: Duration = Duration::from_secs(1);
 
 pub(crate) struct Router {
     in_rate: u32,
@@ -21,6 +25,10 @@ pub(crate) struct Router {
     sent: u64,
     meter: LevelMeter,
     levels: broadcast::Sender<f32>,
+    first_push: Option<Instant>,
+    first_sound: Option<Instant>,
+    last_push: Option<Instant>,
+    failed: bool,
 }
 
 impl Router {
@@ -42,6 +50,10 @@ impl Router {
             sent: 0,
             meter: LevelMeter::new(LEVEL_HZ),
             levels,
+            first_push: None,
+            first_sound: None,
+            last_push: None,
+            failed: false,
         })
     }
 
@@ -64,8 +76,32 @@ impl Router {
         self.tx = None;
     }
 
+    /// The device is gone. Closes the channel, so whoever records knows at once.
+    fn fail(&mut self) {
+        self.failed = true;
+        self.tx = None;
+    }
+
+    fn is_dead(&self, opened: Instant, now: Instant) -> bool {
+        let quiet = |since: Instant, limit| now.saturating_duration_since(since) > limit;
+        self.failed || self.last_push.map_or(quiet(opened, OPEN_TIMEOUT), |t| quiet(t, GONE_AFTER))
+    }
+
+    fn is_live(&self, now: Instant) -> bool {
+        self.first_sound.is_some() || self.first_push.is_some_and(|t| now.saturating_duration_since(t) >= ONLY_ZEROS)
+    }
+
+    fn ring_ms(&self) -> u64 {
+        (self.ring.len() / usize::from(self.in_channels)) as u64 * 1000 / u64::from(self.in_rate)
+    }
+
     /// Interleaved samples at the device rate and channel count.
     pub(crate) fn push(&mut self, interleaved: &[f32], now: Instant) {
+        self.first_push.get_or_insert(now);
+        self.last_push = Some(now);
+        if self.first_sound.is_none() && interleaved.iter().any(|v| *v != 0.0) {
+            self.first_sound = Some(now);
+        }
         if self.tx.is_some() {
             let samples = self.resampler.process(interleaved);
             if !samples.is_empty() {
@@ -114,6 +150,7 @@ where
     f32: cpal::FromSample<T>,
 {
     let mut buf: Vec<f32> = Vec::new();
+    let on_error = router.clone();
     let stream = device.build_input_stream::<T, _, _>(
         config.config(),
         move |data: &[T], _| {
@@ -121,7 +158,13 @@ where
             buf.extend(data.iter().map(|&s| <f32 as cpal::FromSample<T>>::from_sample_(s)));
             lock(&router).push(&buf, Instant::now());
         },
-        |e| log::warn!("capture stream: {e}"),
+        move |e| {
+            use cpal::ErrorKind as K;
+            log::warn!("capture stream: {e}");
+            if matches!(e.kind(), K::DeviceNotAvailable | K::HostUnavailable | K::StreamInvalidated) {
+                lock(&on_error).fail();
+            }
+        },
         Some(OPEN_TIMEOUT),
     )?;
     Ok(stream)
@@ -158,12 +201,13 @@ fn describe(device: &cpal::Device, kind: DeviceKind, requested: Option<&DeviceKe
     })
 }
 
-/// The always-open mic stream. Keeps a 500 ms ring; `start` replays it first (R1).
+/// One open microphone stream. Keeps a 500 ms ring; `start` replays it first (R1). `Mics` decides how long it is open.
 pub struct MicSource {
     info: DeviceInfo,
     router: Arc<Mutex<Router>>,
     levels: broadcast::Sender<f32>,
-    _stream: cpal::Stream,
+    /// `None` for one that is [`MicSource::fed`].
+    _stream: Option<cpal::Stream>,
 }
 
 impl MicSource {
@@ -182,19 +226,84 @@ impl MicSource {
             Some(d) => d,
             None => host.default_input_device().ok_or_else(|| anyhow::anyhow!("no input device"))?,
         };
-        let config = dev.default_input_config()?;
-        let (levels, _) = broadcast::channel(16);
-        let router =
-            Arc::new(Mutex::new(Router::new(PREROLL_MS, config.sample_rate(), config.channels(), levels.clone())?));
-        let stream = build_stream(&dev, &config, router.clone())?;
         let info = describe(&dev, DeviceKind::Mic, requested);
-        log::info!("mic open: {} ({:?} on {})", info.name, config, host.id().name());
-        Ok(MicSource { info, router, levels, _stream: stream })
+        MicSource::stream(&host, &dev, info)
+    }
+
+    /// Opens the device `info` came from and no other. It does not list the devices again, which takes time a first word
+    /// does not have.
+    pub fn open_exact(info: DeviceInfo) -> Result<MicSource> {
+        let host = cpal::default_host();
+        let dev = find(&host, &info.key.0, |d| d.supports_input())
+            .ok_or_else(|| anyhow::anyhow!("{} is not connected", info.name))?;
+        MicSource::stream(&host, &dev, info)
+    }
+
+    fn stream(host: &cpal::Host, dev: &cpal::Device, info: DeviceInfo) -> Result<MicSource> {
+        let config = dev.default_input_config()?;
+        let mut mic = MicSource::with_router(info, config.sample_rate(), config.channels())?;
+        mic._stream = Some(build_stream(dev, &config, mic.router.clone())?);
+        log::info!("mic open: {} ({:?} on {})", mic.info.name, config, host.id().name());
+        Ok(mic)
+    }
+
+    fn with_router(info: DeviceInfo, rate: u32, channels: u16) -> Result<MicSource> {
+        let (levels, _) = broadcast::channel(16);
+        let router = Arc::new(Mutex::new(Router::new(PREROLL_MS, rate, channels, levels.clone())?));
+        Ok(MicSource { info, router, levels, _stream: None })
+    }
+
+    /// A microphone without a device, for tests: it hears what is pushed into the [`Feed`].
+    pub fn fed(info: DeviceInfo, rate: u32, channels: u16) -> Result<(MicSource, Feed)> {
+        let mic = MicSource::with_router(info, rate, channels)?;
+        let feed = Feed(Arc::downgrade(&mic.router));
+        Ok((mic, feed))
     }
 
     /// RMS level at no more than 30 Hz, only while started.
     pub fn levels(&self) -> broadcast::Receiver<f32> {
         self.levels.subscribe()
+    }
+
+    /// The device was unplugged, or has gone quiet, or never sent anything since it was `opened`.
+    pub fn is_dead(&self, opened: Instant, now: Instant) -> bool {
+        lock(&self.router).is_dead(opened, now)
+    }
+
+    /// Real audio is coming in. Digital zeros count only when nothing else has come for a second: a mute switch.
+    pub fn is_live(&self, now: Instant) -> bool {
+        lock(&self.router).is_live(now)
+    }
+
+    /// When the first sample that is not digital zero arrived.
+    pub fn first_sound(&self) -> Option<Instant> {
+        lock(&self.router).first_sound
+    }
+
+    /// How much of the audio before `start` is kept now.
+    pub fn ring_ms(&self) -> u64 {
+        lock(&self.router).ring_ms()
+    }
+}
+
+/// The device side of [`MicSource::fed`].
+#[derive(Clone)]
+pub struct Feed(Weak<Mutex<Router>>);
+
+impl Feed {
+    /// Interleaved samples. False once the microphone is closed.
+    pub fn push(&self, interleaved: &[f32], now: Instant) -> bool {
+        self.0.upgrade().is_some_and(|r| {
+            lock(&r).push(interleaved, now);
+            true
+        })
+    }
+
+    /// The device is pulled out.
+    pub fn unplug(&self) {
+        if let Some(r) = self.0.upgrade() {
+            lock(&r).fail();
+        }
     }
 }
 

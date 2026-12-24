@@ -198,10 +198,10 @@ body,
 .words > span:empty {
   display: none;
 }
-.pill:is([data-state="not-pasted"], [data-state="no-text"], [data-state="kept"], [data-state="silent"]) {
+.pill:is([data-state="not-pasted"], [data-state="no-text"], [data-state="kept"], [data-state="silent"], [data-state="other-mic"]) {
   height: 64px;
 }
-.pill:is([data-state="not-pasted"], [data-state="no-text"], [data-state="kept"], [data-state="silent"], [data-state="no-mic"]) .body {
+.pill:is([data-state="not-pasted"], [data-state="no-text"], [data-state="kept"], [data-state="silent"], [data-state="no-mic"], [data-state="other-mic"]) .body {
   justify-content: flex-start;
   padding: 0 22px;
 }
