@@ -141,6 +141,7 @@ fn platform_parts(_caps: &Capabilities) -> (Arc<dyn ClipboardSink>, Vec<Arc<dyn 
 
 /// Types text for `OutputMode::Type`; `None` where no typing method is built.
 fn platform_typer(caps: &Capabilities) -> Option<Arc<dyn Typer>> {
+    let _ = caps;
     #[cfg(target_os = "linux")]
     return Some(Arc::new(linux::typing::LinuxTyper::new(caps)));
     #[cfg(target_os = "macos")]
@@ -148,10 +149,7 @@ fn platform_typer(caps: &Capabilities) -> Option<Arc<dyn Typer>> {
     #[cfg(target_os = "windows")]
     return Some(Arc::new(windows::SendInputTyper));
     #[allow(unreachable_code)]
-    {
-        let _ = caps;
-        None
-    }
+    None
 }
 
 /// A reason the foreground window cannot receive injected keys (Windows UIPI).
