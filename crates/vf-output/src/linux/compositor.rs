@@ -167,7 +167,9 @@ impl State {
 impl GlobalDispatch<WlSeat, ()> for State {
     fn bind(st: &mut State, _: &DisplayHandle, _: &Client, r: New<WlSeat>, _: &(), init: &mut DataInit<'_, State>) {
         let seat = init.init(r, ());
-        seat.capabilities(st.keymap.iter().fold(wl_seat::Capability::empty(), |c, _| c | wl_seat::Capability::Keyboard));
+        seat.capabilities(
+            st.keymap.iter().fold(wl_seat::Capability::empty(), |c, _| c | wl_seat::Capability::Keyboard),
+        );
     }
 }
 

@@ -24,6 +24,8 @@ const MOVED: &str = "You had moved to another window.";
 const TAKEN: &str = "Another app changed the clipboard at that moment.";
 const NOT_READ: &str = "The window did not take it.";
 const NO_KEYS: &str = "VoiceFlow could not press the paste keys.";
+#[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only Linux desktops ask for this"))]
+pub(crate) const NOT_ALLOWED: &str = "Your desktop has not allowed VoiceFlow to paste yet.";
 
 /// Whether a paste now would give our text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -253,7 +255,7 @@ impl Pipeline {
     }
 
     /// Waits until one way to press keys is ready.
-    fn get_ready(&self) -> Attempt<()> {
+    pub fn get_ready(&self) -> Attempt<()> {
         if self.desktop.reaches_any_window() {
             return Ok(());
         }

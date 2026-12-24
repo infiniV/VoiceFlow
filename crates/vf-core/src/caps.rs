@@ -42,6 +42,8 @@ pub enum HotkeyMethod {
 pub enum InjectMethod {
     VirtualKeyboard,
     Uinput,
+    /// The desktop presses the keys, once the user has agreed (GNOME and KDE).
+    RemoteDesktop,
     XTest,
     WtypeBin,
     /// Hyprland sends the keys to one window, whether or not it has the focus.

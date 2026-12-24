@@ -17,6 +17,7 @@ unicode-segmentation = "1.12"
 arboard = { version = "3.7.0", features = ["wayland-data-control"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+serde.workspace = true
 serde_json.workspace = true
 wayland-client = "0.31.15"
 wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }

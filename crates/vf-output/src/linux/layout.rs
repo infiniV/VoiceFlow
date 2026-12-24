@@ -60,6 +60,9 @@ pub(crate) enum Found {
     Depends,
 }
 
+/// Finds the codes now: the user may have changed the layout since the last paste.
+pub(crate) type Look = std::sync::Arc<dyn Fn() -> Result<Found> + Send + Sync>;
+
 #[allow(non_camel_case_types, reason = "the names libxkbcommon uses")]
 mod ffi {
     use super::{c_char, c_int};
@@ -239,14 +242,7 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for St {
 }
 
 impl Dispatch<wl_seat::WlSeat, ()> for St {
-    fn event(
-        st: &mut St,
-        _: &wl_seat::WlSeat,
-        event: wl_seat::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<St>,
-    ) {
+    fn event(st: &mut St, _: &wl_seat::WlSeat, event: wl_seat::Event, _: &(), _: &Connection, _: &QueueHandle<St>) {
         if let wl_seat::Event::Capabilities { capabilities: WEnum::Value(c) } = event {
             st.has_keyboard = c.contains(wl_seat::Capability::Keyboard);
         }

@@ -13,7 +13,7 @@ use evdev::{AttributeSet, EventType, KeyCode, SynchronizationCode};
 use vf_core::{InjectMethod, PasteChord, Result};
 
 use super::keys::chord_keys;
-use super::layout::{Codes, Found};
+use super::layout::{Codes, Found, Look};
 use crate::pipeline::{Injector, Said};
 
 /// The desktop finds a new keyboard through udev and opens it; what is pressed before that is lost. Nothing tells a
@@ -93,7 +93,6 @@ impl Drop for Held<'_> {
 }
 
 type Open = Box<dyn Fn(&Codes) -> Result<Board> + Send + Sync>;
-type Look = Box<dyn Fn() -> Result<Found> + Send + Sync>;
 
 pub(crate) struct Uinput {
     board: Arc<Mutex<Option<Board>>>,
@@ -110,15 +109,12 @@ fn plug_in(codes: &Codes) -> Result<Board> {
 
 impl Uinput {
     /// `look` finds the codes of the paste keys in the user's layout.
-    pub fn new(look: impl Fn() -> Result<Found> + Send + Sync + 'static) -> Uinput {
+    pub fn new(look: Look) -> Uinput {
         Self::with(plug_in, look)
     }
 
-    fn with(
-        open: impl Fn(&Codes) -> Result<Board> + Send + Sync + 'static,
-        look: impl Fn() -> Result<Found> + Send + Sync + 'static,
-    ) -> Uinput {
-        Uinput { board: Arc::default(), open: Box::new(open), look: Box::new(look) }
+    fn with(open: impl Fn(&Codes) -> Result<Board> + Send + Sync + 'static, look: Look) -> Uinput {
+        Uinput { board: Arc::default(), open: Box::new(open), look }
     }
 
     /// The keyboard, plugged in if it is not there or has other keys than the layout needs now.
@@ -240,7 +236,7 @@ mod tests {
                     let file = File::options().append(true).open(&path)?;
                     Ok(Board::new(wrap(file), *codes, None))
                 },
-                look,
+                Arc::new(look),
             )
         }
 
