@@ -12,12 +12,10 @@
       "CompositorBind"
     ],
     "inject": [
-      "RemoteDesktop",
       "Uinput"
     ],
     "clipboard": [
       "DataControl",
-      "Portal",
       "X11"
     ],
     "overlay": "LayerShell",
@@ -34,9 +32,9 @@
     },
     {
       "capability": "paste",
-      "method": "RemoteDesktop",
+      "method": "Uinput",
       "state": "Ok",
-      "why": "Desktop remote-input portal; asks once on first paste",
+      "why": "Kernel virtual keyboard (/dev/uinput)",
       "fix": null
     },
     {

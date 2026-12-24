@@ -189,7 +189,7 @@ fn cleanup_ctx() -> CleanupCtx {
         style: Style::Formal,
         app: Some(AppId("slack".into())),
         vocabulary: vec!["Kubernetes".into()],
-        prompt: None,
+        instruction: String::new(),
     }
 }
 
@@ -214,7 +214,7 @@ async fn cleanup_request_goldens_for_both_kinds() {
 }
 
 #[tokio::test]
-async fn cleanup_with_selected_prompt_sends_substituted_template() {
+async fn cleanup_sends_the_filled_instruction_with_the_style() {
     let text = "um we deploy it on cooper net ease tomorrow";
     let mock = start(|r| {
         if r.path.ends_with("/messages") {
@@ -225,7 +225,7 @@ async fn cleanup_with_selected_prompt_sends_substituted_template() {
     })
     .await;
     let ctx =
-        CleanupCtx { prompt: Some("Slack tone for ${app}; terms: ${vocabulary}. ${output}".into()), ..cleanup_ctx() };
+        CleanupCtx { instruction: "Slack tone for ${app}; terms: ${vocabulary}. ${output}".into(), ..cleanup_ctx() };
     let want = "Slack tone for slack; terms: Kubernetes. the transcript between <transcript> tags in the user message";
     let an = Anthropic::new(&mock.url, "k".into(), "claude-haiku-5-5");
     let oa = OpenAiCompatible::new(&mock.url, None, "llama3.2");
@@ -234,7 +234,7 @@ async fn cleanup_with_selected_prompt_sends_substituted_template() {
     let reqs = mock.requests();
     let system = reqs[0].json()["system"].to_string();
     assert!(system.contains(want), "{system}");
-    assert!(!system.contains("Style: formal"), "{system}");
+    assert!(system.contains("Style: formal"), "{system}");
     let chat = reqs[1].json();
     assert!(chat["messages"][0]["content"].as_str().unwrap().contains(want));
     assert!(chat["messages"][1]["content"].as_str().unwrap().contains(text));
@@ -247,6 +247,7 @@ async fn cleanup_rejects_an_answer_and_skips_empty_input() {
     let e = vf_llm::cleanup(&llm, "what is the capital of france", &CleanupCtx::default()).await.unwrap_err();
     let rejected = e.downcast_ref::<CleanupRejected>().expect("CleanupRejected");
     assert!(rejected.0.contains("paris"), "{rejected}");
+    assert!(!vf_llm::log_reason(&e).contains("paris"), "the log never holds dictated text");
     assert_eq!(vf_llm::cleanup(&llm, "  ", &CleanupCtx::default()).await.unwrap(), "  ");
     assert_eq!(mock.requests().len(), 1);
 }

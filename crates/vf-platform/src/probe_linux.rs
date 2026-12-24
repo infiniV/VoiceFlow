@@ -12,9 +12,6 @@ const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 const SNI_WATCHER: &str = "org.kde.StatusNotifierWatcher";
 
-/// Where the RemoteDesktop restore token is kept, relative to `$XDG_STATE_HOME` (research 04 §2.1 step 7).
-pub const REMOTE_DESKTOP_TOKEN: &str = "voiceflow/remote-desktop.token";
-
 pub fn facts() -> Facts {
     let var = |k: &str| env::var(k).ok().filter(|v| !v.is_empty());
     let runtime = var("XDG_RUNTIME_DIR").map(PathBuf::from);
@@ -31,7 +28,6 @@ pub fn facts() -> Facts {
         uinput_writable: access("/dev/uinput", libc::W_OK),
         pipewire: runtime.as_ref().is_some_and(|r| r.join("pipewire-0").exists()),
         pulse: var("PULSE_SERVER").is_some() || runtime.as_ref().is_some_and(|r| r.join("pulse/native").exists()),
-        remote_desktop_token: state_home().is_some_and(|s| s.join(REMOTE_DESKTOP_TOKEN).is_file()),
         wtype_bin: on_path("wtype"),
         wl_copy_bin: on_path("wl-copy"),
         ..Default::default()
@@ -88,17 +84,9 @@ fn portal(bus: &gio::DBusConnection) -> PortalFacts {
     let version = |iface: &str| {
         property(bus, PORTAL, PORTAL_PATH, &format!("org.freedesktop.{iface}"), "version").and_then(|v| v.get::<u32>())
     };
-    let remote_desktop = version("portal.RemoteDesktop");
-    let remote_desktop_keyboard = remote_desktop.is_some()
-        && property(bus, PORTAL, PORTAL_PATH, "org.freedesktop.portal.RemoteDesktop", "AvailableDeviceTypes")
-            .and_then(|v| v.get::<u32>())
-            .is_some_and(|t| t & 1 != 0);
     PortalFacts {
         running: true,
         global_shortcuts: version("portal.GlobalShortcuts"),
-        remote_desktop,
-        remote_desktop_keyboard,
-        clipboard: version("portal.Clipboard"),
         background: version("portal.Background"),
         host_registry: version("host.portal.Registry"),
     }
@@ -165,13 +153,6 @@ fn keyboards() -> (u32, u32) {
         }
     }
     counts
-}
-
-fn state_home() -> Option<PathBuf> {
-    env::var_os("XDG_STATE_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))
 }
 
 fn on_path(bin: &str) -> bool {

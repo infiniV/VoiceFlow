@@ -198,74 +198,6 @@ pub fn validate_cleanup_with(input: &str, output: &str, vocabulary: &[String]) -
     Ok(())
 }
 
-/// Rough token count (4 characters per token), enough to size chunks with margin.
-pub fn estimate_tokens(s: &str) -> usize {
-    s.chars().count().div_ceil(4)
-}
-
-/// Splits `text` into chunks of at most `max_tokens` estimated tokens, cutting at line breaks, then sentence ends,
-/// then spaces, and only inside a word when one word alone is too long.
-pub fn chunk_text(text: &str, max_tokens: usize) -> Vec<String> {
-    let max_chars = max_tokens.max(1) * 4;
-    let mut units = Vec::new();
-    split_units(text, max_chars, 0, &mut units);
-    let mut chunks = Vec::new();
-    let mut cur = String::new();
-    let mut cur_len = 0;
-    for u in units {
-        let len = u.chars().count();
-        if cur_len + len > max_chars && !cur.is_empty() {
-            chunks.push(std::mem::take(&mut cur));
-            cur_len = 0;
-        }
-        cur.push_str(u);
-        cur_len += len;
-    }
-    chunks.push(cur);
-    chunks.into_iter().map(|c| c.trim().to_owned()).filter(|c| !c.is_empty()).collect()
-}
-
-fn split_units<'a>(s: &'a str, max_chars: usize, level: usize, out: &mut Vec<&'a str>) {
-    if s.chars().count() <= max_chars {
-        out.push(s);
-        return;
-    }
-    let pieces: Vec<&str> = match level {
-        0 => s.split_inclusive('\n').collect(),
-        1 => split_sentences(s),
-        2 => s.split_inclusive(' ').collect(),
-        _ => {
-            let mut rest = s;
-            while !rest.is_empty() {
-                let cut = rest.char_indices().nth(max_chars).map_or(rest.len(), |(i, _)| i);
-                out.push(&rest[..cut]);
-                rest = &rest[cut..];
-            }
-            return;
-        }
-    };
-    for p in pieces {
-        split_units(p, max_chars, level + 1, out);
-    }
-}
-
-fn split_sentences(s: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut start = 0;
-    let mut prev_end = false;
-    for (i, c) in s.char_indices() {
-        if prev_end && c == ' ' {
-            out.push(&s[start..i + 1]);
-            start = i + 1;
-        }
-        prev_end = matches!(c, '.' | '?' | '!');
-    }
-    if start < s.len() {
-        out.push(&s[start..]);
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -292,41 +224,5 @@ mod tests {
         assert!(similar("send", "sent"));
         assert!(!similar("cat", "car"));
         assert!(!similar("tuesday", "thursday"));
-    }
-
-    #[test]
-    fn chunk_text_respects_budget_and_keeps_all_text() {
-        let line = "Speaker one said something about the roadmap. Then another thing was decided.\n";
-        let text = line.repeat(500);
-        let chunks = chunk_text(&text, 1000);
-        assert!(chunks.len() > 1);
-        for c in &chunks {
-            assert!(estimate_tokens(c) <= 1000, "chunk of {} tokens", estimate_tokens(c));
-        }
-        let joined: String = chunks.join(" ");
-        assert_eq!(word_count(&joined), word_count(&text));
-    }
-
-    #[test]
-    fn chunk_text_splits_one_long_line_at_sentences() {
-        let text = "This is a sentence that goes on. ".repeat(200);
-        let chunks = chunk_text(&text, 100);
-        assert!(chunks.len() > 1);
-        assert!(chunks.iter().all(|c| c.ends_with('.')));
-        assert!(chunks.iter().all(|c| c.chars().count() <= 400));
-    }
-
-    #[test]
-    fn chunk_text_hard_splits_a_giant_word() {
-        let text = "x".repeat(1000);
-        let chunks = chunk_text(&text, 50);
-        assert_eq!(chunks.len(), 5);
-        assert_eq!(chunks.concat(), text);
-    }
-
-    #[test]
-    fn chunk_text_short_text_is_one_chunk() {
-        assert_eq!(chunk_text("  hello world \n", 12_000), vec!["hello world".to_owned()]);
-        assert!(chunk_text("", 12_000).is_empty());
     }
 }

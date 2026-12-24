@@ -7,7 +7,7 @@ description: Drive VoiceFlow v2 (Tauri 2 + Rust desktop voice-to-text app, `app/
 
 VoiceFlow is a tray app: hold a hotkey, speak, release, the transcript is pasted at the cursor; Meeting Mode records mic + system audio and transcribes it. On a real desktop that means windows, focus, keystrokes, clipboard and sound. Agents never use that path. Every recipe here runs the `e2e` cargo feature with `--headless` inside a sandbox the operator cannot see.
 
-**The operator's rule: nothing appears on screen or comes out of the speakers.** No visible window, tray icon, focus or cursor change, keystrokes into real windows, `pw-play`, or reads of the operator's clipboard. Never run `scripts/e2e-linux.sh` (it opens a foot terminal, moves focus and plays audio). Never kill processes by name; kill only PIDs you started. Never touch `~/.VoiceFlow`, `~/.local/share/VoiceFlow`, the real keyring or the default data dir.
+**The operator's rule: nothing appears on screen or comes out of the speakers.** No visible window, tray icon, focus or cursor change, keystrokes into real windows, `pw-play`, or reads of the operator's clipboard. Never kill processes by name; kill only PIDs you started. Never touch `~/.VoiceFlow`, `~/.local/share/VoiceFlow`, the real keyring or the default data dir.
 
 **The maintenance rule: every new bug or mistake you hit while verifying adds a check here** — a predicate in `scripts/agent-e2e.sh`, a `doctor` line in `scripts/vf-agent`, a feature `Gotchas` bullet, or a row in [Known failure modes](#known-failure-modes). Do it in the same change as the fix.
 

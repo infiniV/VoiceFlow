@@ -370,7 +370,7 @@ fn dictionary_and_rules_round_trip() {
     let r1 = rule(Some(id), "cuber netties", 1);
     let r1_id = s.upsert_rule(&r1).unwrap();
     let mut r2 = rule(None, "kube", 5);
-    r2.mode = MatchMode::Fuzzy;
+    r2.mode = MatchMode::Exact;
     r2.phase = RulePhase::PostLlm;
     r2.apps = vec![AppId("foot".into())];
     r2.status = EntryStatus::Candidate;
@@ -514,4 +514,29 @@ fn recordings_and_segments_round_trip() {
     assert_eq!(s.recording(a_id).unwrap(), None);
     assert!(s.segments(a_id).unwrap().is_empty(), "segments cascade");
     assert_eq!(s.recordings().unwrap(), vec![b]);
+}
+
+/// Rows and settings as the build before the 2.0 removals wrote them: typed delivery, fuzzy rules, a prompt library.
+#[test]
+fn data_from_before_the_removals_still_loads() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("voiceflow.db");
+    let s = Store::open(&path).unwrap();
+    let id = s.insert_dictation(&dictation("2026-12-01T10:00:00.000Z", "old text"), None).unwrap();
+    s.upsert_rule(&rule(None, "kube", 1)).unwrap();
+    let raw = rusqlite::Connection::open(&path).unwrap();
+    raw.execute("UPDATE dictations SET delivery = '{\"Typed\":{\"method\":\"VirtualKeyboard\"}}'", []).unwrap();
+    raw.execute("UPDATE rules SET mode = replace(mode, 'WordCi', 'Fuzzy')", []).unwrap();
+    let old = r#"{"output":{"mode":"Type"},"text":{"cleanup":{"prompt":"a","prompts":[{"id":"a","name":"A","template":"Be brief"}]}}}"#;
+    raw.execute("INSERT OR REPLACE INTO settings (id, json) VALUES (1, ?1)", [old]).unwrap();
+    drop(raw);
+
+    let page = s.list_dictations(&HistoryQuery { search: None, offset: 0, limit: 0 }).unwrap();
+    assert_eq!(page.items[0].id, Some(id));
+    assert_eq!(page.items[0].delivery, Delivery::Pasted { method: InjectMethod::VirtualKeyboard });
+    assert_eq!(s.rules().unwrap()[0].mode, MatchMode::WordCi);
+    for settings in [s.settings().unwrap(), vf_store::read_settings(&path).unwrap().unwrap()] {
+        assert_eq!(settings.output.mode, OutputMode::Paste);
+        assert_eq!(settings.text.cleanup.instruction, "Be brief");
+    }
 }

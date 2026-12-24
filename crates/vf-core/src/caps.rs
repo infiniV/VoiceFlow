@@ -28,7 +28,8 @@ pub enum Compositor {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
 pub enum HotkeyMethod {
-    XxHotkey,
+    /// Documents from before 2.0 may name a protocol backend that never existed.
+    #[serde(alias = "XxHotkey")]
     Portal,
     Evdev,
     X11,
@@ -39,7 +40,6 @@ pub enum HotkeyMethod {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
 pub enum InjectMethod {
-    RemoteDesktop,
     VirtualKeyboard,
     Uinput,
     XTest,
@@ -53,7 +53,6 @@ pub enum InjectMethod {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
 pub enum ClipboardMethod {
     DataControl,
-    Portal,
     X11,
     MacPasteboard,
     WinClipboard,

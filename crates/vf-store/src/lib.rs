@@ -77,7 +77,7 @@ impl Store {
         let json: Option<String> =
             self.db().query_row("SELECT json FROM settings WHERE id = 1", [], |r| r.get(0)).optional()?;
         match json {
-            Some(json) => serde_json::from_str(&json).context("parsing stored settings"),
+            Some(json) => Settings::from_json(&json).context("parsing stored settings"),
             None => Ok(Settings::default()),
         }
     }
@@ -96,7 +96,7 @@ pub fn read_settings(path: &Path) -> Result<Option<Settings>> {
     let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
         .with_context(|| format!("opening {} read-only", path.display()))?;
     let json: Option<String> = conn.query_row("SELECT json FROM settings WHERE id = 1", [], |r| r.get(0)).optional()?;
-    json.map(|j| serde_json::from_str(&j).context("parsing stored settings")).transpose()
+    json.map(|j| Settings::from_json(&j).context("parsing stored settings")).transpose()
 }
 
 fn save_settings(conn: &Connection, s: &Settings) -> Result<()> {

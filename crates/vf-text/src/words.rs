@@ -103,50 +103,6 @@ pub(crate) fn distance<T: PartialEq>(a: &[T], b: &[T]) -> usize {
     row[b.len()]
 }
 
-/// Which letters occur: a–z and 0–9 get a bit each, everything else shares the top bit.
-pub(crate) fn letter_mask(letters: &[u8]) -> u64 {
-    letters.iter().fold(0, |m, &c| {
-        m | match c {
-            b'a'..=b'z' => 1 << (c - b'a'),
-            b'0'..=b'9' => 1 << (26 + c - b'0'),
-            _ => 1 << 63,
-        }
-    })
-}
-
-/// Whether the edit distance between `a` and `b` is at most `k`, stopping early once it can't be.
-pub(crate) fn within(a: &[u8], b: &[u8], k: usize) -> bool {
-    if a.len().abs_diff(b.len()) > k {
-        return false;
-    }
-    let mut stack = [0usize; 64];
-    let mut heap = Vec::new();
-    let row: &mut [usize] = if b.len() < stack.len() {
-        &mut stack[..=b.len()]
-    } else {
-        heap.resize(b.len() + 1, 0);
-        &mut heap
-    };
-    for (j, slot) in row.iter_mut().enumerate() {
-        *slot = j;
-    }
-    for (i, x) in a.iter().enumerate() {
-        let mut diag = row[0];
-        row[0] = i + 1;
-        let mut best = row[0];
-        for (j, y) in b.iter().enumerate() {
-            let cur = (diag + usize::from(x != y)).min(row[j] + 1).min(row[j + 1] + 1);
-            diag = row[j + 1];
-            row[j + 1] = cur;
-            best = best.min(cur);
-        }
-        if best > k {
-            return false;
-        }
-    }
-    row[b.len()] <= k
-}
-
 /// Edit distance between two strings as a share of the longer one.
 pub(crate) fn ratio(a: &str, b: &str) -> f32 {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
@@ -176,9 +132,7 @@ mod tests {
     }
 
     #[test]
-    fn within_matches_distance() {
-        assert!(within(b"kitten", b"sitting", 3));
-        assert!(!within(b"kitten", b"sitting", 2));
+    fn distance_counts_edits() {
         assert_eq!(distance(b"kitten", b"sitting"), 3);
     }
 }

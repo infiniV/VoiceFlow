@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Headless end-to-end loop for agents (no window, tray, focus change, keystroke, clipboard or sound): dictate the JFK
 # clip into the file sink, learn from a history edit, dictate again, drive the hotkey (tap, hold, slow press), record a file-backed meeting (mic = silence,
-# loopback = JFK) and transcribe it. Same predicates as scripts/e2e-linux.sh, which needs the operator's desktop.
+# loopback = JFK) and transcribe it.
 #
 # Env: VF_AGENT_SKIP_BUILD=1 reuse the binary; VF_AGENT_KEEP=1 keep the data dir; VF_AGENT_RESULTS results root
 # (default /tmp/vf-agent-results); plus scripts/vf-agent's (CARGO_TARGET_DIR, VF_AGENT_PROFILE, models).
@@ -36,6 +36,7 @@ call() { # call <command> [json]: prints the reply and keeps a copy in $RES
 }
 
 finish() {
+  [ -n "${LLM_PID:-}" ] && kill "$LLM_PID" 2>/dev/null
   if [ -n "$VF_AGENT_DATA" ]; then
     cp -f "$VF_AGENT_DATA"/e2e/{app.log,events.jsonl,delivered.txt,instance.json} "$RES/" 2>/dev/null
     local stopped
@@ -152,6 +153,34 @@ hotkey_take hotkey.slow_second_press 0.1 0.4
 hotkey_take hotkey.one_release_lost 0.1 0.4 true false copied
 # Binds that never report a release: known after the first missing one, so the paste stops waiting for it.
 hotkey_take hotkey.no_releases 0.1 0.4 false false
+
+# AI cleanup against a local fake provider: it works, and neither its reply, its error nor the take reaches a log.
+python3 -I -c "
+import http.server, json, re, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        said = json.loads(self.rfile.read(int(self.headers['content-length'])))['messages'][-1]['content']
+        said = re.sub('</?transcript>', '', said).strip()
+        bad = self.path.startswith('/bad')
+        body = {'error': {'message': 'cannot process: ' + said}} if bad else {'choices': [{'message': {'content': said + '!'}, 'finish_reason': 'stop'}]}
+        body = json.dumps(body).encode()
+        self.send_response(400 if bad else 200); self.send_header('content-length', str(len(body))); self.end_headers(); self.wfile.write(body)
+    def log_message(self, *a): pass
+s = http.server.HTTPServer(('127.0.0.1', 0), H); print(s.server_port, flush=True); s.serve_forever()" >"$RES/llm-port" 2>"$RES/llm.log" &
+LLM_PID=$!
+for _ in $(seq 50); do [ -s "$RES/llm-port" ] && break; sleep 0.1; done
+PORT=$(cat "$RES/llm-port")
+use_provider() { # use_provider <good|bad>
+  call provider_upsert "{\"provider\":{\"id\":\"fake-$1\",\"kind\":\"OpenAiCompatible\",\"name\":\"Fake\",\"base_url\":\"http://127.0.0.1:$PORT/$1\",\"default_model\":\"m\"},\"api_key\":null}" >/dev/null
+  call set_settings "$(call get_settings | jq_py "s=d['ok']; s['text']['cleanup'].update(enabled=True, provider='fake-$1'); print(json.dumps({'settings': s}))")" >/dev/null
+}
+use_provider good; hotkey_take cleanup.applied hold 0
+[ "$(tail -c 1 "$SINK")" = "!" ] && pred PASS cleanup.reply_used || pred FAIL cleanup.reply_used "$(tail -c 60 "$SINK")"
+use_provider bad; hotkey_take cleanup.failed_still_pastes hold 0
+kill "$LLM_PID"
+call set_settings "$(call get_settings | jq_py "s=d['ok']; s['text']['cleanup']['enabled']=False; print(json.dumps({'settings': s}))")" >/dev/null
+leaks=$(grep -rniE "fellow|ameri[ck]ans" "$VF_AGENT_DATA/logs" "$VF_AGENT_DATA/e2e/app.log" | cut -c1-200 | head -3)
+[ -s "$VF_AGENT_DATA/logs/voiceflow.log" ] && [ -z "$leaks" ] && pred PASS logs.no_dictated_text || pred FAIL logs.no_dictated_text "${leaks:-no log file}"
 
 SILENCE=$VF_AGENT_DATA/silence.wav
 python3 -I -c "

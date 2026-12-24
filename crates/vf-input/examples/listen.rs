@@ -25,7 +25,6 @@ async fn main() -> anyhow::Result<()> {
         fix_last: None,
         paste_last: None,
         language_hold: None,
-        command: None,
         method: MethodPref::Force(method),
     };
     let caps = Capabilities {

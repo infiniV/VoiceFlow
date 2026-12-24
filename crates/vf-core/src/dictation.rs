@@ -50,7 +50,6 @@ impl Phase {
 pub enum TalkKey {
     Main,
     Language,
-    Command,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]

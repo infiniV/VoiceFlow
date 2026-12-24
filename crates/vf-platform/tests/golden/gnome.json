@@ -11,11 +11,8 @@
       "Portal",
       "CompositorBind"
     ],
-    "inject": [
-      "RemoteDesktop"
-    ],
+    "inject": [],
     "clipboard": [
-      "Portal",
       "X11"
     ],
     "overlay": "None",
@@ -32,16 +29,22 @@
     },
     {
       "capability": "paste",
-      "method": "RemoteDesktop",
-      "state": "Ok",
-      "why": "Desktop remote-input portal; asks once on first paste",
-      "fix": null
+      "method": null,
+      "state": "Missing",
+      "why": "No way to send the paste keystroke",
+      "fix": {
+        "Command": {
+          "label": "Allow VoiceFlow to send the paste keystroke through /dev/uinput",
+          "cmd": "echo 'KERNEL==\"uinput\", SUBSYSTEM==\"misc\", TAG+=\"uaccess\", OPTIONS+=\"static_node=uinput\"' | sudo tee /etc/udev/rules.d/70-voiceflow-uinput.rules && sudo udevadm control --reload && sudo udevadm trigger --name-match=uinput",
+          "needs_root": true
+        }
+      }
     },
     {
       "capability": "clipboard",
-      "method": "Portal",
-      "state": "Ok",
-      "why": "Clipboard portal on the remote-input session",
+      "method": "X11",
+      "state": "Degraded",
+      "why": "X11 clipboard through XWayland",
       "fix": null
     },
     {

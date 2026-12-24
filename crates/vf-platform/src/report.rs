@@ -66,14 +66,8 @@ fn hotkey_row(caps: &Capabilities, settings: &Settings, hold: Option<HoldBinds>)
         return row("hotkey", None, CheckState::Missing, "No way to hear a global hotkey", missing_hotkey_fix(caps));
     };
     let single_key = chord.0.len() == 1 && !chord.0[0].is_modifier();
-    let modifier_only = chord.0.iter().all(|k| k.is_modifier());
     let comp = compositor(caps);
     let (state, why, fix) = match method {
-        HotkeyMethod::XxHotkey if modifier_only => (
-            CheckState::Degraded,
-            format!("{chord} is modifier-only, which xx-hotkey only reports as a tap: tap to start and stop"),
-            None,
-        ),
         HotkeyMethod::Portal if comp == Some(&Compositor::Gnome) && !single_key => (
             CheckState::Degraded,
             format!(
@@ -244,7 +238,6 @@ fn paste_row(caps: &Capabilities) -> CheckRow {
         return row("paste", None, CheckState::Missing, "No way to send the paste keystroke", Some(fix));
     };
     let (state, why) = match method {
-        InjectMethod::RemoteDesktop => (CheckState::Ok, "Desktop remote-input portal; asks once on first paste"),
         InjectMethod::VirtualKeyboard => (CheckState::Ok, "Wayland virtual keyboard"),
         InjectMethod::Uinput => (CheckState::Ok, "Kernel virtual keyboard (/dev/uinput)"),
         InjectMethod::WtypeBin => (CheckState::Degraded, "Through the external wtype program"),
@@ -269,7 +262,6 @@ fn clipboard_row(caps: &Capabilities) -> CheckRow {
     };
     let (state, why) = match method {
         ClipboardMethod::DataControl => (CheckState::Ok, "Wayland data-control, no focus needed"),
-        ClipboardMethod::Portal => (CheckState::Ok, "Clipboard portal on the remote-input session"),
         ClipboardMethod::X11 if wayland => (CheckState::Degraded, "X11 clipboard through XWayland"),
         ClipboardMethod::WlCopyBin => (CheckState::Degraded, "Through the external wl-copy program"),
         _ => (CheckState::Ok, "Native clipboard"),

@@ -75,9 +75,7 @@ fn lines(bindings: &Hotkeys, target: BindTarget) -> Vec<(Line, Vec<Trigger>)> {
             (BindTarget::Exec(_), Action::Hold) => &[(false, "start"), (true, "stop")],
             (BindTarget::Exec(_), Action::Toggle) => &[(false, "toggle")],
             (BindTarget::Exec(_), _) => &[],
-            (BindTarget::Global(_), Action::Hold | Action::LanguageHold | Action::Command) => {
-                &[(false, ""), (true, "")]
-            }
+            (BindTarget::Global(_), Action::Hold | Action::LanguageHold) => &[(false, ""), (true, "")],
             (BindTarget::Global(_), _) => &[(false, "")],
         };
         for &(release, verb) in edges {
@@ -109,8 +107,6 @@ fn description(l: &Line) -> String {
         (Action::PasteLast, _) => "paste last dictation",
         (Action::LanguageHold, false) => "dictate in your second language (tap or hold)",
         (Action::LanguageHold, true) => "second-language key up",
-        (Action::Command, false) => "start command (hold)",
-        (Action::Command, true) => "stop command (release)",
     };
     format!("VoiceFlow: {what}")
 }
@@ -258,7 +254,6 @@ mod tests {
             fix_last: Some("Super+Shift+F".parse().unwrap()),
             paste_last: Some("Fn+V".parse().unwrap()),
             language_hold: None,
-            command: None,
             method: MethodPref::Auto,
         }
     }
@@ -330,14 +325,14 @@ mod tests {
     }
 
     #[test]
-    fn command_binds_press_and_release_globally_but_not_as_exec() {
-        let b = Hotkeys { command: Some("Super+E".parse().unwrap()), ..bindings() };
+    fn language_hold_binds_press_and_release_globally_but_not_as_exec() {
+        let b = Hotkeys { language_hold: Some("Super+E".parse().unwrap()), ..bindings() };
         let app = "io.github.infiniv.VoiceFlow";
         let conf = hyprland_snippet(&b, BindTarget::Global(app), HyprSyntax::Conf).unwrap();
-        let cmd: Vec<&str> = conf.lines().filter(|l| l.contains(":command")).collect();
+        let cmd: Vec<&str> = conf.lines().filter(|l| l.contains(":hold-language")).collect();
         assert_eq!(cmd.len(), 1, "one hyprlang global bind reports both edges: {conf}");
         let lua = hyprland_snippet(&b, BindTarget::Global(app), HyprSyntax::Lua).unwrap();
-        assert_eq!(lua.lines().filter(|l| l.contains(":command")).count(), 2, "{lua}");
+        assert_eq!(lua.lines().filter(|l| l.contains(":hold-language")).count(), 2, "{lua}");
         let exec = compositor_snippet(&Compositor::Sway, &b, Path::new(EXE)).unwrap();
         let plain = compositor_snippet(&Compositor::Sway, &bindings(), Path::new(EXE)).unwrap();
         assert_eq!(exec, plain);
@@ -361,7 +356,6 @@ mod tests {
             fix_last: None,
             paste_last: None,
             language_hold: None,
-            command: None,
             method: MethodPref::Auto,
         };
         assert_eq!(compositor_snippet(&Compositor::Sway, &empty, Path::new(EXE)), None);

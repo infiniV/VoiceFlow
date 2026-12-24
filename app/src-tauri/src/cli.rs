@@ -34,7 +34,7 @@ pub enum Cli {
         model: Option<ModelId>,
         out: Option<PathBuf>,
     },
-    /// `voiceflow --headless`: no tray, windows, hotkeys, mic, cues, media pause or `.desktop` write; delivery goes
+    /// `voiceflow --headless`: no tray, windows, hotkeys, mic, cues or `.desktop` write; delivery goes
     /// to `$VOICEFLOW_DATA_DIR/e2e/delivered.txt`.
     #[cfg(feature = "e2e")]
     Headless,

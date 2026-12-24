@@ -31,12 +31,11 @@ pub enum Action {
     PasteLast,
     /// A second hold key that forces `stt.alt_language` for its session.
     LanguageHold,
-    Command,
 }
 
 impl Action {
-    pub const ALL: [Action; 6] =
-        [Action::Hold, Action::Toggle, Action::FixLast, Action::PasteLast, Action::LanguageHold, Action::Command];
+    pub const ALL: [Action; 5] =
+        [Action::Hold, Action::Toggle, Action::FixLast, Action::PasteLast, Action::LanguageHold];
 
     /// Stable shortcut id, used for portal shortcuts and Hyprland `global` binds.
     pub fn id(self) -> &'static str {
@@ -46,13 +45,12 @@ impl Action {
             Action::FixLast => "fix-last",
             Action::PasteLast => "paste-last",
             Action::LanguageHold => "hold-language",
-            Action::Command => "command",
         }
     }
 
     /// True for keys that are held or tapped to talk; their release matters.
     pub fn is_held(self) -> bool {
-        matches!(self, Action::Hold | Action::LanguageHold | Action::Command)
+        matches!(self, Action::Hold | Action::LanguageHold)
     }
 
     pub fn from_id(id: &str) -> Option<Action> {
@@ -85,7 +83,6 @@ pub(crate) fn bindings_of(b: &Hotkeys) -> impl Iterator<Item = (Action, &Chord)>
         (Action::FixLast, &b.fix_last),
         (Action::PasteLast, &b.paste_last),
         (Action::LanguageHold, &b.language_hold),
-        (Action::Command, &b.command),
     ]
     .into_iter()
     .filter_map(|(a, c)| c.as_ref().map(|c| (a, c)))
@@ -214,7 +211,6 @@ async fn start_method(
             let raw = Raw { matcher, events, stop, x11_waker: Some(waker) };
             Ok(Control::Raw(raw))
         }
-        HotkeyMethod::XxHotkey => bail!("xx-hotkey-v1 is not implemented"),
         other => bail!("{other:?} does not exist on this OS"),
     }
 }
@@ -276,6 +272,10 @@ pub async fn pump(mut rx: mpsc::UnboundedReceiver<HotkeyEvent>, tx: mpsc::Sender
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A backend this OS does not have.
+    const FOREIGN: HotkeyMethod =
+        if cfg!(target_os = "macos") { HotkeyMethod::WinHook } else { HotkeyMethod::MacEventTap };
     use vf_core::{Os, OverlayMethod};
 
     fn caps(hotkey: Vec<HotkeyMethod>) -> Capabilities {
@@ -299,7 +299,6 @@ mod tests {
             fix_last: None,
             paste_last: None,
             language_hold: None,
-            command: None,
             method: MethodPref::Auto,
         }
     }
@@ -307,7 +306,7 @@ mod tests {
     #[tokio::test]
     async fn falls_through_to_the_first_method_that_starts() {
         let (tx, _rx) = mpsc::channel(8);
-        let caps = caps(vec![HotkeyMethod::XxHotkey, HotkeyMethod::CompositorBind]);
+        let caps = caps(vec![FOREIGN, HotkeyMethod::CompositorBind]);
         let h = start(&caps, &MethodPref::Auto, &bindings(), tx).await.unwrap();
         assert_eq!(h.method(), HotkeyMethod::CompositorBind);
         h.update(&bindings()).await.unwrap();
@@ -317,8 +316,8 @@ mod tests {
     async fn forced_method_is_the_only_one_tried() {
         let (tx, _rx) = mpsc::channel(8);
         let caps = caps(vec![HotkeyMethod::CompositorBind]);
-        let err = start(&caps, &MethodPref::Force(HotkeyMethod::XxHotkey), &bindings(), tx).await.err().unwrap();
-        assert!(err.to_string().contains("XxHotkey"), "{err}");
+        let err = start(&caps, &MethodPref::Force(FOREIGN), &bindings(), tx).await.err().unwrap();
+        assert!(err.to_string().contains(&format!("{FOREIGN:?}")), "{err}");
     }
 
     #[tokio::test]

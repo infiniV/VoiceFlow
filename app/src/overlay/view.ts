@@ -267,7 +267,7 @@ export function createOverlay(root: HTMLElement, opts: { pasteHint?: string } = 
       }
     },
     partial: (t) => {
-      partialText = partialText ? `${partialText} ${t.trim()}` : t.trim();
+      partialText = t.trim(); // each partial is all the text so far
       if (state === "recording" || state === "busy") text.textContent = tail(partialText);
     },
     delivered: (d) => {
@@ -276,7 +276,7 @@ export function createOverlay(root: HTMLElement, opts: { pasteHint?: string } = 
         show("copied", "Copied", opts.pasteHint ?? "Ctrl+V to paste");
         hide(2600);
       } else {
-        show("pasted", d.delivery.Typed ? "Typed" : "Pasted");
+        show("pasted", "Pasted");
         hide(900);
       }
     },

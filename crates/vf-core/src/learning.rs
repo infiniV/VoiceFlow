@@ -43,9 +43,10 @@ pub struct DictionaryEntry {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub enum MatchMode {
+    /// Rows from before fuzzy matching was removed say `Fuzzy`.
+    #[serde(alias = "Fuzzy")]
     WordCi,
     Exact,
-    Fuzzy,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -105,9 +106,14 @@ pub struct CorrectionEvent {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 pub enum Delivery {
-    Pasted { method: InjectMethod },
-    Typed { method: InjectMethod },
-    Copied { reason: String },
+    /// Rows from before Type mode was removed say `Typed`.
+    #[serde(alias = "Typed")]
+    Pasted {
+        method: InjectMethod,
+    },
+    Copied {
+        reason: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]

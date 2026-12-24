@@ -98,6 +98,7 @@ pub async fn dispatch(app: AppHandle, command: &str, args: &Value) -> Result<Val
         "dictionary_upsert" => ok(commands::dictionary_upsert(a, arg(args, "entry")?).await),
         "dictionary_set_status" => ok(commands::dictionary_set_status(a, arg(args, "id")?, arg(args, "status")?).await),
         "dictionary_delete" => ok(commands::dictionary_delete(a, arg(args, "id")?).await),
+        "provider_upsert" => ok(commands::provider_upsert(a, arg(args, "provider")?, arg(args, "api_key")?).await),
         "providers_list" => ok(commands::providers_list(a).await),
         "meeting_sources" => ok(commands::meeting_sources().await),
         "meeting_start" => ok(commands::meeting_start(a, arg(args, "mic")?, arg(args, "loopback")?).await),
@@ -153,7 +154,7 @@ pub fn call(app: &AppHandle, command: String, args: String, out: Option<PathBuf>
                     log::error!("e2e: writing {}: {e}", out.display());
                 }
             }
-            None => log::info!("e2e call {command}: {body}"),
+            None => log::info!("e2e call {command}: replied"),
         }
     });
 }

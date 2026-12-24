@@ -7,8 +7,6 @@ mod probe_linux;
 mod report;
 
 pub use facts::{Facts, PortalFacts, WAYLAND_GLOBALS, capabilities};
-#[cfg(target_os = "linux")]
-pub use probe_linux::REMOTE_DESKTOP_TOKEN;
 pub use report::{report, report_with_binds};
 
 use vf_core::{Capabilities, CapabilityReport, Settings};
