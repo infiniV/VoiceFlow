@@ -515,6 +515,10 @@ impl Look<'_> {
             // "user settings dot ts" is not `settings.ts`.
             return if before.is_none_or(said::leads_in) { Begins::Yes } else { Begins::No };
         }
+        if !before.is_none_or(said::leads_in) && self.makes_new(start) {
+            // "Create user settings panel dot tsx" is not `SettingsPanel.tsx`.
+            return Begins::No;
+        }
         if !said::is_order(self.word(start)) || !before.is_none_or(said::before_an_order) {
             return Begins::Yes;
         }
@@ -624,22 +628,26 @@ impl Look<'_> {
         ids.iter().all(|i| tail(*i) == first).then(|| (start, first.to_string()))
     }
 
-    /// "the release notes file": two words or more that are the one name with these letters, or one that is not an
-    /// everyday word. The word "file" stays, unless it is part of the name as in `Dockerfile`.
+    /// "the release notes file", also "the docker file": two words or more that are the one name with these letters. The
+    /// word "file" goes with them. One word is enough only for a name in capitals, like `README.md`: "the config file"
+    /// can be any file.
     fn said_file(&self, from: usize, file: usize) -> Option<Fix> {
         let last = file.checked_sub(1)?;
+        let names = self.names;
         self.pointed_at(from, file).into_iter().find_map(|start| {
             let stem = self.stem(start, last);
-            let named = format!("{}file", stem.letters);
-            let names = self.names;
-            let (ids, end) = match names.get(&names.exact, &format!("{named}.")) {
-                [] if stem.count == 1 && vf_text::everyday(self.word(start)) => return None,
-                [] => (names.get(&names.letters, &stem.letters), last),
-                ids => (ids, file),
-            };
+            let mut ids = names.get(&names.exact, &format!("{}file.", stem.letters));
+            let whole_name = !ids.is_empty();
+            if !whole_name {
+                ids = names.get(&names.letters, &stem.letters);
+            }
             let write = names.one_file(&self.settle(ids.to_vec(), &stem))?.to_string();
-            let at = self.words[start].start..self.words[end].end;
-            (self.text[at.clone()] != write && self.may_write(&at, true)).then_some(Fix { at, write })
+            let capitals = !write.split('.').next()?.contains(char::is_lowercase);
+            if !whole_name && stem.count == 1 && (!capitals || vf_text::everyday(self.word(start))) {
+                return None;
+            }
+            let at = self.words[start].start..self.words[file].end;
+            self.may_write(&at, true).then_some(Fix { at, write })
         })
     }
 

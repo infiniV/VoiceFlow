@@ -87,20 +87,25 @@ fn score(names: &Names, data: &str) -> Score {
     s
 }
 
+/// Prints the score and every miss, then holds it to the bar of BUILD.md.
+fn nine_in_ten(set: &str, data: &str, prompts: usize) {
+    let s = score(&fixture(), data);
+    println!("{set}: {} of {} names right, {} wrong", s.right, s.names, s.wrong.len());
+    s.misses.iter().for_each(|m| println!("  missed: {m}"));
+    s.wrong.iter().for_each(|w| println!("  WRONG: {w}"));
+    assert_eq!(lines(data).count(), prompts);
+    assert!(s.wrong.is_empty());
+    assert!(s.right * 10 >= s.names * 9, "{} of {}", s.right, s.names);
+}
+
 #[test]
-fn nine_names_in_ten_are_right_and_none_is_wrong() {
-    let names = fixture();
-    let (tune, held) = (score(&names, TUNE), score(&names, HELD));
-    for (set, s) in [("tuning", &tune), ("held out", &held)] {
-        println!("{set}: {} of {} names right, {} wrong", s.right, s.names, s.wrong.len());
-        s.misses.iter().for_each(|m| println!("  missed: {m}"));
-        s.wrong.iter().for_each(|w| println!("  WRONG: {w}"));
-    }
-    assert_eq!((lines(TUNE).count(), lines(HELD).count()), (60, 40));
-    assert!(tune.wrong.is_empty() && held.wrong.is_empty());
-    for s in [&tune, &held] {
-        assert!(s.right * 10 >= s.names * 9, "{} of {}", s.right, s.names);
-    }
+fn nine_in_ten_of_the_tuning_prompts() {
+    nine_in_ten("tuning", TUNE, 60);
+}
+
+#[test]
+fn nine_in_ten_of_the_held_out_prompts() {
+    nine_in_ten("held out", HELD, 40);
 }
 
 #[test]
@@ -163,6 +168,8 @@ fn an_order_is_not_part_of_the_name() {
             ("Fix use auth dot ts.", "Fix useAuth.ts."),
             ("Open user dot ts.", "Open user.ts."),
             ("Open user settings dot ts.", "Open user settings dot ts."),
+            ("Create user update user dot ts.", "Create user update user dot ts."),
+            ("Create a file called side update user dot ts.", "Create a file called side update user dot ts."),
         ],
     );
 }
@@ -195,6 +202,8 @@ fn code_links_and_products_are_left_alone() {
             "Dockerfile",
             "README.md",
             "docs/README.md",
+            "config.go",
+            "LICENSE",
             "meeting-notes/a.md",
         ],
         &[
@@ -206,9 +215,11 @@ fn code_links_and_products_are_left_alone() {
             same("Look at src/main.rs, please."),
             same("Update the readme please."),
             same("Write a readme file."),
+            same("Open the config file."),
+            same("Open the license file."),
             same("Take the meeting notes folder names."),
             ("Open src/Main.rs, please.", "Open src/main.rs, please."),
-            ("Update the readme file.", "Update the README.md file."),
+            ("Update the readme file.", "Update the README.md."),
             ("Edit the docker file.", "Edit the Dockerfile."),
             ("Look in the meeting notes folder.", "Look in the meeting-notes folder."),
             ("(see main dot rs)", "(see main.rs)"),
