@@ -51,15 +51,16 @@ export function Field({ label, className, children }: { label: string; className
   );
 }
 
-/** One setting: its name and help on the left, the control on the right, or below when `wide`. */
-export function Option({ label, help, wide, children, ...rest }: { label: string; help?: ReactNode; wide?: boolean; children: ReactNode } & HTMLAttributes<HTMLDivElement>) {
+/** One setting: its name and help on the left, the control on the right, and what the control opens `below` both. */
+export function Option({ label, help, below, children, ...rest }: { label: string; help?: ReactNode; below?: ReactNode; children?: ReactNode } & HTMLAttributes<HTMLDivElement>) {
   return (
     <div className="opt" {...rest}>
       <div className="min-w-0">
         <p>{label}</p>
         {help && <p className="help">{help}</p>}
       </div>
-      <div className={wide ? "wide" : "ctl"}>{children}</div>
+      <div className="ctl">{children}</div>
+      {below && <div className="wide">{below}</div>}
     </div>
   );
 }

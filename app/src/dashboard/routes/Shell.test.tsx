@@ -26,10 +26,11 @@ describe("shell", () => {
 
   it("reaches the speech models and this computer from Settings", async () => {
     renderRoute("/settings");
-    fireEvent.click(await screen.findByRole("link", { name: "Change" }));
+    fireEvent.click(await screen.findByRole("link", { name: "Change the speech model" }));
     expect(await screen.findByRole("heading", { name: "Speech model" })).toBeInTheDocument();
     fireEvent.click(within(screen.getByRole("main")).getByRole("link", { name: "Settings" }));
-    fireEvent.click(await screen.findByRole("link", { name: "Open" }));
+    fireEvent.click(await screen.findByText("Rarely needed"));
+    fireEvent.click(await screen.findByRole("link", { name: "Open This computer" }));
     expect(await screen.findByRole("heading", { name: "This computer" })).toBeInTheDocument();
   });
 

@@ -67,7 +67,7 @@ async fn transcribe(
     };
     let model_id = model.unwrap_or_else(|| settings.stt.model.clone());
     let spec = find_model(&paths.models, &model_id)
-        .with_context(|| format!("unknown model {} (see the Models page for ids)", model_id.0))?;
+        .with_context(|| format!("unknown model {} (see `voiceflow` Settings, Speech model)", model_id.0))?;
     let downloader = vf_stt::Downloader::new(paths.models.clone());
     if !matches!(downloader.status(&spec), ModelStatus::Ready) {
         return Err(Failure::ModelMissing(format!(

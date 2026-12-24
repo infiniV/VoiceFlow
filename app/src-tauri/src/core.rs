@@ -165,18 +165,23 @@ impl Core {
         if let Some(why) = lock(&self.hotkey_error).clone() {
             let fix = match &self.caps.session {
                 vf_core::Session::Wayland { compositor } => std::env::current_exe().ok().and_then(|exe| {
-                    vf_input::compositor_snippet(compositor, &settings.hotkeys, &exe)
-                        .map(|text| Fix::Snippet { label: "Compositor binds".into(), text })
+                    vf_input::compositor_snippet(compositor, &settings.hotkeys, &exe).map(|text| Fix::Snippet {
+                        label: "Connect the key in your desktop's settings file".into(),
+                        text,
+                    })
                 }),
                 _ => None,
             };
-            report.rows.push(CheckRow {
-                capability: "hotkeys".into(),
+            // One row for the key: what went wrong replaces what should have worked.
+            let failed = CheckRow {
+                capability: "hotkey".into(),
                 method: None,
                 state: CheckState::Missing,
-                why: format!("No hotkey backend started: {why}"),
+                why: format!("VoiceFlow can't hear your key here. Reason: {why}"),
                 fix,
-            });
+            };
+            report.rows.retain(|r| r.capability != failed.capability);
+            report.rows.insert(0, failed);
         }
         report
     }

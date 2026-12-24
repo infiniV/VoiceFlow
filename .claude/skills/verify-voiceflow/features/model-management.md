@@ -13,7 +13,7 @@ The Speech model page (Settings, `/settings/model`) lists the built-in speech-mo
 
 ## How to get to it (user POV)
 
-- Dashboard → Models: model cards, Select, Download, Delete, "Import model file". (Not reachable headless; same commands: `list_models`, `select_model`, `download_model`, `cancel_download`, `delete_model`, `import_model_file`.)
+- Settings, "Change the speech model": the four suggested models, then "Every model" with the rest and "Use a model file…". Words on the buttons: Download, Stop, Try again, Use, Delete. (Not reachable headless; same commands: `list_models`, `select_model`, `download_model`, `cancel_download`, `delete_model`, `import_model_file`.)
 - Onboarding's model step (same commands).
 
 ## Driving it with vf-agent

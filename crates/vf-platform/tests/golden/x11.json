@@ -26,38 +26,38 @@
       "capability": "hotkey",
       "method": "X11",
       "state": "Ok",
-      "why": "Native global hotkey",
+      "why": "Works. Tap it or hold it.",
       "fix": null
     },
     {
       "capability": "paste",
       "method": "XTest",
       "state": "Ok",
-      "why": "Native keystroke injection",
+      "why": "Works.",
       "fix": null
     },
     {
       "capability": "clipboard",
       "method": "X11",
       "state": "Ok",
-      "why": "Native clipboard",
+      "why": "Works.",
       "fix": null
     },
     {
       "capability": "overlay",
       "method": "X11OverrideRedirect",
       "state": "Ok",
-      "why": "Floating window that never takes focus",
+      "why": "Works. It never takes clicks or typing from other apps.",
       "fix": null
     },
     {
       "capability": "tray",
       "method": null,
       "state": "Missing",
-      "why": "No StatusNotifierItem host is running",
+      "why": "This desktop has no tray, so there is no VoiceFlow icon.",
       "fix": {
         "Link": {
-          "label": "Run snixembed so an XEmbed tray shows the icon",
+          "label": "If you have a tray and the icon is missing, run snixembed",
           "url": "https://git.sr.ht/~steef/snixembed"
         }
       }
@@ -66,7 +66,7 @@
       "capability": "loopback",
       "method": null,
       "state": "Ok",
-      "why": "System audio can be recorded for meetings",
+      "why": "Works. Meetings can record what the computer plays.",
       "fix": null
     }
   ]

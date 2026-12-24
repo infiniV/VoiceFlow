@@ -658,4 +658,51 @@ mod tests {
         assert!(!s.audio.cues && s.output.append_space);
         assert!(s.validate().is_ok());
     }
+
+    /// A file written by the version with 48 controls, each one moved, most of them hidden now.
+    #[test]
+    fn an_old_file_with_every_field_changed_keeps_the_users_choices() {
+        let mut old = serde_json::to_value(every_field_changed()).unwrap();
+        old["version"] = 1.into();
+        old["hotkeys"]["command"] = serde_json::json!(["Super", "E"]);
+        old["audio"]["pause_media"] = true.into();
+        old["stt"]["incremental"] = false.into();
+        let s = Settings::from_json(&old.to_string()).unwrap().validate().unwrap();
+
+        let mut want = every_field_changed().validate().unwrap();
+        want.version = SETTINGS_VERSION;
+        want.history.keep_audio = true; // The one new default a version 1 file takes.
+        assert_eq!(s, want);
+        assert!(s.hotkeys.hold.is_some() && s.hotkeys.toggle.is_some(), "both old talk keys still work");
+    }
+
+    /// The Settings page accounts for every field: shown, automatic or removed. A field added here and forgotten there
+    /// fails, and so does a hidden field whose "let VoiceFlow decide" value is not the default.
+    #[test]
+    fn the_settings_page_accounts_for_every_field() {
+        fn leaves(v: &serde_json::Value, path: &str, out: &mut Vec<(String, serde_json::Value)>) {
+            match v {
+                // `{"Code": "en"}` is one value: a variant, not a group of fields.
+                serde_json::Value::Object(fields) if !fields.keys().any(|k| k.starts_with(char::is_uppercase)) => {
+                    for (k, v) in fields {
+                        leaves(v, &if path.is_empty() { k.clone() } else { format!("{path}.{k}") }, out);
+                    }
+                }
+                _ => out.push((path.to_owned(), v.clone())),
+            }
+        }
+        let table = include_str!("../../../app/src/dashboard/routes/settingsFields.ts");
+        let mut fields = Vec::new();
+        leaves(&serde_json::to_value(Settings::default()).unwrap(), "", &mut fields);
+        for (path, default) in fields.iter().filter(|(path, _)| path != "version") {
+            let mut lines = table.lines().filter(|l| l.contains(&format!("{{ path: \"{path}\",")));
+            let line = lines.next().unwrap_or_else(|| panic!("{path} is not in settingsFields.ts"));
+            assert!(lines.next().is_none(), "{path} is in settingsFields.ts twice");
+            assert!(!line.contains("as: \"removed\""), "{path} still exists");
+            if let Some((_, auto)) = line.split_once("auto: ") {
+                let auto = auto.trim_end_matches([' ', '}', ',']);
+                assert_eq!(auto, default.to_string(), "{path}: the page resets it to something else than the default");
+            }
+        }
+    }
 }

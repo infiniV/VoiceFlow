@@ -55,7 +55,7 @@ fn hotkey_row(caps: &Capabilities, settings: &Settings, hold: Option<HoldBinds>)
                 "hotkey",
                 name(m),
                 CheckState::Missing,
-                format!("{m:?} was chosen in settings but is not available in this session"),
+                "An older version set one fixed way to hear your key, and it doesn't work here. In Settings, under Rarely needed, let VoiceFlow decide.",
                 missing_hotkey_fix(caps),
             );
         }
@@ -63,7 +63,13 @@ fn hotkey_row(caps: &Capabilities, settings: &Settings, hold: Option<HoldBinds>)
         MethodPref::Auto => caps.hotkey.first().copied(),
     };
     let Some(method) = method else {
-        return row("hotkey", None, CheckState::Missing, "No way to hear a global hotkey", missing_hotkey_fix(caps));
+        return row(
+            "hotkey",
+            None,
+            CheckState::Missing,
+            "VoiceFlow can't hear your key on this desktop.",
+            missing_hotkey_fix(caps),
+        );
     };
     let single_key = chord.0.len() == 1 && !chord.0[0].is_modifier();
     let comp = compositor(caps);
@@ -71,17 +77,17 @@ fn hotkey_row(caps: &Capabilities, settings: &Settings, hold: Option<HoldBinds>)
         HotkeyMethod::Portal if comp == Some(&Compositor::Gnome) && !single_key => (
             CheckState::Degraded,
             format!(
-                "Hold-to-talk unavailable on GNOME with {chord}; using tap to start/stop (use a single key like F9 for hold)"
+                "GNOME doesn't say when {chord} is let go, so tap it to start and tap it again to finish. A single key like F9 can also be held."
             ),
             None,
         ),
         HotkeyMethod::Portal if comp == Some(&Compositor::Hyprland) && hold.is_some_and(|h| h.press) => {
             if hold.is_some_and(|h| h.release == KeyUp::Always) {
-                (CheckState::Ok, "Bound in your Hyprland config: tap or hold the key".into(), None)
+                (CheckState::Ok, "Works. Tap it or hold it.".into(), None)
             } else {
                 (
                     CheckState::Degraded,
-                    "Your Hyprland binds can miss the key coming up, which delays the paste. Replace them with these"
+                    "Hyprland doesn't always say when your key is let go, so the text can come late. Replace the VoiceFlow lines in your Hyprland settings file with these."
                         .into(),
                     Some(bind_snippet(caps, &chord)),
                 )
@@ -89,17 +95,17 @@ fn hotkey_row(caps: &Capabilities, settings: &Settings, hold: Option<HoldBinds>)
         }
         HotkeyMethod::Portal if comp == Some(&Compositor::Hyprland) => (
             CheckState::Degraded,
-            "Hyprland lets the user, not the app, bind the key: add these lines to the Hyprland config".into(),
+            "On Hyprland you connect the key yourself. Add these lines to your Hyprland settings file.".into(),
             Some(bind_snippet(caps, &chord)),
         ),
-        HotkeyMethod::Portal => (CheckState::Ok, "Desktop global shortcut".into(), None),
-        HotkeyMethod::Evdev => (CheckState::Ok, "Reading keyboards through /dev/input".into(), None),
+        HotkeyMethod::Portal => (CheckState::Ok, "Works. Tap it or hold it.".into(), None),
+        HotkeyMethod::Evdev => (CheckState::Ok, "Works. Tap it or hold it.".into(), None),
         HotkeyMethod::CompositorBind => (
             CheckState::Degraded,
-            "No global-shortcut API here: bind the key in the desktop config".into(),
+            "This desktop can't pass your key to VoiceFlow by itself. Connect it in the desktop's own settings.".into(),
             Some(bind_snippet(caps, &chord)),
         ),
-        _ => (CheckState::Ok, "Native global hotkey".into(), None),
+        _ => (CheckState::Ok, "Works. Tap it or hold it.".into(), None),
     };
     row("hotkey", name(method), state, why, fix)
 }
@@ -108,11 +114,11 @@ fn missing_hotkey_fix(caps: &Capabilities) -> Option<Fix> {
     Some(match caps.session {
         Session::MacOs => accessibility_fix(),
         Session::Windows => Fix::Link {
-            label: "Windows hotkeys".into(),
+            label: "About keys on Windows".into(),
             url: "https://learn.microsoft.com/windows/win32/winmsg/about-hooks".into(),
         },
         _ => Fix::Command {
-            label: "Let VoiceFlow read keyboards (log out and back in afterwards; any app of yours can then read every key)"
+            label: "Let VoiceFlow hear the keyboard. Log out and back in afterwards. Every app you run can then hear every key"
                 .into(),
             cmd: "sudo usermod -aG input $USER".into(),
             needs_root: true,
@@ -230,18 +236,24 @@ fn paste_row(caps: &Capabilities) -> CheckRow {
         let fix = match caps.session {
             Session::MacOs => accessibility_fix(),
             _ => Fix::Command {
-                label: "Allow VoiceFlow to send the paste keystroke through /dev/uinput".into(),
+                label: "Let VoiceFlow press keys for you".into(),
                 cmd: UINPUT_RULE.into(),
                 needs_root: true,
             },
         };
-        return row("paste", None, CheckState::Missing, "No way to send the paste keystroke", Some(fix));
+        return row(
+            "paste",
+            None,
+            CheckState::Missing,
+            "VoiceFlow can't press the paste keys here, so it copies the text and you paste it.",
+            Some(fix),
+        );
     };
     let (state, why) = match method {
-        InjectMethod::VirtualKeyboard => (CheckState::Ok, "Wayland virtual keyboard"),
-        InjectMethod::Uinput => (CheckState::Ok, "Kernel virtual keyboard (/dev/uinput)"),
-        InjectMethod::WtypeBin => (CheckState::Degraded, "Through the external wtype program"),
-        _ => (CheckState::Ok, "Native keystroke injection"),
+        InjectMethod::VirtualKeyboard => (CheckState::Ok, "Works."),
+        InjectMethod::Uinput => (CheckState::Ok, "Works."),
+        InjectMethod::WtypeBin => (CheckState::Degraded, "Works, with the help of a program called wtype."),
+        _ => (CheckState::Ok, "Works."),
     };
     row("paste", name(method), state, why, None)
 }
@@ -253,7 +265,7 @@ fn clipboard_row(caps: &Capabilities) -> CheckRow {
             "clipboard",
             None,
             CheckState::Missing,
-            "No clipboard access without a focused window",
+            "VoiceFlow can't copy text on this desktop.",
             Some(Fix::Link {
                 label: "Install wl-clipboard (provides wl-copy)".into(),
                 url: "https://github.com/bugaevc/wl-clipboard".into(),
@@ -261,65 +273,71 @@ fn clipboard_row(caps: &Capabilities) -> CheckRow {
         );
     };
     let (state, why) = match method {
-        ClipboardMethod::DataControl => (CheckState::Ok, "Wayland data-control, no focus needed"),
-        ClipboardMethod::X11 if wayland => (CheckState::Degraded, "X11 clipboard through XWayland"),
-        ClipboardMethod::WlCopyBin => (CheckState::Degraded, "Through the external wl-copy program"),
-        _ => (CheckState::Ok, "Native clipboard"),
+        ClipboardMethod::DataControl => (CheckState::Ok, "Works."),
+        ClipboardMethod::X11 if wayland => (CheckState::Degraded, "Works, by an older route that a few apps may miss."),
+        ClipboardMethod::WlCopyBin => (CheckState::Degraded, "Works, with the help of a program called wl-copy."),
+        _ => (CheckState::Ok, "Works."),
     };
     row("clipboard", name(method), state, why, None)
 }
 
 fn overlay_row(caps: &Capabilities, settings: &Settings) -> CheckRow {
     if !settings.ui.overlay {
-        return row("overlay", name(caps.overlay), CheckState::Ok, "Turned off in settings", None);
+        return row("overlay", name(caps.overlay), CheckState::Ok, "You turned it off in Settings.", None);
     }
     let wayland = compositor(caps).is_some();
     let (state, why, fix) = match caps.overlay {
         OverlayMethod::None => {
             let fix = if compositor(caps) == Some(&Compositor::Gnome) {
                 Fix::Link {
-                    label: "GNOME Shell has no layer-shell; recording state shows in the tray".into(),
+                    label: "About this limit in GNOME".into(),
                     url: "https://wayland.app/protocols/wlr-layer-shell-unstable-v1".into(),
                 }
             } else {
                 Fix::Link {
-                    label: "Needs a compositor with wlr-layer-shell and a build with gtk-layer-shell".into(),
+                    label: "About what the pill needs".into(),
                     url: "https://github.com/wmww/gtk-layer-shell".into(),
                 }
             };
-            (CheckState::Missing, "No always-on-top surface that never takes focus", Some(fix))
+            (
+                CheckState::Missing,
+                "This desktop can't show the pill on top of other windows. Dictation works without it.",
+                Some(fix),
+            )
         }
-        OverlayMethod::X11OverrideRedirect if wayland => (CheckState::Degraded, "XWayland window above others", None),
-        OverlayMethod::LayerShell => (CheckState::Ok, "Layer-shell overlay, click-through, never focused", None),
-        _ => (CheckState::Ok, "Floating window that never takes focus", None),
+        OverlayMethod::X11OverrideRedirect if wayland => {
+            (CheckState::Degraded, "Works, but it may end up behind other windows.", None)
+        }
+        OverlayMethod::LayerShell => (CheckState::Ok, "Works. It never takes clicks or typing from other apps.", None),
+        _ => (CheckState::Ok, "Works. It never takes clicks or typing from other apps.", None),
     };
     row("overlay", name(caps.overlay), state, why, fix)
 }
 
 fn tray_row(caps: &Capabilities) -> CheckRow {
     if caps.tray {
-        return row("tray", Some("StatusNotifierItem".into()), CheckState::Ok, "Tray host present", None);
+        return row("tray", Some("StatusNotifierItem".into()), CheckState::Ok, "Works.", None);
     }
     let fix = match (&caps.session, compositor(caps)) {
         (_, Some(Compositor::Gnome)) => Fix::Link {
-            label: "Install the AppIndicator extension".into(),
+            label: "Add a tray to GNOME (AppIndicator extension)".into(),
             url: "https://extensions.gnome.org/extension/615/appindicator-support/".into(),
         },
         (Session::X11 { .. }, _) => Fix::Link {
-            label: "Run snixembed so an XEmbed tray shows the icon".into(),
+            label: "If you have a tray and the icon is missing, run snixembed".into(),
             url: "https://git.sr.ht/~steef/snixembed".into(),
         },
         _ => Fix::Snippet {
-            label: "Run a bar with a tray, e.g. waybar with its tray module".into(),
+            label: "Use a bar with a tray. In waybar, add this".into(),
             text: "\"modules-right\": [\"tray\"]".into(),
         },
     };
-    row("tray", None, CheckState::Missing, "No StatusNotifierItem host is running", Some(fix))
+    row("tray", None, CheckState::Missing, "This desktop has no tray, so there is no VoiceFlow icon.", Some(fix))
 }
 
 fn loopback_row(caps: &Capabilities) -> CheckRow {
     if caps.loopback {
-        return row("loopback", None, CheckState::Ok, "System audio can be recorded for meetings", None);
+        return row("loopback", None, CheckState::Ok, "Works. Meetings can record what the computer plays.", None);
     }
     let fix = match caps.session {
         Session::MacOs => Fix::OpenSettings {
@@ -327,9 +345,9 @@ fn loopback_row(caps: &Capabilities) -> CheckRow {
             pane: "Privacy_ScreenCapture".into(),
         },
         _ => Fix::Link {
-            label: "Install PipeWire with pipewire-pulse".into(),
+            label: "Install PipeWire, with pipewire-pulse".into(),
             url: "https://docs.pipewire.org/page_overview.html".into(),
         },
     };
-    row("loopback", None, CheckState::Missing, "No PipeWire or PulseAudio server for system audio", Some(fix))
+    row("loopback", None, CheckState::Missing, "Not available. Meetings only have your microphone.", Some(fix))
 }

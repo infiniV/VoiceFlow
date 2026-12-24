@@ -33,7 +33,8 @@ export function normalizeChord(keys: Key[]): Chord {
   return [...mods, ...rest.slice(-1)];
 }
 
-export function ChordInput({ value, onChange, label }: { value: Chord | null; onChange: (c: Chord | null) => void; label: string }) {
+/** `required`: there is always a key, so it can be changed but not cleared. */
+export function ChordInput({ value, onChange, label, required }: { value: Chord | null; onChange: (c: Chord | null) => void; label: string; required?: boolean }) {
   const [capturing, setCapturing] = useState(false);
   const [held, setHeld] = useState<Key[]>([]);
   useEffect(() => {
@@ -70,7 +71,7 @@ export function ChordInput({ value, onChange, label }: { value: Chord | null; on
         {capturing && !held.length ? "Press the keys…" : <Keys chord={capturing ? normalizeChord(held) : value} />}
         {!capturing && <span className="act">{value ? "Change" : "Set a key"}</span>}
       </button>
-      {value && !capturing && <Action onClick={() => onChange(null)}>Clear</Action>}
+      {value && !capturing && !required && <Action onClick={() => onChange(null)}>Clear</Action>}
     </div>
   );
 }

@@ -49,6 +49,8 @@ ids. The pill uses it too.
 - Row actions fade in on hover and on focus. They are always there for the keyboard and for
   screen readers.
 - A setting is an `Option`: name and one line of help on the left, control on the right.
+  What needs the full width goes `below` it. Settings shows 13 of them; the rest are in "Rarely
+  needed" or decided by the app. `settingsFields.ts` says which, for every field there is.
 - Focus is a 2 px ring that nothing hides.
 
 ## Light and motion

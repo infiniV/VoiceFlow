@@ -307,13 +307,12 @@ pub async fn history_list(app: AppHandle, query: HistoryQuery) -> Res<Page<Dicta
 #[tauri::command]
 pub async fn history_edit(app: AppHandle, id: DictationId, fin: String) -> Res<Vec<Suggestion>> {
     let core = core::get(&app);
-    learn_edit(&core.store, &core.settings(), id, &fin, EntrySource::HistoryEdit)
+    learn_edit(&core.store, id, &fin, EntrySource::HistoryEdit)
 }
 
 /// Everything a correction changes: the suggestions, the `corrections` row, and `fin`.
 pub(crate) fn learn_edit(
     store: &vf_store::Store,
-    settings: &Settings,
     id: DictationId,
     fin: &str,
     via: EntrySource,
@@ -322,12 +321,8 @@ pub(crate) fn learn_edit(
     let now = now_iso();
     let ops = vf_text::learn::align(&rec.pasted, fin);
     let edit_rate = vf_text::metrics::edit_rate(&rec.pasted, fin);
-    let suggested = if settings.general.learning {
-        let l = vf_text::learn::observe(&ops, &store.dictionary()?, &store.rules()?, via, &now);
-        store.save_learned(&l.entries, &l.rules, &l.asked)?
-    } else {
-        Vec::new()
-    };
+    let l = vf_text::learn::observe(&ops, &store.dictionary()?, &store.rules()?, via, &now);
+    let suggested = store.save_learned(&l.entries, &l.rules, &l.asked)?;
     let stage = if rec.after_llm.is_some() {
         Stage::Llm
     } else if rec.after_rules != rec.raw {
@@ -669,6 +664,19 @@ pub async fn transcribe_impl(core: &Arc<Core>, id: RecordingId, model: Option<Mo
     Ok(())
 }
 
+/// The service that writes summaries: the one an older version stored, or else the one that rewrites dictations.
+fn summary_service(s: &Settings) -> Option<ProviderId> {
+    s.meetings.summary_provider.clone().or_else(|| s.text.cleanup.provider.clone())
+}
+
+fn summary_model(s: &Settings, p: &Provider) -> String {
+    if !s.meetings.summary_model.is_empty() {
+        return s.meetings.summary_model.clone();
+    }
+    let rewriting = (s.text.cleanup.provider.as_ref() == Some(&p.id)).then(|| s.text.cleanup.model.clone());
+    vf_llm::suggested_model(p, vf_llm::Purpose::Summary).or(rewriting).unwrap_or_default()
+}
+
 pub fn summarize_impl(core: &Arc<Core>, id: RecordingId) -> Res<()> {
     let mut rec = core.store.recording(id)?.ok_or_else(|| not_found("recording"))?;
     let segs = core.store.segments(id)?;
@@ -676,17 +684,10 @@ pub fn summarize_impl(core: &Arc<Core>, id: RecordingId) -> Res<()> {
         return Err(AppError::new("no_transcript", "transcribe the recording first"));
     }
     let s = core.settings();
-    let pid = s
-        .meetings
-        .summary_provider
-        .clone()
-        .ok_or_else(|| AppError::new("no_provider", "choose a summary provider in Settings"))?;
+    let pid = summary_service(&s)
+        .ok_or_else(|| AppError::new("no_provider", "Pick a service under Rewrite with AI in Settings first."))?;
     let p = core.provider(&pid).ok_or_else(|| not_found("provider"))?;
-    let model = if s.meetings.summary_model.is_empty() {
-        vf_llm::suggested_model(&p, vf_llm::Purpose::Summary).unwrap_or_default()
-    } else {
-        s.meetings.summary_model.clone()
-    };
+    let model = summary_model(&s, &p);
     let llm = vf_llm::generator(&p, &model)?;
     core.jobs.set_llm(Some(Arc::from(llm)));
     let transcript = segs.iter().map(|g| format!("{:?}: {}", g.speaker, g.text.trim())).collect::<Vec<_>>().join("\n");
@@ -808,7 +809,7 @@ pub async fn quit(app: AppHandle) -> Res<()> {
 #[tauri::command]
 pub async fn fix_last_apply(app: AppHandle, id: DictationId, fin: String) -> Res<Vec<Suggestion>> {
     let core = core::get(&app);
-    let suggested = learn_edit(&core.store, &core.settings(), id, &fin, EntrySource::FixLast)?;
+    let suggested = learn_edit(&core.store, id, &fin, EntrySource::FixLast)?;
     let mut o = core.settings().output;
     o.mode = vf_core::OutputMode::ClipboardOnly;
     o.prepend_space = false;
@@ -890,7 +891,7 @@ mod tests {
             )
             .unwrap();
         let fin = "I love Amerikans.";
-        let suggested = learn_edit(&store, &Settings::default(), id, fin, EntrySource::FixLast).unwrap();
+        let suggested = learn_edit(&store, id, fin, EntrySource::FixLast).unwrap();
         assert_eq!(
             suggested.iter().map(|s| (s.heard.as_str(), s.term.as_str())).collect::<Vec<_>>(),
             [("Americans", "Amerikans")]
@@ -911,5 +912,22 @@ mod tests {
             "{rules:?}"
         );
         assert_eq!(store.dictation(id).unwrap().unwrap().fin.as_deref(), Some(fin));
+    }
+
+    /// Settings has no control for summaries: they use the service that rewrites dictations, unless one was stored.
+    #[test]
+    fn summaries_use_the_rewriting_service_unless_an_older_version_stored_one() {
+        let service = |id: &str| vf_llm::presets().into_iter().find(|p| p.id.0 == id).unwrap();
+        let mut s = Settings::default();
+        assert_eq!(summary_service(&s), None);
+        s.text.cleanup.provider = Some(ProviderId("ollama".into()));
+        s.text.cleanup.model = "qwen3:4b".into();
+        assert_eq!(summary_service(&s), Some(ProviderId("ollama".into())));
+        assert_eq!(summary_model(&s, &service("ollama")), "qwen3:4b");
+        s.meetings.summary_provider = Some(ProviderId("openai".into()));
+        assert_eq!(summary_service(&s), Some(ProviderId("openai".into())));
+        assert_eq!(summary_model(&s, &service("openai")), "", "another service's model is not borrowed");
+        s.meetings.summary_model = "gpt-5".into();
+        assert_eq!(summary_model(&s, &service("openai")), "gpt-5");
     }
 }
