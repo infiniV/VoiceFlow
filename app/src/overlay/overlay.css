@@ -69,11 +69,17 @@ body,
   background: #22c55e;
   flex: none;
 }
-.pill[data-state="recording"] .dot {
-  background: #ef4444;
+.pill[data-tone="rec"] .dot {
+  background: #f87171;
 }
-.pill[data-state="copied"] .dot {
+.pill[data-tone="busy"] .dot {
+  background: #60a5fa;
+}
+.pill[data-tone="done"] .dot {
   background: #4ade80;
+}
+.dot {
+  transition: background-color 260ms var(--ease);
 }
 .pill[data-state="failed"] .dot {
   background: #f87171;
@@ -91,9 +97,9 @@ body,
   background: rgba(255, 255, 255, 0.14);
   flex: none;
 }
-.meter {
-  width: 18px;
-  height: 14px;
+.aurora {
+  width: 64px;
+  height: 16px;
   flex: none;
 }
 .text {
@@ -115,47 +121,15 @@ body,
 .hint:empty {
   display: none;
 }
-.wave {
+.pill[data-state="failed"] .aurora,
+.pill[data-state="failed"] .divider,
+.pill[data-state="copied"] .divider {
   display: none;
-  gap: 3px;
-  align-items: center;
-}
-.wave i {
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  background: rgba(250, 250, 250, 0.7);
-  animation: wave 1s ease-in-out infinite;
-}
-.wave i:nth-child(2) {
-  animation-delay: 0.15s;
-}
-.wave i:nth-child(3) {
-  animation-delay: 0.3s;
-}
-.pill[data-state="busy"] .wave {
-  display: inline-flex;
-}
-.pill:not([data-state="recording"]) .meter,
-.pill:not([data-state="recording"]) .divider {
-  display: none;
-}
-
-@keyframes wave {
-  0%,
-  100% {
-    transform: translateY(0);
-    opacity: 0.4;
-  }
-  50% {
-    transform: translateY(-3px);
-    opacity: 1;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .pill,
-  .pill * ,
+  .pill *,
   .pill *::after {
     animation: none !important;
     transition: none !important;

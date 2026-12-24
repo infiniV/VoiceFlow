@@ -56,9 +56,17 @@ goes to what needs attention (degraded, failed, waiting).
 
 MOTION 1: hover and focus transitions (150 ms), the 220 ms overlay enter/exit, and a short
 enter on toasts and onboarding steps. Indicators move only while work is actually happening
-(the overlay wave dots while transcribing, level meters while audio is live). No endless pulse
+(the overlay aurora while recording or busy, level meters while audio is live). No endless pulse
 or ring on any dot: the recording state is already shown by the red dot, the live meter and the
 ticking timer. Everything respects `prefers-reduced-motion` and the in-app Reduce motion setting.
+
+**Overlay aurora (operator's choice, Dec 2026).** The pill's meter is a thin ribbon of light,
+three tapered strands on a 64 x 16 canvas that drift and widen with the voice level. It is a
+moving line, not a glow: no blur, no halo. Its colour (and the dot's) names the phase: red while
+recording, blue while transcribing or polishing, green while delivering and on Pasted/Copied;
+Failed shows its message with no ribbon. Colours ease between phases over about 260 ms. Frames
+run at 30 fps only while the pill is shown and active; the loop stops when it leaves or the page
+is hidden. With reduced motion it is one static line whose brightness follows the level.
 
 ## Identity motif
 

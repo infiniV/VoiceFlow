@@ -23,6 +23,10 @@ export function runDemo(overlay: Overlay): void {
       await recording();
       await events.partialEvent.emit({ text: words.slice(0, 7).join(" ") });
       await events.phaseEvent.emit({ Transcribing: { s } });
+    } else if (state === "delivering") {
+      await recording();
+      await events.partialEvent.emit({ text: words.slice(0, 7).join(" ") });
+      await events.phaseEvent.emit({ Delivering: { s } });
     } else if (state === "copied") {
       await events.deliveredEvent.emit({ text: words.join(" "), delivery: { Copied: { reason: "No focused field" } } });
     } else if (state === "pasted") {
@@ -43,7 +47,9 @@ export function runDemo(overlay: Overlay): void {
       await events.partialEvent.emit({ text: words.slice(i - 1, i + 2).join(" ") });
     }
     await events.phaseEvent.emit({ Transcribing: { s } });
-    await new Promise((r) => setTimeout(r, 500));
+    await new Promise((r) => setTimeout(r, 900));
+    await events.phaseEvent.emit({ Delivering: { s } });
+    await new Promise((r) => setTimeout(r, 300));
     await events.phaseEvent.emit("Idle");
     await events.deliveredEvent.emit({ text: words.join(" "), delivery: { Copied: { reason: "No focused field" } } });
     await new Promise((r) => setTimeout(r, 3500));
