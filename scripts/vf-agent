@@ -46,7 +46,8 @@ vf() { VOICEFLOW_DATA_DIR=$D "$BIN" "$@"; }
 
 guard_default_dir() {
   case $(realpath -m "$D") in
-    "$HOME/.VoiceFlow"* | "$HOME/.local/share/VoiceFlow"*) die "refusing the operator's real data dir $D" ;;
+    "$HOME/.VoiceFlow"* | "$HOME/.local/share/VoiceFlow"*) # with VoiceFlow-dev; the app itself refuses the first two
+      die "refusing the operator's real data dir $D" ;;
   esac
 }
 

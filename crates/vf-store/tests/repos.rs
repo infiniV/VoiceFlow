@@ -76,7 +76,7 @@ fn settings_round_trip() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("voiceflow.db");
     let s = Store::open(&path).unwrap();
-    assert_eq!(s.settings().unwrap(), Settings::default());
+    assert_eq!(s.load_settings().unwrap().0, Settings::default());
     let mut doc = Settings::default();
     doc.ui.theme = Theme::Dark;
     doc.history.retention = Retention::Days7;
@@ -86,7 +86,7 @@ fn settings_round_trip() {
     doc.output.prepend_space = true;
     s.save_settings(&doc).unwrap();
     drop(s);
-    assert_eq!(Store::open(&path).unwrap().settings().unwrap(), doc);
+    assert_eq!(Store::open(&path).unwrap().load_settings().unwrap().0, doc);
 }
 
 #[test]
@@ -662,7 +662,7 @@ fn data_from_before_the_removals_still_loads() {
     assert_eq!(page.items[0].id, Some(id));
     assert_eq!(page.items[0].delivery, Delivery::Pasted { method: InjectMethod::VirtualKeyboard });
     assert_eq!(s.rules().unwrap()[0].mode, MatchMode::WordCi);
-    for settings in [s.settings().unwrap(), vf_store::read_settings(&path).unwrap().unwrap()] {
+    for settings in [s.load_settings().unwrap().0, vf_store::read_settings(&path).unwrap().unwrap()] {
         assert_eq!(settings.output.mode, OutputMode::Paste);
         assert_eq!(settings.text.cleanup.instruction, "Be brief");
     }

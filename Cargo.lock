@@ -5953,9 +5953,11 @@ version = "2.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "dirs 6.0.0",
  "serde",
  "serde_json",
  "specta",
+ "tempfile",
  "tokio",
 ]
 
@@ -5980,7 +5982,6 @@ version = "2.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
- "dirs 6.0.0",
  "keyring",
  "log",
  "reqwest",

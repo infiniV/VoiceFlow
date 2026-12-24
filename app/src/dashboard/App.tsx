@@ -116,9 +116,20 @@ export function AppRoutes() {
   );
 }
 
+/** What happened to the user's files at this start. It stays up, also over setup, until it is dismissed. */
+function Notices() {
+  const toast = useToast();
+  const { data } = useLoad(() => commands.notices());
+  useEffect(() => {
+    for (const says of data ?? []) toast.push(says, { ms: 12 * 3_600_000 });
+  }, [data, toast]);
+  return null;
+}
+
 export function Providers({ children }: { children: React.ReactNode }) {
   return (
     <ToastProvider>
+      <Notices />
       <SettingsProvider>{children}</SettingsProvider>
     </ToastProvider>
   );

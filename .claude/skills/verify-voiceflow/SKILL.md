@@ -7,7 +7,7 @@ description: Drive VoiceFlow v2 (Tauri 2 + Rust desktop voice-to-text app, `app/
 
 VoiceFlow is a tray app: hold a hotkey, speak, release, the transcript is pasted at the cursor; Meeting Mode records mic + system audio and transcribes it. On a real desktop that means windows, focus, keystrokes, clipboard and sound. Agents never use that path. Every recipe here runs the `e2e` cargo feature with `--headless` inside a sandbox the operator cannot see.
 
-**The operator's rule: nothing appears on screen or comes out of the speakers.** No visible window, tray icon, focus or cursor change, keystrokes into real windows, `pw-play`, or reads of the operator's clipboard. Never kill processes by name; kill only PIDs you started. Never touch `~/.VoiceFlow`, `~/.local/share/VoiceFlow`, the real keyring or the default data dir.
+**The operator's rule: nothing appears on screen or comes out of the speakers.** No visible window, tray icon, focus or cursor change, keystrokes into real windows, `pw-play`, or reads of the operator's clipboard. Never kill processes by name; kill only PIDs you started. Never touch `~/.VoiceFlow`, `~/.local/share/VoiceFlow`, `~/.local/share/VoiceFlow-dev`, the real keyring or the default data dir.
 
 **The maintenance rule: every new bug or mistake you hit while verifying adds a check here** — a predicate in `scripts/agent-e2e.sh`, a `doctor` line in `scripts/vf-agent`, a feature `Gotchas` bullet, or a row in [Known failure modes](#known-failure-modes). Do it in the same change as the fix.
 
@@ -122,6 +122,8 @@ Each row is a mistake this project already made, with the check that catches it.
 
 | Failure | Check |
 |---|---|
+| **A dev build opened the user's own data**, or its start was swallowed by the running release app. | `scripts/ci/check-isolation.sh` runs both under a fake HOME and a private bus. The app exits 2 when a dev or test folder touches the release one. |
+| **One bad settings value or database row stopped the start or hid the rest.** | `scripts/e2e-data.sh` (`VF_CASES=wrong_setting scripts/e2e-data.sh` runs one case). |
 | **Hyprland 0.56 takes Lua dispatchers.** `hyprctl dispatch focuswindow …` fails silently. | Agent recipes never dispatch. If a script must: `hyprctl dispatch 'hl.dsp.focus({ window = "address:0x…" })'`. `grep -rnE 'hyprctl dispatch [a-z]' scripts/` must print nothing. |
 | **Focus stolen by other windows** broke half the desktop e2e runs (holds cancelled when the operator clicked elsewhere). This is why the headless file sink exists. | Assert delivery on `delivered.txt` and `delivery == {"Pasted":{"method":"FileSink"}}`; never assert on a real focused window. |
 | **An external VoiceFlow instance blocked single-instance** (`io.github.infiniv.VoiceFlow.SingleInstance` answered our commands). | e2e builds key the D-Bus id by data dir and use a private bus and a per-data-dir socket. `doctor` requires the ping PID to equal the recorded app PID and `dbus_id` to end in `.e2e_<hash>`. |
@@ -144,7 +146,7 @@ Each row is a mistake this project already made, with the check that catches it.
 | **A learned word stayed active** and changed what every later predicate read. | agent-e2e deletes its rule after `step3.second_delivery_learned`. |
 | **`agent-e2e.sh` edited while it ran**: bash reads a script as it goes, so the run mixes old and new lines. | Stop your run, then edit. A summary without `AGENT E2E PASS` is not a pass. |
 | **Which pill was on screen?** Phases do not say how a take ended. | `wait PillEvent --since $M`, or `call pill_state` for now. agent-e2e `pill.*` compares the whole order for each outcome. |
-| **Sound cues default to on** (`audio.cues = true`, played in-process through cpal on the default output) and v1 import reads `~/.VoiceFlow` + keyring at startup. | Only drive `--headless` builds: `doctor` requires `headless: true`; `app.log` must have no `v1 import` line. |
+| **Sound cues default to on** (`audio.cues = true`, played in-process through cpal on the default output). The v1 import used to read `~/.VoiceFlow` and the keyring at every start; now only a button starts it, and a test build needs `VOICEFLOW_V1_DB` as well. | Only drive `--headless` builds: `doctor` requires `headless: true`; `app.log` must have no `v1 import` line. |
 | **`a && b &` backgrounds a subshell**, so `$!` is the subshell, not `b`; killing it orphaned a test `broadwayd`. | Start each long-lived process as its own simple command before `&`. `vf-agent stop`/`doctor` only signal a PID whose `/proc/<pid>/cmdline` still matches (`--headless`, `stt-worker`, `dbus-run-session`, `broadwayd`). After a run, `pgrep -a broadwayd` lists none of ours. |
 | **The old e2e killed workers by name** (`pkill -f "$BIN stt-worker"`). | `vf-agent stop` kills `pgrep -P <app pid>` children only and reports any survivor. |
 | **Lost key releases on Hyprland.** A Lua release bind that names modifiers misses key orders, so the app believed the key was down and every paste waited 2.15 s; a second press could end as a stuck hold. `ptt` recipes never saw it because they skip the hotkey path. | `call hotkey` drives that path headless: agent-e2e `hotkey.*` (tap-tap, hold, 400 ms second press, one release lost, no releases). Unit: `cargo test -p voiceflow --features e2e`, vf-input `hands`/`watchdog`, vf-platform `hyprland_hotkey_row_is_ok_once_the_binds_report_every_release`. |

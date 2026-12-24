@@ -11,3 +11,8 @@ case $(uname -s) in
 esac
 mkdir -p app/dist # custom-protocol embeds the built frontend; an empty one is enough to compile
 cargo clippy --locked -p voiceflow --features "$features" -- -D warnings
+# The program looks for the GPU libraries beside itself; the build script once left them in another folder.
+if [ "$(uname -s)" = Linux ] && [ ! -f "${CARGO_TARGET_DIR:-target}/debug/libtranscribe.so" ]; then
+  echo "shipped-features: app/src-tauri/build.rs did not put the libraries beside the program" >&2
+  exit 1
+fi

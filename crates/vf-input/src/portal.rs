@@ -1,4 +1,4 @@
-use crate::{APP_ID, Action, HotkeyEvent, bindings_of};
+use crate::{Action, HotkeyEvent, app_id, bindings_of};
 use anyhow::{Context, anyhow};
 use ashpd::AppID;
 use ashpd::desktop::Session;
@@ -74,9 +74,9 @@ async fn bind(gs: &GlobalShortcuts, bindings: &Hotkeys, triggers: &Triggers) -> 
 
 impl Portal {
     pub async fn start(bindings: &Hotkeys, events: mpsc::UnboundedSender<HotkeyEvent>) -> Result<Portal> {
-        // xdg-desktop-portal >= 1.19 registers a host app only if `<APP_ID>.desktop` is installed.
+        // xdg-desktop-portal >= 1.19 registers a host app only if `<app id>.desktop` is installed.
         // Older portals accept an unregistered app, so a failure here is not fatal by itself.
-        let registered = ashpd::register_host_app(APP_ID.parse::<AppID>()?).await;
+        let registered = ashpd::register_host_app(app_id().parse::<AppID>()?).await;
         if let Err(e) = &registered {
             log::warn!("portal: host app registration failed: {e}");
         }
@@ -86,7 +86,7 @@ impl Portal {
         let triggers = Triggers::default();
         let mut session = bind(&gs, bindings, &triggers).await.with_context(|| match &registered {
             Ok(()) => String::new(),
-            Err(e) => format!("host app registration as {APP_ID} failed ({e}); is {APP_ID}.desktop installed?"),
+            Err(e) => format!("host app registration as {id} failed ({e}); is {id}.desktop installed?", id = app_id()),
         })?;
         let (cmd, mut cmd_rx) = mpsc::channel::<Cmd>(4);
         let task_triggers = triggers.clone();

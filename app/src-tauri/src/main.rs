@@ -13,6 +13,20 @@ fn main() {
             std::process::exit(2);
         }
     };
+    let profile = vf_core::Profile::current();
+    let refusal = match &cli {
+        // Neither opens the data folder.
+        Cli::Doctor { .. } | Cli::SttWorker => None,
+        #[cfg(feature = "e2e")]
+        Cli::Headless if profile.kind != vf_core::ProfileKind::Test => {
+            Some("--headless needs a folder of its own in VOICEFLOW_DATA_DIR.".into())
+        }
+        _ => profile.refusal(),
+    };
+    if let Some(why) = refusal {
+        eprintln!("voiceflow: {why}");
+        std::process::exit(2);
+    }
     #[cfg(feature = "e2e")]
     match &cli {
         Cli::Headless => voiceflow_lib::core::set_headless(),
