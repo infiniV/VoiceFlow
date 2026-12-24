@@ -224,6 +224,8 @@ take() { # take <wav> <stop|cancel>: one whole take, then its row
   local m; m=$("$A" mark)
   "$A" ptt start --audio-file "$1" >/dev/null
   "$A" wait AudioFileEnd --contains Dictation --since "$m" --timeout 30 >/dev/null
+  # A new mark: the take before this one can announce its end after this one started ("no microphone" does).
+  m=$("$A" mark)
   "$A" ptt "$2" >/dev/null
   "$A" wait TakeEvent --since "$m" --timeout 60 >/dev/null || { echo '{}'; return; }
   newest
