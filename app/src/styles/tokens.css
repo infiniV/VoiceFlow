@@ -1,0 +1,28 @@
+:root {
+  --sky-top: #fafafa;
+  --sky-mid: #fafafa;
+  --sky-low: #fafafa;
+  --paper: #ffffff;
+  --raised: #ffffff;
+  --ink: #09090b;
+  --ink-2: #71717a;
+  --rule: #09090b1a;
+  --field: #09090b1a;
+  --blue: #15803d;
+  --alert: #dc2626;
+  --select: #22c55e1a;
+}
+.dark {
+  --sky-top: #09090b;
+  --sky-mid: #09090b;
+  --sky-low: #09090b;
+  --paper: #111113;
+  --raised: #111113;
+  --ink: #fafafa;
+  --ink-2: #a1a1aa;
+  --rule: #ffffff0f;
+  --field: #ffffff0f;
+  --blue: #4ade80;
+  --alert: #f87171;
+  --select: #22c55e1a;
+}
