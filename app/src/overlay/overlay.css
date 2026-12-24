@@ -1,0 +1,195 @@
+@font-face {
+  font-family: "JetBrains Mono";
+  font-weight: 400;
+  font-display: block;
+  src: url("@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Inter";
+  font-weight: 500;
+  font-display: block;
+  src: url("@fontsource/inter/files/inter-latin-500-normal.woff2") format("woff2");
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+}
+
+#root {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+.pill {
+  --ease: cubic-bezier(0.4, 0, 0.2, 1);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  box-sizing: border-box;
+  padding: 5px 12px 5px 10px;
+  border-radius: 999px;
+  background: rgba(9, 9, 11, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: #fafafa;
+  font: 500 12px/1 "Inter", system-ui, sans-serif;
+  opacity: 0;
+  transform: translateY(4px) scale(0.94);
+  transition:
+    opacity 220ms var(--ease),
+    transform 220ms var(--ease);
+  max-width: calc(100vw - 16px);
+}
+.pill[data-shown="true"] {
+  opacity: 1;
+  transform: none;
+}
+.pill[data-leaving="true"] {
+  opacity: 0;
+  transform: translateY(-2px) scale(0.96);
+}
+
+.dot {
+  position: relative;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #22c55e;
+  flex: none;
+}
+.pill[data-state="recording"] .dot {
+  background: #ef4444;
+}
+.pill[data-state="recording"] .dot::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: 50%;
+  border: 1px solid rgba(239, 68, 68, 0.6);
+  animation: ring 1.6s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+}
+.pill[data-state="busy"] .dot {
+  animation: pulse 1.2s ease-in-out infinite;
+}
+.pill[data-state="copied"] .dot {
+  background: #4ade80;
+}
+.pill[data-state="failed"] .dot {
+  background: #f87171;
+}
+
+.label {
+  font: 400 10px/1 "JetBrains Mono", ui-monospace, monospace;
+  color: rgba(250, 250, 250, 0.55);
+  letter-spacing: 0.02em;
+  flex: none;
+}
+.divider {
+  width: 1px;
+  height: 10px;
+  background: rgba(255, 255, 255, 0.14);
+  flex: none;
+}
+.meter {
+  width: 18px;
+  height: 14px;
+  flex: none;
+}
+.text {
+  max-width: 260px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: rgba(250, 250, 250, 0.92);
+}
+.text:empty,
+.text:empty + .hint {
+  display: none;
+}
+.hint {
+  font: 400 10px/1 "JetBrains Mono", ui-monospace, monospace;
+  color: rgba(250, 250, 250, 0.5);
+  flex: none;
+}
+.hint:empty {
+  display: none;
+}
+.wave {
+  display: none;
+  gap: 3px;
+  align-items: center;
+}
+.wave i {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: rgba(250, 250, 250, 0.7);
+  animation: wave 1s ease-in-out infinite;
+}
+.wave i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.wave i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+.pill[data-state="busy"] .wave {
+  display: inline-flex;
+}
+.pill:not([data-state="recording"]) .meter,
+.pill:not([data-state="recording"]) .divider {
+  display: none;
+}
+
+@keyframes ring {
+  from {
+    transform: scale(1);
+    opacity: 1;
+  }
+  to {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+@keyframes wave {
+  0%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.4;
+  }
+  50% {
+    transform: translateY(-3px);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pill,
+  .pill * ,
+  .pill *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+.reduced .pill,
+.reduced .pill *,
+.reduced .pill *::after {
+  animation: none !important;
+  transition: none !important;
+}

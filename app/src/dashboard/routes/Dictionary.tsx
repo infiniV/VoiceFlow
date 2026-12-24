@@ -1,3 +1,235 @@
+import { useMemo, useState } from "react";
+import type { FormEvent } from "react";
+import { Plus, Search, Trash2, Undo2 } from "lucide-react";
+import { commands } from "@/lib/bindings";
+import type { DictionaryEntry_Serialize, EntryKind, EntryStatus } from "@/lib/bindings";
+import { errorMessage } from "@/lib/platform";
+import { Badge, Button, Empty, IconButton, Input, PageHeader, Panel, Select, Switch, Tabs, useToast } from "@/dashboard/components/ui";
+import { useLoad } from "@/dashboard/hooks";
+
+type Tab = "active" | "candidates" | "learned" | "rejected";
+
+const isLearned = (e: DictionaryEntry_Serialize) => (e.source === "HistoryEdit" || e.source === "FixLast") && e.status !== "Rejected";
+
+const filters: Record<Tab, (e: DictionaryEntry_Serialize) => boolean> = {
+  active: (e) => e.status === "Active",
+  candidates: (e) => e.status === "Candidate",
+  learned: isLearned,
+  rejected: (e) => e.status === "Rejected",
+};
+
+const empties: Record<Tab, { title: string; body: string }> = {
+  active: { title: "No active entries", body: "Add a word below, or fix a dictation on Home and VoiceFlow will learn it." },
+  candidates: { title: "No candidates", body: "Corrections that are seen once wait here until they repeat or you promote them." },
+  learned: { title: "Nothing auto-learned yet", body: "Edit a dictation on Home. What you fix shows up here, and you can undo it." },
+  rejected: { title: "Nothing rejected", body: "Entries you reject or undo land here so they are not learned again." },
+};
+
 export function DictionaryPage() {
-  return <div>DictionaryPage</div>;
+  const toast = useToast();
+  const { data, error, setData } = useLoad(() => commands.dictionaryList());
+  const [tab, setTab] = useState<Tab>("active");
+  const [query, setQuery] = useState("");
+  const entries = useMemo(() => data ?? [], [data]);
+
+  const replace = (next: DictionaryEntry_Serialize) => setData((list) => (list ?? []).map((e) => (e.id === next.id ? next : e)));
+
+  const setStatus = async (entry: DictionaryEntry_Serialize, status: EntryStatus, message: string) => {
+    try {
+      await commands.dictionarySetStatus(entry.id, status);
+      replace({ ...entry, status });
+      toast.push(message, {
+        action: { label: "Undo", run: () => void commands.dictionarySetStatus(entry.id, entry.status).then(() => replace(entry)) },
+      });
+    } catch (e) {
+      toast.push(errorMessage(e), { tone: "error" });
+    }
+  };
+
+  const toggleBias = async (entry: DictionaryEntry_Serialize, stt_bias: boolean) => {
+    try {
+      replace(await commands.dictionaryUpsert({ ...entry, stt_bias }));
+    } catch (e) {
+      toast.push(errorMessage(e), { tone: "error" });
+    }
+  };
+
+  const remove = async (entry: DictionaryEntry_Serialize) => {
+    try {
+      await commands.dictionaryDelete(entry.id);
+      setData((list) => (list ?? []).filter((e) => e.id !== entry.id));
+      toast.push(`Deleted “${entry.term}”`);
+    } catch (e) {
+      toast.push(errorMessage(e), { tone: "error" });
+    }
+  };
+
+  const q = query.trim().toLowerCase();
+  const visible = entries
+    .filter(filters[tab])
+    .filter((e) => !q || e.term.toLowerCase().includes(q) || e.heard_as.some((h) => h.toLowerCase().includes(q)));
+
+  const tabs = [
+    { id: "active" as const, label: "Active", count: entries.filter(filters.active).length },
+    { id: "candidates" as const, label: "Candidates", count: entries.filter(filters.candidates).length },
+    { id: "learned" as const, label: "Auto-learned", count: entries.filter(filters.learned).length },
+    { id: "rejected" as const, label: "Rejected", count: entries.filter(filters.rejected).length },
+  ];
+
+  return (
+    <div className="enter">
+      <PageHeader
+        eyebrow="Learning"
+        title="Dictionary"
+        lead="Words VoiceFlow should hear right, phrases it should swap, and snippets it expands. Fixes you make on Home are learned here."
+      />
+      <AddEntry onAdded={(e) => setData((list) => [...(list ?? []), e])} />
+      <div className="mt-8 mb-4 flex flex-wrap items-center justify-between gap-3">
+        <Tabs value={tab} onChange={setTab} tabs={tabs} />
+        <label className="relative">
+          <Search size={14} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted" />
+          <Input aria-label="Search dictionary" placeholder="Search terms" value={query} onChange={(e) => setQuery(e.target.value)} className="w-60 pl-8" />
+        </label>
+      </div>
+      {error && <p className="mb-4 text-sm text-danger">{error}</p>}
+      {data && visible.length === 0 ? (
+        <Empty title={q ? "No matches" : empties[tab].title}>{q ? `Nothing matches “${query}”.` : empties[tab].body}</Empty>
+      ) : (
+        <Panel className="divide-y divide-line">
+          {visible.map((e) => (
+            <div key={e.id} className="flex flex-wrap items-center gap-4 px-5 py-4">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium">{e.term}</span>
+                  <Badge tone="muted">{e.kind.toLowerCase()}</Badge>
+                  {e.source !== "Manual" && <Badge tone="muted">{e.source === "FixLast" ? "fix last" : e.source === "HistoryEdit" ? "from edit" : "import"}</Badge>}
+                </div>
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-muted">
+                  {e.heard_as.length > 0 && <span>heard as</span>}
+                  {e.heard_as.map((h) => (
+                    <span key={h} className="rounded border border-line bg-secondary px-1.5 py-0.5 font-mono">
+                      {h}
+                    </span>
+                  ))}
+                  {e.expansion && <span className="truncate font-mono">→ {e.expansion.replace(/\n/g, " ⏎ ")}</span>}
+                  {e.apps.length > 0 && <span>only in {e.apps.join(", ")}</span>}
+                </div>
+              </div>
+              <span className="w-16 text-right font-mono text-xs text-muted tabular-nums">{e.hits} hits</span>
+              <div className="flex items-center gap-2">
+                {tab === "candidates" && (
+                  <>
+                    <Button size="sm" variant="primary" onClick={() => setStatus(e, "Active", `Promoted “${e.term}”`)}>
+                      Promote
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setStatus(e, "Rejected", `Rejected “${e.term}”`)}>
+                      Reject
+                    </Button>
+                  </>
+                )}
+                {tab === "learned" && (
+                  <Button size="sm" variant="outline" onClick={() => setStatus(e, "Rejected", `Unlearned “${e.term}”`)}>
+                    <Undo2 size={13} />
+                    Undo
+                  </Button>
+                )}
+                {tab === "rejected" && (
+                  <Button size="sm" variant="outline" onClick={() => setStatus(e, "Active", `Restored “${e.term}”`)}>
+                    Restore
+                  </Button>
+                )}
+                {tab === "active" && (
+                  <>
+                    <span className="flex items-center gap-2 text-xs text-muted">
+                      bias
+                      <Switch checked={e.stt_bias} onChange={(v) => toggleBias(e, v)} label={`Bias speech model toward ${e.term}`} />
+                    </span>
+                    <IconButton label={`Delete ${e.term}`} onClick={() => remove(e)}>
+                      <Trash2 size={15} />
+                    </IconButton>
+                  </>
+                )}
+              </div>
+            </div>
+          ))}
+        </Panel>
+      )}
+    </div>
+  );
+}
+
+function AddEntry({ onAdded }: { onAdded: (e: DictionaryEntry_Serialize) => void }) {
+  const toast = useToast();
+  const [term, setTerm] = useState("");
+  const [heard, setHeard] = useState("");
+  const [kind, setKind] = useState<EntryKind>("Replacement");
+  const [expansion, setExpansion] = useState("");
+
+  const submit = async (ev: FormEvent) => {
+    ev.preventDefault();
+    if (!term.trim()) return;
+    try {
+      const saved = await commands.dictionaryUpsert({
+        id: 0,
+        term: term.trim(),
+        heard_as: heard
+          .split(",")
+          .map((h) => h.trim())
+          .filter(Boolean),
+        kind,
+        expansion: kind === "Snippet" ? expansion : null,
+        apps: [],
+        source: "Manual",
+        status: "Active",
+        stt_bias: kind !== "Snippet",
+        case_sensitive: false,
+        hits: 0,
+        misses: 0,
+        created_at: new Date().toISOString(),
+        last_used_at: null,
+      });
+      onAdded(saved);
+      toast.push(`Added “${saved.term}”`);
+      setTerm("");
+      setHeard("");
+      setExpansion("");
+    } catch (e) {
+      toast.push(errorMessage(e), { tone: "error" });
+    }
+  };
+
+  return (
+    <Panel className="p-5">
+      <p className="eyebrow mb-3">Add entry</p>
+      <form onSubmit={submit} className="flex flex-wrap items-end gap-3">
+        <label className="flex flex-col gap-1.5 text-xs text-muted">
+          {kind === "Snippet" ? "Trigger" : "Term"}
+          <Input value={term} onChange={(e) => setTerm(e.target.value)} placeholder={kind === "Snippet" ? "sig" : "Kubernetes"} className="w-48" />
+        </label>
+        {kind === "Snippet" ? (
+          <label className="flex min-w-0 flex-1 flex-col gap-1.5 text-xs text-muted">
+            Expands to
+            <Input value={expansion} onChange={(e) => setExpansion(e.target.value)} placeholder="Best regards, …" />
+          </label>
+        ) : (
+          <label className="flex min-w-0 flex-1 flex-col gap-1.5 text-xs text-muted">
+            Heard as (comma separated)
+            <Input value={heard} onChange={(e) => setHeard(e.target.value)} placeholder="cooper net ease, cuber netties" />
+          </label>
+        )}
+        <label className="flex flex-col gap-1.5 text-xs text-muted">
+          Kind
+          <Select aria-label="Kind" value={kind} onChange={(e) => setKind(e.target.value as EntryKind)}>
+            <option value="Vocab">Vocab</option>
+            <option value="Replacement">Replacement</option>
+            <option value="Snippet">Snippet</option>
+          </Select>
+        </label>
+        <Button type="submit" variant="primary" disabled={!term.trim()}>
+          <Plus size={15} />
+          Add
+        </Button>
+      </form>
+    </Panel>
+  );
 }

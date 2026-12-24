@@ -1,4 +1,5 @@
 import { events } from "@/lib/bindings";
+import { deepMerge } from "@/lib/merge";
 import type {
   DictionaryEntry_Serialize,
   MockCommandHandlers,
@@ -20,24 +21,6 @@ import {
   settingsFixture,
   statsFixture,
 } from "@/mock/fixtures";
-
-function merge<T>(base: T, patch: unknown): T {
-  if (patch === undefined) return base;
-  if (patch === null || typeof patch !== "object" || Array.isArray(patch) || base === null || typeof base !== "object" || Array.isArray(base)) {
-    return patch as T;
-  }
-  const out: Record<string, unknown> = { ...(base as Record<string, unknown>) };
-  for (const [k, v] of Object.entries(patch as Record<string, unknown>)) {
-    const cur = out[k];
-    out[k] = cur && typeof cur === "object" && !Array.isArray(cur) && typeof v === "object" && v !== null && !Array.isArray(v) && !isVariant(v) ? merge(cur, v) : v;
-  }
-  return out as T;
-}
-
-function isVariant(v: object): boolean {
-  const keys = Object.keys(v);
-  return keys.length === 1 && /^[A-Z]/.test(keys[0]);
-}
 
 function similar(a: string, b: string): boolean {
   return a.toLowerCase().replace(/[^a-z]/g, "") === b.toLowerCase().replace(/[^a-z]/g, "");
@@ -132,7 +115,7 @@ export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandH
   return {
     getSettings: () => settings,
     setSettings: ({ settings: next }) => {
-      settings = merge(settings, next);
+      settings = deepMerge(settings, next);
       return settings;
     },
     getCapabilities: () => capabilitiesFixture(),

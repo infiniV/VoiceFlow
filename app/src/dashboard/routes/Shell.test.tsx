@@ -11,6 +11,6 @@ describe("shell", () => {
 
   it("sends a fresh install to onboarding", async () => {
     renderRoute("/", { onboarded: false });
-    expect(await screen.findByText("OnboardingPage")).toBeInTheDocument();
+    expect(await screen.findByText("Hold a key. Speak. Release.")).toBeInTheDocument();
   });
 });
