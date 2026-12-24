@@ -35,6 +35,7 @@ const kept = [...talk, emit("phaseEvent", { Transcribing: { s: 1 } }), emit("tak
 /** name: [query, step it opens at, what happens there] */
 const STATES = {
   "1-start": ["nomodel", 0, []],
+  "1-older-history": ["nomodel&v1", 0, []],
   "2-speak": ["nomodel", 1, [loading(148), voice]],
   "2-silent": ["nomodel", 1, [loading(148), wait(5_300)]],
   "2-download-failed": ["nomodel", 1, stopped],
@@ -43,6 +44,7 @@ const STATES = {
   "3-listening": ["nomodel", 2, [loading(391), ...talk, voice]],
   "3-kept": ["nomodel", 2, [loading(480), ...kept]],
   "3-desktop-needs-lines": ["nomodel&desktop=lines", 2, [loading(391)]],
+  "3-pick-another-key": ["nomodel&desktop=otherkey", 2, [loading(391)]],
   "3-cannot-paste": ["desktop=copy", 2, []],
   "4-done": ["", 2, pasted],
   "4-done-only-copied": ["desktop=copy", 2, wrote({ NotPasted: { reason: "VoiceFlow could not press the paste keys.", press: "CtrlV", rest: false } })],

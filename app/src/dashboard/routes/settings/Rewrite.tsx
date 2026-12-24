@@ -151,7 +151,7 @@ export function Rewrite({ settings, save, ...rest }: { settings: Settings_Serial
         <KeyForm name={row.provider.name} first={!row.has_key} onSave={(key) => saveKey(row, key)} onCancel={newKey ? () => setNewKey(false) : undefined} />
       ) : (
         <div className="grid gap-2">
-          {offline && <OfflineNote id="rewrite-offline" what="your text is written down as you said it, and nothing is sent" />}
+          {offline && <OfflineNote here id="rewrite-offline" what="your text is written down as you said it, and nothing is sent" />}
           {answer && !offline && (
             <p role="status" className={"ok" in answer && !answer.ok ? "small alert wrap-anywhere" : "small soft"}>
               {"busy" in answer ? `Asking ${name}…` : answer.says}

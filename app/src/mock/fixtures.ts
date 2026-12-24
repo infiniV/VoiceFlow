@@ -411,7 +411,7 @@ export function capabilitiesFixture(): CapabilityReport_Serialize {
 }
 
 /** Desktops for setup: `ready` needs nothing, `copy` cannot paste, `lines` wants a change for the key. */
-export function desktopFixture(name: "ready" | "copy" | "lines"): CapabilityReport_Serialize {
+export function desktopFixture(name: "ready" | "copy" | "lines" | "otherkey"): CapabilityReport_Serialize {
   const report = capabilitiesFixture();
   if (name === "lines") return report;
   const cannotPaste = {
@@ -421,7 +421,12 @@ export function desktopFixture(name: "ready" | "copy" | "lines"): CapabilityRepo
     why: "VoiceFlow can't press the paste keys here, so it copies the text and you paste it.",
     fix: { Command: { label: "Let VoiceFlow press keys for you", cmd: "sudo udevadm control --reload", needs_root: true } },
   };
-  const rows = report.rows.map((r) => (name === "copy" && r.capability === "paste" ? cannotPaste : { ...r, state: "Ok" as const, why: "Works.", fix: null }));
+  const cannotAsk = { capability: "hotkey", method: "Portal", state: "Degraded" as const, why: "VoiceFlow can't ask GNOME for Ctrl+Super. In Settings, pick a key like F9.", fix: null };
+  const rows = report.rows.map((r) => {
+    if (name === "copy" && r.capability === "paste") return cannotPaste;
+    if (name === "otherkey" && r.capability === "hotkey") return cannotAsk;
+    return { ...r, state: "Ok" as const, why: "Works.", fix: null };
+  });
   return { ...report, rows };
 }
 
