@@ -1,11 +1,10 @@
 import { useMemo, useState } from "react";
 import type { FormEvent } from "react";
-import { Plus, Search, Trash2, Undo2 } from "lucide-react";
 import { commands, events } from "@/lib/bindings";
 import type { DictionaryEntry_Serialize, EntryKind, EntryStatus, Suggestion } from "@/lib/bindings";
 import { errorMessage } from "@/lib/platform";
 import { plural } from "@/lib/format";
-import { Badge, Button, Empty, IconButton, Input, PageHeader, Panel, Select, Switch, Tabs, useToast } from "@/dashboard/components/ui";
+import { Action, Button, Empty, Field, Input, Select, Switch, Tabs, useToast } from "@/dashboard/components/ui";
 import { useEvent, useLoad } from "@/dashboard/hooks";
 
 type Tab = "active" | "suggested" | "learned" | "rejected";
@@ -19,11 +18,19 @@ const filters: Record<Exclude<Tab, "suggested">, (e: DictionaryEntry_Serialize) 
 };
 
 const empties: Record<Tab, { title: string; body: string }> = {
-  active: { title: "No active entries", body: "Add a word below, or fix a dictation on Home and VoiceFlow will learn it." },
-  suggested: { title: "No suggestions", body: "Fix a word in a dictation and VoiceFlow asks here whether to always write it that way." },
-  learned: { title: "Nothing learned yet", body: "Suggestions you say yes to show up here, and you can undo them." },
-  rejected: { title: "Nothing rejected", body: "Entries you reject or undo land here so they are not learned again." },
+  active: { title: "No words yet.", body: "Add names and terms VoiceFlow gets wrong. It also asks when you fix a dictation." },
+  suggested: { title: "Nothing to check.", body: "When you fix a word in a dictation, VoiceFlow asks here whether to always write it that way." },
+  learned: { title: "Nothing learned yet.", body: "What you say yes to shows up here, and you can undo it." },
+  rejected: { title: "Nothing turned down.", body: "Words you say no to stay here, so they are not learned again." },
 };
+
+/** Where an entry came from and what it does, in one line. */
+function about(e: DictionaryEntry_Serialize): string {
+  const heard = e.heard_as.length ? `when it hears ${e.heard_as.map((h) => `“${h}”`).join(", ")}` : "";
+  const written = e.expansion ? `writes “${e.expansion.replace(/\s*\n\s*/g, " / ")}”` : "";
+  const from = { Manual: "", FixLast: "from a fix", HistoryEdit: "from a fix", Import: "imported" }[e.source];
+  return [heard, written, e.apps.length ? `only in ${e.apps.join(", ")}` : "", from, e.hits ? `used ${plural(e.hits, "time")}` : ""].filter(Boolean).join(", ");
+}
 
 export function DictionaryPage() {
   const toast = useToast();
@@ -76,7 +83,7 @@ export function DictionaryPage() {
     try {
       await commands.dictionaryDelete(entry.id);
       setData((list) => (list ?? []).filter((e) => e.id !== entry.id));
-      toast.push(`Deleted “${entry.term}”`);
+      toast.push(`Removed “${entry.term}”`);
     } catch (e) {
       toast.push(errorMessage(e), { tone: "error" });
     }
@@ -88,96 +95,69 @@ export function DictionaryPage() {
     .filter((e) => !q || e.term.toLowerCase().includes(q) || e.heard_as.some((h) => h.toLowerCase().includes(q)));
 
   const tabs = [
-    { id: "active" as const, label: "Active", count: entries.filter(filters.active).length },
-    { id: "suggested" as const, label: "Suggested", count: suggested.data?.length ?? 0 },
+    { id: "active" as const, label: "Your words", count: entries.filter(filters.active).length },
+    { id: "suggested" as const, label: "Is this right?", count: suggested.data?.length ?? 0 },
     { id: "learned" as const, label: "Learned", count: entries.filter(filters.learned).length },
-    { id: "rejected" as const, label: "Rejected", count: entries.filter(filters.rejected).length },
+    { id: "rejected" as const, label: "Turned down", count: entries.filter(filters.rejected).length },
   ];
 
   return (
-    <div className="enter">
-      <PageHeader
-        title="Dictionary"
-        lead="Words VoiceFlow should hear right, phrases it should swap, and snippets it expands. Fixes you make on Home are learned here."
-      />
+    <>
+      <h1 className="sr-only">Words</h1>
       <AddEntry onAdded={(e) => setData((list) => [...(list ?? []), e])} />
-      <div className="mt-8 mb-4 flex flex-wrap items-center justify-between gap-3">
-        <Tabs value={tab} onChange={setTab} tabs={tabs} />
-        <label className="relative">
-          <Search size={14} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted" />
-          <Input aria-label="Search dictionary" placeholder="Search terms" value={query} onChange={(e) => setQuery(e.target.value)} className="w-60 pl-8" />
-        </label>
+      <div className="dayrow">
+        <Tabs label="Lists of words" value={tab} onChange={setTab} tabs={tabs} />
+        <Input type="search" aria-label="Find a word" placeholder="Find a word" value={query} onChange={(e) => setQuery(e.target.value)} className="find max-w-56 grow basis-40" />
       </div>
-      {(error ?? suggested.error) && <p className="mb-4 text-sm text-danger">{error ?? suggested.error}</p>}
+      {(error ?? suggested.error) && <p role="alert" className="alert mt-4">{error ?? suggested.error}</p>}
       {tab === "suggested" && asks.length > 0 ? (
-        <Panel className="divide-y divide-line">
+        <ul className="rows -mt-px">
           {asks.map((s) => (
-            <div key={s.id} className="flex flex-wrap items-center gap-4 px-5 py-4">
-              <p className="min-w-0 flex-1">
-                Always write <span className="font-medium">“{s.term}”</span> for “{s.heard}”?
+            <li key={s.id}>
+              <p className="min-w-0 wrap-anywhere">
+                Always write “{s.term}” for “{s.heard}”?
               </p>
-              <Button size="sm" aria-label={`Yes, always write ${s.term} for ${s.heard}`} onClick={() => void answer(s, true)}>
-                Yes
-              </Button>
-              <Button size="sm" variant="ghost" aria-label={`No, keep ${s.heard}`} onClick={() => void answer(s, false)}>
-                No
-              </Button>
-            </div>
-          ))}
-        </Panel>
-      ) : data && visible.length === 0 ? (
-        <Empty title={q ? "No matches" : empties[tab].title}>{q ? `Nothing matches “${query}”.` : empties[tab].body}</Empty>
-      ) : (
-        <Panel className="divide-y divide-line">
-          {visible.map((e) => (
-            <div key={e.id} className="flex flex-wrap items-center gap-4 px-5 py-4">
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium">{e.term}</span>
-                  <Badge tone="muted">{e.kind.toLowerCase()}</Badge>
-                  {e.source !== "Manual" && <Badge tone="muted">{e.source === "FixLast" ? "fix last" : e.source === "HistoryEdit" ? "from edit" : "import"}</Badge>}
-                </div>
-                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-muted">
-                  {e.heard_as.length > 0 && <span>heard as</span>}
-                  {e.heard_as.map((h) => (
-                    <span key={h} className="rounded border border-line bg-secondary px-1.5 py-0.5 font-mono">
-                      {h}
-                    </span>
-                  ))}
-                  {e.expansion && <span className="truncate font-mono">→ {e.expansion.replace(/\n/g, " ⏎ ")}</span>}
-                  {e.apps.length > 0 && <span>only in {e.apps.join(", ")}</span>}
-                </div>
+              <div className="acts justify-end">
+                <Button aria-label={`Yes, always write ${s.term} for ${s.heard}`} onClick={() => void answer(s, true)}>
+                  Yes
+                </Button>
+                <Action aria-label={`No, keep ${s.heard}`} onClick={() => void answer(s, false)}>
+                  No
+                </Action>
               </div>
-              <span className="w-16 text-right text-xs text-muted tabular-nums">{plural(e.hits, "hit")}</span>
-              <div className="flex items-center gap-2">
-                {tab === "learned" && (
-                  <Button size="sm" variant="outline" onClick={() => setStatus(e, "Rejected", `Unlearned “${e.term}”`)}>
-                    <Undo2 size={13} />
-                    Undo
-                  </Button>
-                )}
-                {tab === "rejected" && (
-                  <Button size="sm" variant="outline" onClick={() => setStatus(e, "Active", `Restored “${e.term}”`)}>
-                    Restore
-                  </Button>
-                )}
+            </li>
+          ))}
+        </ul>
+      ) : data && visible.length === 0 ? (
+        <Empty title={q ? `No word matches “${query}”.` : empties[tab].title}>{!q && empties[tab].body}</Empty>
+      ) : (
+        <ul className="rows -mt-px">
+          {visible.map((e) => (
+            <li key={e.id}>
+              <div className="min-w-0">
+                <p className="wrap-anywhere">{e.term}</p>
+                <p className="small soft wrap-anywhere">{about(e)}</p>
+              </div>
+              <div className="acts justify-end">
+                {tab === "learned" && <Action onClick={() => setStatus(e, "Rejected", `Unlearned “${e.term}”`)}>Unlearn</Action>}
+                {tab === "rejected" && <Action onClick={() => setStatus(e, "Active", `Restored “${e.term}”`)}>Restore</Action>}
                 {tab === "active" && (
                   <>
-                    <span className="flex items-center gap-2 text-xs text-muted">
-                      bias
-                      <Switch checked={e.stt_bias} onChange={(v) => toggleBias(e, v)} label={`Bias speech model toward ${e.term}`} />
+                    <span className="small soft inline-flex items-center gap-2">
+                      Listen for it
+                      <Switch checked={e.stt_bias} onChange={(v) => toggleBias(e, v)} label={`Listen for ${e.term}`} />
                     </span>
-                    <IconButton label={`Delete ${e.term}`} onClick={() => remove(e)}>
-                      <Trash2 size={15} />
-                    </IconButton>
+                    <Action aria-label={`Remove ${e.term}`} onClick={() => remove(e)}>
+                      Remove
+                    </Action>
                   </>
                 )}
               </div>
-            </div>
+            </li>
           ))}
-        </Panel>
+        </ul>
       )}
-    </div>
+    </>
   );
 }
 
@@ -222,37 +202,29 @@ function AddEntry({ onAdded }: { onAdded: (e: DictionaryEntry_Serialize) => void
   };
 
   return (
-    <Panel className="p-5">
-      <h2 className="mb-3 text-sm font-medium">Add entry</h2>
-      <form onSubmit={submit} className="flex flex-wrap items-end gap-3">
-        <label className="flex flex-col gap-1.5 text-xs text-muted">
-          {kind === "Snippet" ? "Trigger" : "Term"}
-          <Input value={term} onChange={(e) => setTerm(e.target.value)} placeholder={kind === "Snippet" ? "sig" : "Kubernetes"} className="w-48" />
-        </label>
-        {kind === "Snippet" ? (
-          <label className="flex min-w-0 flex-1 flex-col gap-1.5 text-xs text-muted">
-            Expands to
-            <Input value={expansion} onChange={(e) => setExpansion(e.target.value)} placeholder="Best regards, …" />
-          </label>
-        ) : (
-          <label className="flex min-w-0 flex-1 flex-col gap-1.5 text-xs text-muted">
-            Heard as (comma separated)
-            <Input value={heard} onChange={(e) => setHeard(e.target.value)} placeholder="cooper net ease, cuber netties" />
-          </label>
-        )}
-        <label className="flex flex-col gap-1.5 text-xs text-muted">
-          Kind
-          <Select aria-label="Kind" value={kind} onChange={(e) => setKind(e.target.value as EntryKind)}>
-            <option value="Vocab">Vocab</option>
-            <option value="Replacement">Replacement</option>
-            <option value="Snippet">Snippet</option>
-          </Select>
-        </label>
-        <Button type="submit" variant="primary" disabled={!term.trim()}>
-          <Plus size={15} />
-          Add
-        </Button>
-      </form>
-    </Panel>
+    <form onSubmit={submit} className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto]">
+      <Field label={kind === "Snippet" ? "When I say" : "Write it like this"}>
+        <Input value={term} onChange={(e) => setTerm(e.target.value)} placeholder={kind === "Snippet" ? "my address" : "Kubernetes"} autoComplete="off" />
+      </Field>
+      {kind === "Snippet" ? (
+        <Field label="Write this">
+          <Input value={expansion} onChange={(e) => setExpansion(e.target.value)} placeholder="12 Harbour Street" autoComplete="off" />
+        </Field>
+      ) : (
+        <Field label="When it hears, with commas">
+          <Input value={heard} onChange={(e) => setHeard(e.target.value)} placeholder="cooper net ease" autoComplete="off" />
+        </Field>
+      )}
+      <Field label="Kind">
+        <Select value={kind} onChange={(e) => setKind(e.target.value as EntryKind)}>
+          <option value="Replacement">Correction</option>
+          <option value="Vocab">Word</option>
+          <option value="Snippet">Longer text</option>
+        </Select>
+      </Field>
+      <Button type="submit" variant="main" disabled={!term.trim()}>
+        Add
+      </Button>
+    </form>
   );
 }

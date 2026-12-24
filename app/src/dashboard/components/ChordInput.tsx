@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Chord, Key } from "@/lib/bindings";
 import { chordLabel } from "@/lib/format";
-import { Button } from "@/dashboard/components/ui";
+import { Action, Keys } from "@/dashboard/components/ui";
 
 const MODS: Record<string, Key> = { Control: "Ctrl", Shift: "Shift", Alt: "Alt", Meta: "Super", OS: "Super", Super: "Super" };
 const ORDER: string[] = ["Ctrl", "Shift", "Alt", "Super", "Fn"];
@@ -51,7 +51,9 @@ export function ChordInput({ value, onChange, label }: { value: Chord | null; on
     };
     const up = (e: KeyboardEvent) => {
       e.preventDefault();
-      if (acc.length) onChange(normalizeChord(acc));
+      // Letting go of the Enter that pressed this button is not a shortcut, and must not end the capture.
+      if (!acc.length) return;
+      onChange(normalizeChord(acc));
       setCapturing(false);
       setHeld([]);
     };
@@ -63,20 +65,12 @@ export function ChordInput({ value, onChange, label }: { value: Chord | null; on
     };
   }, [capturing, onChange]);
   return (
-    <div className="flex items-center gap-2">
-      <button
-        type="button"
-        aria-label={label}
-        onClick={() => setCapturing(true)}
-        className={`h-9 min-w-36 rounded-md border px-3 font-mono text-sm transition-colors ${capturing ? "border-accent text-accent-ink" : "border-line bg-surface hover:border-fg/20"}`}
-      >
-        {capturing ? (held.length ? chordLabel(normalizeChord(held)) : "Press keys…") : chordLabel(value)}
+    <div className="flex flex-wrap items-center gap-x-4">
+      <button type="button" className="keybtn" aria-label={`${label}: ${chordLabel(value)}. Change`} onClick={() => setCapturing(true)}>
+        {capturing && !held.length ? "Press the keys…" : <Keys chord={capturing ? normalizeChord(held) : value} />}
+        {!capturing && <span className="act">{value ? "Change" : "Set a key"}</span>}
       </button>
-      {value && !capturing && (
-        <Button size="sm" variant="ghost" onClick={() => onChange(null)}>
-          Clear
-        </Button>
-      )}
+      {value && !capturing && <Action onClick={() => onChange(null)}>Clear</Action>}
     </div>
   );
 }

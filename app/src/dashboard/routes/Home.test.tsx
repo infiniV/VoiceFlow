@@ -4,8 +4,8 @@ import { callsOf, renderRoute } from "@/test/render";
 import { wordDiff } from "@/dashboard/routes/Home";
 import { historyFixture, metricsFixture, statsFixture } from "@/mock/fixtures";
 
-describe("Home", () => {
-  it("renders history, stats and the edits-per-100-words card", async () => {
+describe("Dictation", () => {
+  it("renders history, stats and the edits per 100 words", async () => {
     renderRoute("/");
     expect(await screen.findByText(/cooper net ease cluster/)).toBeInTheDocument();
     const history = historyFixture();
@@ -17,7 +17,7 @@ describe("Home", () => {
   it("filters by search", async () => {
     const { calls } = renderRoute("/");
     await screen.findByText(/cooper net ease cluster/);
-    fireEvent.change(screen.getByLabelText("Search dictations"), { target: { value: "quarterly" } });
+    fireEvent.change(screen.getByLabelText("Find something you said"), { target: { value: "quarterly" } });
     await waitFor(() => expect(screen.queryByText(/cooper net ease cluster/)).not.toBeInTheDocument());
     expect(screen.getByText(/quarterly numbers/)).toBeInTheDocument();
     expect(callsOf(calls, "historyList").at(-1)?.args).toMatchObject({ query: { search: "quarterly" } });
@@ -25,8 +25,9 @@ describe("Home", () => {
 
   it("inline edit calls history_edit and asks before learning the fix", async () => {
     const { calls } = renderRoute("/");
-    fireEvent.click(await screen.findByText(/cooper net ease cluster/));
-    const box = screen.getByLabelText("Edit dictation");
+    await screen.findByText(/cooper net ease cluster/);
+    fireEvent.click(screen.getByRole("button", { name: "Fix a word" }));
+    const box = screen.getByLabelText("Fix this dictation");
     fireEvent.change(box, { target: { value: "Can you deploy the Kubernetes cluster before the standup tomorrow?" } });
     fireEvent.click(screen.getByRole("button", { name: /Save and learn/ }));
     expect(await screen.findByText(/“Kubernetes”/)).toBeInTheDocument();
@@ -53,7 +54,7 @@ describe("Home", () => {
   it("play asks for the dictation's audio path", async () => {
     const { calls } = renderRoute("/");
     await screen.findByText(/cooper net ease cluster/);
-    fireEvent.click(screen.getAllByRole("button", { name: "Play audio" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Play" })[0]);
     await waitFor(() => expect(callsOf(calls, "historyAudio")[0]?.args).toEqual({ id: 12 }));
     expect(await screen.findByLabelText("Dictation audio")).toBeInTheDocument();
   });
@@ -61,10 +62,10 @@ describe("Home", () => {
   it("re-transcribe shows a diff and Use this runs history_edit", async () => {
     const { calls } = renderRoute("/");
     await screen.findByText(/cooper net ease cluster/);
-    fireEvent.click(screen.getAllByRole("button", { name: "Re-transcribe" })[0]);
-    const pick = await screen.findByLabelText("Re-transcribe model");
+    fireEvent.click(screen.getAllByRole("button", { name: "Try again" })[0]);
+    const pick = await screen.findByLabelText("Speech model for another try");
     expect((pick as HTMLSelectElement).options.length).toBeGreaterThan(0);
-    fireEvent.click(screen.getByRole("button", { name: "Transcribe" }));
+    fireEvent.click(screen.getByRole("button", { name: "Write it down" }));
     const diff = await screen.findByTestId("retranscribe-diff");
     expect(diff.querySelector("ins")?.textContent).toBe("Kubernetes");
     expect(diff.querySelector("del")?.textContent).toBe("cooper net ease");

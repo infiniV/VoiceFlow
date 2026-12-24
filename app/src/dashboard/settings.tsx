@@ -1,14 +1,21 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import { commands } from "@/lib/bindings";
 import type { Settings_Deserialize, Settings_Serialize } from "@/lib/bindings";
 import { errorMessage } from "@/lib/platform";
 import { deepMerge } from "@/lib/merge";
+import type { Theme } from "@/lib/aurora";
 import { useToast } from "@/dashboard/components/ui";
 
-type Ctx = { settings: Settings_Serialize | null; save: (next: Settings_Deserialize) => Promise<Settings_Serialize | null> };
+type Ctx = { settings: Settings_Serialize | null; theme: Theme; save: (next: Settings_Deserialize) => Promise<Settings_Serialize | null> };
 
-const SettingsContext = createContext<Ctx>({ settings: null, save: async () => null });
+const SettingsContext = createContext<Ctx>({ settings: null, theme: "light", save: async () => null });
+
+const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+const watchSystem = (changed: () => void) => {
+  darkQuery.addEventListener("change", changed);
+  return () => darkQuery.removeEventListener("change", changed);
+};
 
 export function useSettings(): Ctx {
   return useContext(SettingsContext);
@@ -40,18 +47,13 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     },
     [toast, apply],
   );
-  useEffect(() => {
-    if (!settings) return;
-    const root = document.documentElement;
-    const media = window.matchMedia?.("(prefers-color-scheme: dark)");
-    const applyTheme = () => {
-      const dark = settings.ui.theme === "Dark" || (settings.ui.theme === "System" && (media?.matches ?? true));
-      root.classList.toggle("dark", dark);
-      root.classList.toggle("reduced-motion", settings.ui.reduced_motion);
-    };
-    applyTheme();
-    media?.addEventListener?.("change", applyTheme);
-    return () => media?.removeEventListener?.("change", applyTheme);
-  }, [settings]);
-  return <SettingsContext.Provider value={{ settings, save }}>{children}</SettingsContext.Provider>;
+  const systemDark = useSyncExternalStore(watchSystem, () => darkQuery.matches);
+  const chosen = settings?.ui.theme ?? "System";
+  const theme: Theme = chosen === "Dark" || (chosen === "System" && systemDark) ? "dark" : "light";
+  const calm = settings?.ui.reduced_motion ?? false;
+  useLayoutEffect(() => {
+    document.documentElement.classList.toggle("dark", theme === "dark");
+    document.documentElement.classList.toggle("reduced-motion", calm);
+  }, [theme, calm]);
+  return <SettingsContext.Provider value={{ settings, theme, save }}>{children}</SettingsContext.Provider>;
 }

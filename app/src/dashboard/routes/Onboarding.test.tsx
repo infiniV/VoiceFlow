@@ -7,19 +7,19 @@ describe("Onboarding", () => {
   it("renders Welcome", async () => {
     renderRoute("/onboarding", { onboarded: false });
     expect(await screen.findByText("Hold a key. Speak. Release.")).toBeInTheDocument();
-    expect(screen.getByText("Everything stays on this machine")).toBeInTheDocument();
+    expect(screen.getByText(/Everything stays on this machine/)).toBeInTheDocument();
   });
 
   it("starts the mic test on the Mic step", async () => {
     const { calls } = renderRoute("/onboarding", { onboarded: false });
-    fireEvent.click(await screen.findByRole("button", { name: /Set up VoiceFlow/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Set it up" }));
     expect(await screen.findByText("Say something.")).toBeInTheDocument();
     await waitFor(() => expect(callsOf(calls, "micTest")[0]?.args).toEqual({ on: true }));
   });
 
   it("downloads and selects the model in the background and keeps Continue enabled", async () => {
     const { calls } = renderRoute("/onboarding?step=2", { onboarded: false });
-    expect(await screen.findByText("Recommended")).toBeInTheDocument();
+    expect(await screen.findByText(/^Recommended, /)).toBeInTheDocument();
     fireEvent.click(screen.getByText("Whisper Base (English)"));
     fireEvent.click(screen.getByRole("button", { name: /Download/ }));
     await waitFor(() => expect(callsOf(calls, "downloadModel")[0]?.args).toEqual({ id: "whisper-base-en" }));
@@ -39,7 +39,7 @@ describe("Onboarding", () => {
       expect(await screen.findByText(/Waiting for Ctrl\+Super/)).toBeInTheDocument();
       fireEvent.keyDown(window, { key: "Meta", ctrlKey: true, metaKey: true });
       fireEvent.keyDown(window, { key: "Control", ctrlKey: true, metaKey: true });
-      expect(screen.queryByText(/heard your hotkey/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/heard your key/)).not.toBeInTheDocument();
       expect(screen.getByText(/Waiting for Ctrl\+Super/)).toBeInTheDocument();
     });
 
@@ -49,7 +49,7 @@ describe("Onboarding", () => {
       await act(async () => {
         await events.phaseEvent.emit({ Recording: { s: 1, mode: "Hold", since_ms: 0 } });
       });
-      expect(await screen.findByText("VoiceFlow heard your hotkey")).toBeInTheDocument();
+      expect(await screen.findByText("VoiceFlow heard your key.")).toBeInTheDocument();
       await waitFor(() => expect(callsOf(calls, "dictationCancel")).toHaveLength(1));
     });
 
@@ -64,7 +64,7 @@ describe("Onboarding", () => {
 
     it("captures a different chord and saves it", async () => {
       const { calls } = renderRoute("/onboarding?step=3", { onboarded: false });
-      fireEvent.click(await screen.findByRole("button", { name: "Hold hotkey" }));
+      fireEvent.click(await screen.findByRole("button", { name: /^Dictation key/ }));
       fireEvent.keyDown(window, { key: "Control", code: "ControlLeft" });
       fireEvent.keyDown(window, { key: " ", code: "Space" });
       fireEvent.keyUp(window, { key: " ", code: "Space" });

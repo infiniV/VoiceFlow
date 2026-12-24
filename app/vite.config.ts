@@ -29,6 +29,7 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
-    css: false,
+    // Styles are skipped, except where a test reads a stylesheet as text (contrast.test.ts).
+    css: { include: [/\?raw$/] },
   },
 });

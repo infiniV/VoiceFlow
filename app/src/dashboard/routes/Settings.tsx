@@ -1,13 +1,12 @@
 import { useEffect, useState } from "react";
-import { useLocation } from "react-router";
-import { Plus, Trash2 } from "lucide-react";
+import { Link, useLocation } from "react-router";
 import { commands } from "@/lib/bindings";
 import type { AppOverride_Serialize, Chord, DeviceInfo, Language, ModelRow_Serialize, ProviderKind, ProviderRow_Serialize, Retention, Settings_Serialize } from "@/lib/bindings";
 import { plural } from "@/lib/format";
 import { ChordInput } from "@/dashboard/components/ChordInput";
 import { getPath, setPath } from "@/lib/merge";
 import { errorMessage } from "@/lib/platform";
-import { Badge, Button, IconButton, Input, PageHeader, Panel, Select, Switch, useToast } from "@/dashboard/components/ui";
+import { Action, Button, Input, Option, Select, Switch, TextArea, useToast } from "@/dashboard/components/ui";
 import { useLoad } from "@/dashboard/hooks";
 import { useSettings } from "@/dashboard/settings";
 import { fields, languages, sections } from "@/dashboard/routes/settingsFields";
@@ -24,26 +23,25 @@ function TextField({ value, onCommit, placeholder, multiline, label }: { value: 
   }
   const commit = () => draft !== value && onCommit(draft);
   return multiline ? (
-    <textarea
+    <TextArea
       aria-label={label}
       value={draft}
       placeholder={placeholder}
       rows={3}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
-      className="w-80 rounded-md border border-line bg-surface px-3 py-2 text-sm outline-none focus:border-accent"
     />
   ) : (
-    <Input aria-label={label} value={draft} placeholder={placeholder} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && commit()} className="w-64" />
+    <Input aria-label={label} value={draft} placeholder={placeholder} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && commit()} className="max-w-64" />
   );
 }
 
 function PerAppEditor({ value, onChange }: { value: AppOverride_Serialize[]; onChange: (v: AppOverride_Serialize[]) => void }) {
   const update = (i: number, patch: Partial<AppOverride_Serialize>) => onChange(value.map((row, j) => (j === i ? { ...row, ...patch } : row)));
   return (
-    <div className="w-full space-y-2">
+    <div className="grid justify-items-start gap-4">
       {value.map((row, i) => (
-        <div key={i} className="flex flex-wrap items-center gap-2">
+        <div key={i} className="acts">
           <TextField label="App id" value={row.app} placeholder="app id, e.g. kitty" onCommit={(app) => update(i, { app })} />
           <Select aria-label="Paste shortcut" value={row.chord ?? ""} onChange={(e) => update(i, { chord: (e.target.value || null) as AppOverride_Serialize["chord"] })}>
             <option value="">Default paste</option>
@@ -65,14 +63,12 @@ function PerAppEditor({ value, onChange }: { value: AppOverride_Serialize[]; onC
               </option>
             ))}
           </Select>
-          <IconButton label="Remove override" onClick={() => onChange(value.filter((_, j) => j !== i))}>
-            <Trash2 size={15} />
-          </IconButton>
+          <Action aria-label={`Remove ${row.app || "this app"}`} onClick={() => onChange(value.filter((_, j) => j !== i))}>
+            Remove
+          </Action>
         </div>
       ))}
-      <Button size="sm" onClick={() => onChange([...value, { app: "", chord: null, cleanup: null, style: null }])}>
-        <Plus size={14} /> Add app
-      </Button>
+      <Button onClick={() => onChange([...value, { app: "", chord: null, cleanup: null, style: null }])}>Add an app</Button>
     </div>
   );
 }
@@ -121,7 +117,7 @@ function Control({ field, settings, lookups, onChange }: { field: Field; setting
     case "device": {
       const list = lookups.devices.filter((d) => d.kind === k.kind);
       return (
-        <Select aria-label={field.label} value={(value as string | null) ?? ""} onChange={(e) => onChange(e.target.value || null)} className="max-w-72">
+        <Select aria-label={field.label} value={(value as string | null) ?? ""} onChange={(e) => onChange(e.target.value || null)}>
           <option value="">{k.kind === "Mic" ? "System default" : "Default monitor"}</option>
           {list.map((d) => (
             <option key={d.key} value={d.key}>
@@ -135,7 +131,7 @@ function Control({ field, settings, lookups, onChange }: { field: Field; setting
       const ready = lookups.models.filter((m) => m.status === "Ready" && m.spec.family !== "Vad" && m.spec.family !== "Diarization");
       const known = ready.some((m) => m.spec.id === value);
       return (
-        <Select aria-label={field.label} value={String(value)} onChange={(e) => onChange(e.target.value)} className="max-w-72">
+        <Select aria-label={field.label} value={String(value)} onChange={(e) => onChange(e.target.value)}>
           {!known && <option value={String(value)}>{String(value)}</option>}
           {ready.map((m) => (
             <option key={m.spec.id} value={m.spec.id}>
@@ -193,62 +189,59 @@ function Providers({ providers, reload }: { providers: ProviderRow_Serialize[]; 
     setDraft({ name: "", kind: "OpenAiCompatible", base_url: "", key: "", model: "" });
   };
   return (
-    <Panel className="p-6" >
-      <div id="providers" className="mb-5 scroll-mt-8">
-        <h2 className="font-display text-xl font-medium">LLM providers</h2>
-        <p className="mt-1 text-sm text-muted">Used by AI cleanup and meeting summaries. Keys go to the system keyring, never the settings file.</p>
-      </div>
-      <ul className="divide-y divide-line">
+    <section id="providers" className="mt-10 scroll-mt-6">
+      <h2>AI services</h2>
+      <p className="small soft mb-2">For AI cleanup and meeting summaries. Keys go to the system keyring, never the settings file.</p>
+      <ul className="rows">
         {providers.map((p) => (
-          <li key={p.provider.id} className="flex flex-wrap items-center gap-3 py-3">
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-medium">
-                {p.provider.name} {p.preset && <span className="font-mono text-[11px] text-muted">preset</span>}
+          <li key={p.provider.id}>
+            <div className="min-w-0">
+              <p>{p.provider.name}</p>
+              <p className="small soft wrap-anywhere">
+                {p.provider.base_url}
+                {p.has_key && ", key saved"}
               </p>
-              <p className="truncate font-mono text-xs text-muted">{p.provider.base_url}</p>
             </div>
-            {p.has_key ? <Badge>key saved</Badge> : <Badge tone="muted">no key</Badge>}
-            <KeyInput onSave={(key) => run(commands.providerUpsert(p.provider, key), `Saved key for ${p.provider.name}`)} />
-            <Button size="sm" onClick={() => run(commands.providerTest(p.provider.id).then((ms) => toast.push(`${p.provider.name} answered in ${ms} ms`)))}>
-              Test
-            </Button>
-            {!p.preset && (
-              <IconButton label={`Delete ${p.provider.name}`} onClick={() => run(commands.providerDelete(p.provider.id))}>
-                <Trash2 size={15} />
-              </IconButton>
-            )}
+            <div className="acts justify-end">
+              <KeyInput name={p.provider.name} onSave={(key) => run(commands.providerUpsert(p.provider, key), `Saved the key for ${p.provider.name}`)} />
+              <Button onClick={() => run(commands.providerTest(p.provider.id).then((ms) => toast.push(`${p.provider.name} answered in ${ms} ms`)))}>Test</Button>
+              {!p.preset && (
+                <Action aria-label={`Delete ${p.provider.name}`} onClick={() => run(commands.providerDelete(p.provider.id))}>
+                  Delete
+                </Action>
+              )}
+            </div>
           </li>
         ))}
       </ul>
-      <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-4">
-        <Input aria-label="Provider name" placeholder="Name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} className="w-36" />
-        <Select aria-label="Provider kind" value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value as ProviderKind })}>
+      <div className="mt-5 grid gap-3 sm:grid-cols-2">
+        <Input aria-label="Service name" placeholder="Name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+        <Select aria-label="Service kind" value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value as ProviderKind })} className="w-full">
           <option value="OpenAiCompatible">OpenAI-compatible</option>
           <option value="Anthropic">Anthropic</option>
         </Select>
-        <Input aria-label="Base URL" placeholder="https://…/v1" value={draft.base_url} onChange={(e) => setDraft({ ...draft, base_url: e.target.value })} className="w-56" />
-        <Input aria-label="Default model" placeholder="Model" value={draft.model} onChange={(e) => setDraft({ ...draft, model: e.target.value })} className="w-32" />
-        <Input aria-label="API key" type="password" placeholder="API key" value={draft.key} onChange={(e) => setDraft({ ...draft, key: e.target.value })} className="w-36" />
-        <Button onClick={add} disabled={!draft.name || !draft.base_url}>
-          <Plus size={14} /> Add
+        <Input aria-label="Base URL" placeholder="https://…/v1" value={draft.base_url} onChange={(e) => setDraft({ ...draft, base_url: e.target.value })} />
+        <Input aria-label="Default model" placeholder="Model" value={draft.model} onChange={(e) => setDraft({ ...draft, model: e.target.value })} />
+        <Input aria-label="API key" type="password" placeholder="API key" value={draft.key} onChange={(e) => setDraft({ ...draft, key: e.target.value })} />
+        <Button onClick={add} disabled={!draft.name || !draft.base_url} className="justify-self-start">
+          Add a service
         </Button>
       </div>
-    </Panel>
+    </section>
   );
 }
 
-function KeyInput({ onSave }: { onSave: (key: string) => void }) {
+function KeyInput({ name, onSave }: { name: string; onSave: (key: string) => void }) {
   const [key, setKey] = useState("");
   return (
     <form
-      className="flex items-center gap-1"
       onSubmit={(e) => {
         e.preventDefault();
         if (key) onSave(key);
         setKey("");
       }}
     >
-      <Input aria-label="New API key" type="password" placeholder="Set key" value={key} onChange={(e) => setKey(e.target.value)} className="h-7 w-28 text-xs" />
+      <Input aria-label={`New API key for ${name}`} type="password" placeholder="Paste a key" value={key} onChange={(e) => setKey(e.target.value)} className="max-w-36" />
     </form>
   );
 }
@@ -257,16 +250,14 @@ const RETENTION_DAYS: Record<Retention, number> = { Days7: 7, Days30: 30, Days90
 
 function RetentionConfirm({ count, onConfirm, onCancel }: { count: number; onConfirm: () => void; onCancel: () => void }) {
   return (
-    <div role="alert" className="flex flex-wrap items-center gap-2 rounded-md border border-danger/40 px-3 py-2 text-sm">
-      <span>
-        This will delete {plural(count, "entry", "entries")} now. Starred entries are kept.
-      </span>
-      <Button size="sm" variant="danger" onClick={onConfirm}>
-        Delete {count}
-      </Button>
-      <Button size="sm" variant="ghost" onClick={onCancel}>
-        Cancel
-      </Button>
+    <div role="alert" className="note bad">
+      <p>This will delete {plural(count, "dictation")} now. Starred ones are kept.</p>
+      <div className="acts">
+        <Button variant="danger" onClick={onConfirm}>
+          Delete {count}
+        </Button>
+        <Button onClick={onCancel}>Cancel</Button>
+      </div>
     </div>
   );
 }
@@ -275,11 +266,11 @@ function DangerZone() {
   const toast = useToast();
   const [confirm, setConfirm] = useState("");
   return (
-    <Panel className="border-danger/30 p-6">
-      <h2 className="font-display text-xl font-medium text-danger">Reset everything</h2>
-      <p className="mt-1 text-sm text-muted">Deletes history, dictionary, recordings and settings. Models stay. Type RESET to confirm.</p>
-      <div className="mt-4 flex items-center gap-2">
-        <Input aria-label="Type RESET" value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="RESET" className="w-32 font-mono" />
+    <section className="mt-10">
+      <h2>Erase everything</h2>
+      <p className="small soft mb-3">Deletes dictations, words, meetings and settings. Speech models stay. Type RESET to confirm.</p>
+      <div className="acts">
+        <Input aria-label="Type RESET" value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="RESET" className="max-w-32" />
         <Button
           variant="danger"
           disabled={confirm !== "RESET"}
@@ -290,12 +281,14 @@ function DangerZone() {
             )
           }
         >
-          Reset
+          Erase
         </Button>
       </div>
-    </Panel>
+    </section>
   );
 }
+
+const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
 
 export function SettingsPage() {
   const { settings, save } = useSettings();
@@ -316,7 +309,7 @@ export function SettingsPage() {
     document.getElementById(location.hash.slice(1))?.scrollIntoView({ block: "start" });
   }, [settings, location.hash]);
 
-  if (!settings) return <p className="text-sm text-muted">Loading settings…</p>;
+  if (!settings) return <p role="status" className="soft">Opening your settings…</p>;
 
   const commit = (path: string, v: unknown) => void save(setPath(settings, path, v));
   const change = (path: string, v: unknown) => {
@@ -324,57 +317,60 @@ export function SettingsPage() {
     if (path !== "history.retention" || RETENTION_DAYS[v as Retention] >= RETENTION_DAYS[settings.history.retention]) return commit(path, v);
     commands.historyRetentionPreview(v as Retention).then(
       (count) => (count > 0 ? setPendingRetention({ value: v as Retention, count }) : commit(path, v)),
-      (e) => toast.push(`Could not count entries: ${errorMessage(e)}`, { tone: "error" }),
+      (e) => toast.push(`Couldn't count your dictations: ${errorMessage(e)}`, { tone: "error" }),
     );
   };
 
   return (
     <>
-      <PageHeader title="Settings" lead="Changes save as you make them." />
-      <nav aria-label="Sections" className="mb-8 flex flex-wrap gap-1.5">
-        {[...sections, { id: "providers", title: "Providers" }].map((s) => (
-          <a key={s.id} href={`#/settings#${s.id}`} onClick={(e) => (e.preventDefault(), document.getElementById(s.id)?.scrollIntoView({ behavior: "smooth" }))} className="rounded-md px-2.5 py-1 text-[13px] text-muted hover:bg-secondary hover:text-fg focus-visible:outline-2 focus-visible:outline-accent-ink">
+      <h1 className="sr-only">Settings</h1>
+      <nav aria-label="Sections" className="acts">
+        {[...sections, { id: "providers", title: "AI services" }].map((s) => (
+          <Action key={s.id} onClick={() => jump(s.id)}>
             {s.title}
-          </a>
+          </Action>
         ))}
       </nav>
-      <div className="space-y-6">
-        {sections.map((s) => (
-          <Panel key={s.id} className="p-6">
-            <div id={s.id} className="mb-2 scroll-mt-8">
-              <h2 className="font-display text-xl font-medium">{s.title}</h2>
-              <p className="mt-1 text-sm text-muted">{s.lead}</p>
-            </div>
-            <div className="divide-y divide-line">
-              {fields
-                .filter((f) => f.section === s.id)
-                .map((f) => (
-                  <div key={f.path} data-field={f.path} className={`flex gap-6 py-4 ${f.kind.type === "perApp" ? "flex-col" : "items-center justify-between"}`}>
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium">{f.label}</p>
-                      {f.help && <p className="mt-0.5 text-[13px] text-muted">{f.help}</p>}
-                    </div>
-                    <div className="flex flex-col items-end gap-2">
-                      <Control field={f} settings={settings} lookups={lookups} onChange={(v) => change(f.path, v)} />
-                      {f.path === "history.retention" && pendingRetention && (
-                        <RetentionConfirm
-                          count={pendingRetention.count}
-                          onConfirm={() => {
-                            commit(f.path, pendingRetention.value);
-                            setPendingRetention(null);
-                          }}
-                          onCancel={() => setPendingRetention(null)}
-                        />
-                      )}
-                    </div>
-                  </div>
-                ))}
-            </div>
-          </Panel>
-        ))}
-        <Providers providers={lookups.providers} reload={() => void providers.reload()} />
-        <DangerZone />
-      </div>
+      {sections.map((s) => (
+        <section key={s.id} id={s.id} className="mt-10 scroll-mt-6">
+          <h2>{s.title}</h2>
+          <p className="small soft mb-2">{s.lead}</p>
+          {fields
+            .filter((f) => f.section === s.id)
+            .map((f) => (
+              <Option key={f.path} data-field={f.path} label={f.label} help={f.help} wide={f.kind.type === "perApp" || (f.kind.type === "text" && f.kind.multiline)}>
+                <Control field={f} settings={settings} lookups={lookups} onChange={(v) => change(f.path, v)} />
+                {f.path === "history.retention" && pendingRetention && (
+                  <RetentionConfirm
+                    count={pendingRetention.count}
+                    onConfirm={() => {
+                      commit(f.path, pendingRetention.value);
+                      setPendingRetention(null);
+                    }}
+                    onCancel={() => setPendingRetention(null)}
+                  />
+                )}
+              </Option>
+            ))}
+          {s.id === "stt" && (
+            <Option label="All speech models" help="Download another one, or use a file you already have.">
+              <Link to="/settings/model" className="btn">
+                Change
+              </Link>
+            </Option>
+          )}
+        </section>
+      ))}
+      <Providers providers={lookups.providers} reload={() => void providers.reload()} />
+      <section className="mt-10">
+        <h2 className="mb-2">Help</h2>
+        <Option label="This computer" help="What works here, and how to fix what doesn't.">
+          <Link to="/settings/computer" className="btn">
+            Open
+          </Link>
+        </Option>
+      </section>
+      <DangerZone />
     </>
   );
 }

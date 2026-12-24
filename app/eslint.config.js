@@ -16,6 +16,8 @@ export default tseslint.config(
       // Shipped code reports through the UI or console.warn/error, never leftover debug logging.
       "no-console": ["error", { allow: ["warn", "error"] }],
       "no-debugger": "error",
+      // Actions are written, not drawn (DESIGN.md, Words not icons). A separate rule so the test and mock block below keeps it.
+      "no-restricted-imports": ["error", { patterns: [{ group: ["lucide-react", "lucide-react/*"], message: "Write the action as a word. See DESIGN.md." }] }],
       // Backend calls go through the generated bindings (src/lib/bindings.ts) and src/lib/platform.ts.
       "@typescript-eslint/no-restricted-imports": [
         "error",

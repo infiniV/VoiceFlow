@@ -20,3 +20,10 @@ if (!window.matchMedia) {
     dispatchEvent: () => false,
   })) as typeof window.matchMedia;
 }
+
+// jsdom has no layout or canvas: the aurora stays unpainted here. contrast.test.ts reads its pixels directly.
+window.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};

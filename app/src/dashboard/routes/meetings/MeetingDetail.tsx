@@ -1,14 +1,13 @@
 import { useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { useNavigate, useParams } from "react-router";
-import { ArrowLeft, Download, FileText, Trash2, X } from "lucide-react";
+import { Link, useNavigate, useParams } from "react-router";
 import { commands, events } from "@/lib/bindings";
 import type { ExportFormat, JobState, MeetingSegment } from "@/lib/bindings";
-import { clock, dayLabel, jobLabel, timeOfDay } from "@/lib/format";
+import { clock, dayLabel, timeOfDay } from "@/lib/format";
 import { errorMessage, fileSrc } from "@/lib/platform";
-import { Badge, Button, Empty, Panel, Progress, Select, useToast } from "@/dashboard/components/ui";
+import { Action, Button, Empty, Progress, Select, useToast } from "@/dashboard/components/ui";
 import { useEvent, useLoad } from "@/dashboard/hooks";
-import { jobTone, recordingTitle } from "@/dashboard/routes/meetings/MeetingsList";
+import { jobNews, recordingTitle } from "@/dashboard/routes/meetings/MeetingsList";
 
 const formats: ExportFormat[] = ["Md", "Txt", "Srt", "Json"];
 
@@ -41,11 +40,11 @@ export function Markdown({ text }: { text: string }) {
     flush();
     if (!line) continue;
     const h = line.match(/^#{1,6}\s+(.*)$/);
-    if (h) blocks.push(<h3 key={blocks.length} className="eyebrow mt-2 mb-2">{h[1]}</h3>);
+    if (h) blocks.push(<h3 key={blocks.length} className="mt-2 mb-1">{h[1]}</h3>);
     else blocks.push(<p key={blocks.length} className="mb-3">{inline(line)}</p>);
   }
   flush();
-  return <div className="text-[15px] leading-relaxed">{blocks}</div>;
+  return <div>{blocks}</div>;
 }
 
 function progressOf(s: JobState): number | null {
@@ -57,10 +56,7 @@ function busyJob(s: JobState): boolean {
   return s === "Queued" || (typeof s === "object" && Boolean(s.Running));
 }
 
-function SpeakerLabel({ speaker }: { speaker: MeetingSegment["speaker"] }) {
-  const cls = speaker === "Me" ? "font-semibold text-fg" : "text-muted";
-  return <span className={`pt-0.5 text-xs ${cls}`}>{speaker === "Unknown" ? "?" : speaker}</span>;
-}
+const speakers: Record<MeetingSegment["speaker"], string> = { Me: "You", Them: "Them", Unknown: "Someone" };
 
 export function MeetingDetailPage() {
   const { id: rawId } = useParams();
@@ -115,136 +111,120 @@ export function MeetingDetailPage() {
   const transcribing = busyJob(rec.transcript);
   const summarizing = busyJob(rec.summary);
   const pct = progressOf(rec.transcript);
+  const failure = (job: JobState, name: string) => (typeof job === "object" && job.Failed ? jobNews(job, name) : null);
+  const transcriptFailed = failure(rec.transcript, "The transcript");
+  const summaryFailed = failure(rec.summary, "The summary");
 
   return (
-    <div className="enter">
-      <button type="button" onClick={() => navigate("/meetings")} className="mb-8 inline-flex items-center gap-2 text-sm text-muted hover:text-fg">
-        <ArrowLeft size={15} /> Meetings
-      </button>
-      <header className="mb-8">
-        <p className="eyebrow mb-3">
-          {dayLabel(rec.created_at)} · {timeOfDay(rec.created_at)} · {clock(rec.duration_ms)}
-        </p>
-        <input
-          aria-label="Title"
-          value={titleDraft ?? rec.title ?? ""}
-          placeholder="Untitled meeting"
-          onChange={(e) => setTitleDraft(e.target.value)}
-          onBlur={saveTitle}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") e.currentTarget.blur();
-            if (e.key === "Escape") setTitleDraft(null);
-          }}
-          className="w-full bg-transparent font-display text-4xl leading-[1.05] font-medium outline-none placeholder:text-muted md:text-5xl"
-        />
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          {rec.imported_from_v1 && <Badge tone="muted">v1</Badge>}
-          <Badge tone="muted">{rec.channels === 2 ? "stereo · mic L / system R" : "mono"}</Badge>
-          <Badge tone={jobTone(rec.transcript)}>transcript {jobLabel(rec.transcript)}</Badge>
-          <Badge tone={jobTone(rec.summary)}>summary {jobLabel(rec.summary)}</Badge>
+    <>
+      <p className="small">
+        <Link to="/meetings">Meetings</Link>
+      </p>
+      <div className="head mt-2">
+        <div className="min-w-0 flex-1 basis-80">
+          <h1 className="sr-only">{recordingTitle(rec)}</h1>
+          <input
+            aria-label="Title"
+            value={titleDraft ?? rec.title ?? ""}
+            placeholder="Untitled meeting"
+            onChange={(e) => setTitleDraft(e.target.value)}
+            onBlur={saveTitle}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") e.currentTarget.blur();
+              if (e.key === "Escape") setTitleDraft(null);
+            }}
+            className="title-in"
+          />
+          <p className="small soft">
+            {dayLabel(rec.created_at)}, {timeOfDay(rec.created_at)}, {clock(rec.duration_ms)}
+            {rec.channels !== 2 && ", one channel"}
+            {rec.imported_from_v1 && ", from VoiceFlow 1"}
+          </p>
         </div>
-      </header>
-
-      <Panel className="mb-6 px-5 py-4">
-        <audio ref={audio} controls preload="metadata" src={fileSrc(rec.audio_path)} className="w-full" data-testid="player" />
-        <p className="mt-2 truncate font-mono text-[11px] text-muted" title={rec.audio_path}>
-          {rec.audio_path.split("/").pop()}
-        </p>
-      </Panel>
-
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
-        <Panel className="px-6 py-5">
-          <div className="mb-4 flex items-center justify-between gap-3">
-            <h2 className="eyebrow">Transcript</h2>
-            {transcribing ? (
-              <Button size="sm" variant="ghost" onClick={() => act(() => commands.recordingCancelJob(id))}>
-                <X size={13} /> Cancel
-              </Button>
-            ) : (
-              <Button size="sm" onClick={() => act(() => commands.recordingTranscribe(id, null))}>
-                <FileText size={13} /> {segments.length ? "Re-transcribe" : "Transcribe"}
-              </Button>
-            )}
-          </div>
-          {transcribing && (
-            <div className="mb-5 space-y-2">
-              <Progress value={pct ?? 0} label="Transcription progress" />
-              <p className="font-mono text-xs text-muted">{rec.transcript === "Queued" ? "queued" : pct === null ? "transcribing" : `${pct}%`}</p>
-            </div>
-          )}
-          {segments.length === 0 && !transcribing && <p className="py-8 text-center text-sm text-muted">No transcript yet. Transcription runs on this machine.</p>}
-          <ol className="-mx-2 space-y-0.5">
-            {segments.map((s, i) => (
-              <li key={`${s.start_ms}-${i}`}>
-                <button
-                  type="button"
-                  aria-current={active === i ? "true" : undefined}
-                  onClick={() => seek(s, i)}
-                  className={`grid w-full grid-cols-[56px_48px_1fr] items-baseline gap-2 rounded-md px-2 py-2 text-left transition-colors ${active === i ? "bg-accent/10" : "hover:bg-secondary"}`}
-                >
-                  <span className="font-mono text-xs text-muted tabular-nums">{clock(s.start_ms)}</span>
-                  <SpeakerLabel speaker={s.speaker} />
-                  <span className="text-[15px] leading-relaxed">{s.text}</span>
-                </button>
-              </li>
+        <div className="acts">
+          <Select aria-label="Export format" value={format} onChange={(e) => setFormat(e.target.value as ExportFormat)}>
+            {formats.map((f) => (
+              <option key={f} value={f}>
+                {f === "Md" ? "Markdown" : f === "Txt" ? "Plain text" : f === "Srt" ? "Subtitles (SRT)" : "JSON"}
+              </option>
             ))}
-          </ol>
-        </Panel>
-
-        <div className="space-y-6">
-          <Panel className="px-5 py-5">
-            <div className="mb-4 flex items-center justify-between gap-3">
-              <h2 className="eyebrow">Summary</h2>
-              <Button size="sm" onClick={() => act(() => commands.recordingSummarize(id))} disabled={summarizing || segments.length === 0}>
-                {rec.summary_text ? "Redo" : "Summarize"}
-              </Button>
-            </div>
-            {summarizing && <p role="status" className="mb-3 text-sm text-muted">Summarizing the transcript with your LLM provider…</p>}
-            {rec.summary_text ? <Markdown text={rec.summary_text} /> : !summarizing && <p className="text-sm text-muted">Summaries use the LLM provider set in Settings.</p>}
-          </Panel>
-
-          <Panel className="px-5 py-5">
-            <h2 className="eyebrow mb-4">Export</h2>
-            <div className="flex gap-2">
-              <Select aria-label="Export format" value={format} onChange={(e) => setFormat(e.target.value as ExportFormat)} className="flex-1">
-                {formats.map((f) => (
-                  <option key={f} value={f}>
-                    {f === "Md" ? "Markdown" : f === "Txt" ? "Plain text" : f === "Srt" ? "Subtitles (SRT)" : "JSON"}
-                  </option>
-                ))}
-              </Select>
-              <Button
-                onClick={() =>
-                  act(async () => {
-                    const path = await commands.recordingExport(id, format);
-                    toast.push(
-                      <span>
-                        Exported to <span className="font-mono text-xs break-all">{path}</span>
-                      </span>,
-                    );
-                  })
-                }
-              >
-                <Download size={14} /> Export
-              </Button>
-            </div>
-          </Panel>
-
+          </Select>
           <Button
-            variant="danger"
-            className="w-full"
             onClick={() =>
               act(async () => {
-                await commands.recordingDelete(id);
-                toast.push(`Deleted ${recordingTitle(rec)}`);
-                navigate("/meetings");
+                const path = await commands.recordingExport(id, format);
+                toast.push(<span className="wrap-anywhere">Exported to {path}</span>);
               })
             }
           >
-            <Trash2 size={14} /> Delete recording
+            Export
           </Button>
         </div>
       </div>
-    </div>
+
+      <audio ref={audio} controls preload="metadata" src={fileSrc(rec.audio_path)} className="w-full" data-testid="player" aria-label="Recording" />
+      <p className="small soft mt-2 truncate" title={rec.audio_path}>
+        {rec.audio_path.split("/").pop()}
+      </p>
+
+      <section className="mt-8">
+        <div className="head mb-2">
+          <h2>In short</h2>
+          <Button onClick={() => act(() => commands.recordingSummarize(id))} disabled={summarizing || segments.length === 0}>
+            {rec.summary_text ? "Summarize again" : "Summarize"}
+          </Button>
+        </div>
+        {summarizing && <p role="status" className="soft">Writing the summary with your AI service…</p>}
+        {summaryFailed && <p className="alert">{summaryFailed.text}</p>}
+        {rec.summary_text ? <Markdown text={rec.summary_text} /> : !summarizing && !summaryFailed && <p className="soft">Summaries use the AI service set in Settings.</p>}
+      </section>
+
+      <section className="mt-8">
+        <div className="head mb-2">
+          <h2>What was said</h2>
+          {transcribing ? (
+            <Button onClick={() => act(() => commands.recordingCancelJob(id))}>Stop</Button>
+          ) : (
+            <Button onClick={() => act(() => commands.recordingTranscribe(id, null))}>{segments.length ? "Write it down again" : "Write it down"}</Button>
+          )}
+        </div>
+        {transcribing && (
+          <div className="mb-5 grid gap-2">
+            <Progress value={pct ?? 0} label="Transcription progress" />
+            <p className="small soft">{rec.transcript === "Queued" ? "Waiting its turn" : pct === null ? "Writing it down" : `Writing it down, ${pct}%`}</p>
+          </div>
+        )}
+        {transcriptFailed && <p className="alert">{transcriptFailed.text}. The recording is safe.</p>}
+        {segments.length === 0 && !transcribing && !transcriptFailed && <p className="soft">Not written down yet. It happens on this computer.</p>}
+        <ol>
+          {segments.map((s, i) => (
+            <li key={`${s.start_ms}-${i}`}>
+              <button type="button" aria-current={active === i ? "true" : undefined} onClick={() => seek(s, i)} className="turn">
+                <span>
+                  <span className="block">{speakers[s.speaker]}</span>
+                  <span className="small soft num">{clock(s.start_ms)}</span>
+                </span>
+                <span>{s.text}</span>
+              </button>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      <p className="mt-10">
+        <Action
+          className="alert"
+          onClick={() =>
+            act(async () => {
+              await commands.recordingDelete(id);
+              toast.push(`Deleted ${recordingTitle(rec)}`);
+              navigate("/meetings");
+            })
+          }
+        >
+          Delete this meeting
+        </Action>
+      </p>
+    </>
   );
 }

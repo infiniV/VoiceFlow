@@ -47,14 +47,14 @@ export const fields: Field[] = [
     path: "hotkeys.method",
     section: "hotkeys",
     label: "Capture method",
-    help: "Auto picks the best method System check found.",
+    help: "Auto picks the best method found on this computer.",
     kind: { type: "method", options: ["Portal", "Evdev", "X11", "MacEventTap", "WinHook", "CompositorBind"] },
   },
 
   { path: "audio.input", section: "audio", label: "Microphone", kind: { type: "device", kind: "Mic" } },
   { path: "audio.cues", section: "audio", label: "Sound cues", help: "A soft click when recording starts and stops.", kind: bool },
 
-  { path: "stt.model", section: "stt", label: "Model", help: "Only downloaded models are listed. Manage them in Models.", kind: { type: "model" } },
+  { path: "stt.model", section: "stt", label: "Model", help: "Only downloaded models are listed here.", kind: { type: "model" } },
   { path: "stt.language", section: "stt", label: "Language", kind: { type: "language" } },
   { path: "stt.compute", section: "stt", label: "Compute", kind: { type: "enum", options: opts(["Auto", "Auto"], ["Cpu", "CPU"], ["Gpu", "GPU"]) } },
   { path: "stt.alt_language", section: "stt", label: "Second language", help: "Used by the second-language dictation key.", kind: { type: "language" } },
@@ -89,7 +89,7 @@ export const fields: Field[] = [
   { path: "ui.reduced_motion", section: "ui", label: "Reduce motion", help: "Also follows your system setting.", kind: bool },
 
   { path: "history.retention", section: "history", label: "Keep history for", help: "Older entries are deleted daily and at startup. Starred entries are kept.", kind: { type: "enum", options: opts(["Days7", "7 days"], ["Days30", "30 days"], ["Days90", "90 days"], ["Forever", "Forever"]) } },
-  { path: "history.keep_audio", section: "history", label: "Keep dictation audio", help: "Saves each dictation as a WAV (about 2 MB per minute) so Home can play or re-transcribe it.", kind: bool },
+  { path: "history.keep_audio", section: "history", label: "Keep dictation audio", help: "Saves each dictation as a WAV (about 2 MB per minute) so you can play it or try it again.", kind: bool },
 
   { path: "meetings.mic", section: "meetings", label: "Microphone", kind: { type: "device", kind: "Mic" } },
   { path: "meetings.loopback", section: "meetings", label: "System audio", kind: { type: "device", kind: "Loopback" } },

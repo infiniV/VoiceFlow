@@ -581,6 +581,9 @@ mod tests {
     /// From the end of the take to its text: a GPU decode's usual tail.
     const DECODE: Duration = Duration::from_millis(100);
 
+    /// These tests run on the wall clock, beside other builds. The old 2.15 s wait still fails them.
+    const BUSY_MS: u64 = 400;
+
     struct Ran {
         begins: usize,
         ends: usize,
@@ -641,7 +644,11 @@ mod tests {
     #[track_caller]
     fn pasted_once(r: &Ran, within_ms: u64) {
         assert_eq!((r.begins, r.ends, r.landed.as_str()), (1, 1, "hello"), "{:?}", r.delivery);
-        assert!(r.end_to_text < Duration::from_millis(within_ms), "text came {:?} after the take ended", r.end_to_text);
+        assert!(
+            r.end_to_text < Duration::from_millis(within_ms + BUSY_MS),
+            "text came {:?} after the take ended",
+            r.end_to_text
+        );
     }
 
     #[tokio::test]

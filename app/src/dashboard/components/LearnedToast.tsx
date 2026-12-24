@@ -2,12 +2,12 @@ import { useState } from "react";
 import { commands } from "@/lib/bindings";
 import type { Suggestion } from "@/lib/bindings";
 import { errorMessage } from "@/lib/platform";
-import { Button, useToast } from "@/dashboard/components/ui";
+import { Action, Button, useToast } from "@/dashboard/components/ui";
 
-/** Asks about each spelling a correction suggested. Unanswered ones keep waiting in the Dictionary. */
+/** Asks about each spelling a correction suggested. Unanswered ones keep waiting in Words. */
 export function LearnedToast({ suggestions, onAnswered }: { suggestions: Suggestion[]; onAnswered?: () => void }) {
   return (
-    <div className="space-y-2">
+    <div className="grid gap-3">
       {suggestions.map((s) => (
         <Ask key={s.id} suggestion={s} onAnswered={onAnswered} />
       ))}
@@ -36,15 +36,15 @@ function Ask({ suggestion: s, onAnswered }: { suggestion: Suggestion; onAnswered
   return (
     <div>
       <p>
-        Always write <span className="font-medium">“{s.term}”</span> for “{s.heard}”?
+        Always write “{s.term}” for “{s.heard}”?
       </p>
-      <div className="mt-1.5 flex gap-2">
-        <Button size="sm" disabled={answer === "sending"} onClick={() => void send(true)}>
+      <div className="acts mt-1.5">
+        <Button disabled={answer === "sending"} onClick={() => void send(true)}>
           Yes
         </Button>
-        <Button size="sm" variant="ghost" disabled={answer === "sending"} onClick={() => void send(false)}>
+        <Action disabled={answer === "sending"} onClick={() => void send(false)}>
           No
-        </Button>
+        </Action>
       </div>
     </div>
   );
