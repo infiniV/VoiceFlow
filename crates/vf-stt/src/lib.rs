@@ -52,5 +52,19 @@ pub mod catalog {
             assert_eq!(all.len(), vf_core::KNOWN_MODELS.len() + 1);
             assert!(find(&ModelId(vf_core::DEFAULT_MODEL.into())).is_some());
         }
+
+        #[test]
+        fn catalog_entries_have_pinned_urls_and_sha256() {
+            let pinned = |url: &str| {
+                url.split("/resolve/").nth(1).and_then(|rest| rest.split('/').next()).is_some_and(|commit| {
+                    commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                })
+            };
+            for m in catalog() {
+                assert!(pinned(&m.url), "{} url not pinned: {}", m.id.0, m.url);
+                assert!(m.mirror.as_deref().is_none_or(pinned), "{} mirror not pinned", m.id.0);
+                assert!(m.sha256.len() == 64 && m.sha256.bytes().all(|b| b.is_ascii_hexdigit()), "{}", m.id.0);
+            }
+        }
     }
 }

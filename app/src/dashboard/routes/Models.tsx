@@ -1,6 +1,6 @@
 import { Download, FileUp, RotateCw, Trash2, X } from "lucide-react";
 import { commands, events } from "@/lib/bindings";
-import type { ModelRole, ModelRow_Serialize, ModelStatus } from "@/lib/bindings";
+import type { ModelFamily, ModelRole, ModelRow_Serialize, ModelStatus } from "@/lib/bindings";
 import { bytes, eta, percent, rate } from "@/lib/format";
 import { errorMessage, pickFile } from "@/lib/platform";
 import { Badge, Button, Empty, IconButton, PageHeader, Panel, Progress, useToast } from "@/dashboard/components/ui";
@@ -14,6 +14,16 @@ const roleLabels: Record<ModelRole, string> = {
   Multilingual: "Multilingual",
   Dictionary: "Dictionary",
   Aux: "Helper",
+};
+
+const familyLabels: Record<ModelFamily, string> = {
+  CohereTranscribe: "Cohere Transcribe",
+  Parakeet: "Parakeet",
+  Whisper: "Whisper",
+  Diarization: "Diarization",
+  Vad: "VAD",
+  Qwen3Asr: "Qwen3-ASR",
+  GigaAm: "GigaAM",
 };
 
 export function ModelsPage() {
@@ -103,7 +113,7 @@ function ModelItem({ row, run, patch, select }: { row: ModelRow_Serialize; run: 
             {selected && <Badge>In use</Badge>}
           </div>
           <p className="mt-1.5 font-mono text-xs text-muted">
-            {spec.family} · {bytes(spec.bytes)}
+            {familyLabels[spec.family]} · {bytes(spec.bytes)}
             {spec.languages.length > 0 && ` · ${spec.languages.join(", ")}`}
             {spec.vocabulary ? " · custom vocabulary" : ""}
           </p>
