@@ -190,3 +190,14 @@ Notes on U14:
 - The whole-meeting light is drawn from the transcript, so it stays thin without one.
 - With the window closed, a recording that stops by itself is announced only when the window opens again. The pill could say it.
 - The switch for project file names is left for U19.
+
+| Unit | Commit | Verdict | Evidence |
+|---|---|---|---|
+| M1 speech quality | merge: v2n-m1-speech | VERIFIED on CPU with Nano Q8; GPU speed and GPU memory errors NOT VERIFIED (`LAPTOP-CHECKS.md`) | Whispered windows empty 31 to 0 of 160. WER 11.0 to 6.1 and false sentence ends 36 to 12 per 1,000 words on 189 clips. Held-out taps with invented words: 174 of 750 for the model alone, 6 with the new rule. Learning never suggests an everyday word; typed snippets are not affected. Tables in `docs/v2/evidence/speech.md`. `scripts/check.sh` exit 0, `scripts/agent-e2e.sh` PASS. The merge has the same tree. |
+
+Notes on M1:
+- Takes under 28 s are decoded in one piece after release. A 10 to 28 s take leaves about 19 s of audio to decode, against 2 s before. From the 315 ms measured for 11 s on the RTX 3060, a 25 s take would need about 0.7 s. That is an estimate, above the 400 ms target. The laptop check decides; `whole: false` with 700 ms / 12 s is the fallback.
+- If it is too slow, another way is to decode at a pause while the user still holds the key, and reuse the result when nothing more was said. Not built.
+- Invented words still get through on 6 of 750 held-out taps and 3 of 750 clips with nobody speaking. A whisper of one short word can be lost.
+- The comparison with other models was cut short, so nothing here says Nano beats them.
+- U3's second decode without the gate is now redundant. It is still there and goes through the same invented-words check. Remove it with U15.
