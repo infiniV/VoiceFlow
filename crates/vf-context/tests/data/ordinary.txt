@@ -1,0 +1,181 @@
+# Nobody means a file here. Most lines hold words that are file or folder names in the fixture. None may change.
+Open the main page.
+Update the readme please.
+The index is wrong.
+The main page loads twice when I sign in.
+I updated the user and the status did not change.
+Can you check the layout on a small screen?
+The search box is too narrow on my phone.
+Make the button bigger and the light softer.
+The station list should be sorted by name.
+Show the moon phase next to the date.
+The tide chart flickers when the window is resized.
+We need a retry policy that gives up after five attempts.
+The rate limiter is too strict for the import job.
+Write the settings fields in the same order as the page.
+The settings panel should close when I press escape.
+Move the date picker to the left.
+The error boundary catches it, but the message is empty.
+Add a dropdown menu with three choices.
+Use local storage to remember the last tab.
+Use the station with the shortest distance.
+The API client should send the token in a header.
+Star chart and star charts are two different features.
+The health check returns 200 even when the queue is full.
+Start a worker for each region.
+The buffer pool is empty after a minute.
+Let me explain the write ahead log again.
+The schema has two tables too many.
+Clear the cache and try again.
+The query planner picks the wrong index.
+Parse the CSV before you store it.
+Run the migrations on the test database first.
+What is the plan for next week?
+Give me a status in the morning.
+The release notes are not finished.
+Getting started takes too long for new people.
+There are three open questions left.
+The architecture is simple, keep it that way.
+Rate limits apply per user, not per token.
+The color scale starts at zero.
+The date format in the export is American.
+Feature flags are off by default.
+I want to update user settings from the phone.
+Please update user names in the database.
+The time zone is wrong for Lisbon.
+The path to region mapping is one to many.
+Step two is to restart the server.
+Go to step 2 and press continue.
+The login page needs a link to the help page.
+The modal covers the toast.
+The toast provider wraps the whole app.
+Use polling only when the socket is closed.
+Use debounce on the search input.
+Keyboard shortcuts do not work in the modal.
+The HTTP client has no timeout.
+The TCP listener stops after an error.
+TLS is off in development.
+Sync the queue before you exit.
+The load balancer drops idle connections.
+Change the variables before you run it.
+The deployment failed twice today.
+Ingress is slow since Friday.
+The values are rounded to two digits.
+Never print secrets in the log.
+The pressure sensor reports nonsense below zero.
+The ring buffer holds 256 samples.
+Turn the radio off when the battery is low.
+The alarm receiver wakes the phone too early.
+The main activity leaks a listener.
+The content view is empty on the first start.
+The haptic engine is too strong.
+The harbor card shows the wrong time.
+The lagoon grid is off by one cell.
+The anchor slice is never cleared.
+The reef feed is down again.
+Take notes on the reef while you are there.
+The orbit map is mirrored.
+Fetch buoys every ten minutes.
+Clean readings are stored for a year.
+The CSV reader is slow with large files.
+Upload it to S3 when you are done.
+The models are too large for this laptop.
+Put the constants at the top.
+The theme should follow the system.
+Reset the form after it is sent.
+Build the docs before the release.
+Back up the database, then run the script.
+Bump the version before you tag it.
+Check links in the footer.
+Create stations for the new region.
+Add readings by hand if the feed is down.
+Seed data is only for development.
+The round trip takes 80 milliseconds.
+The router should redirect to the dashboard.
+The dashboard is the first thing people see.
+Sign in with your work account.
+The favicon is blurry.
+Robots should not crawl this.
+The handler returns before the write is done.
+Logging is too verbose in production.
+Auth fails for old accounts.
+The config is read once at start.
+The license allows this.
+Make a contribution to the project if you can.
+The change log is written by hand.
+Write a test for the empty list.
+Open a file, read a line, and close the file.
+Every file in the folder should have a header.
+The file is too large for the preview.
+Save the file and run the tests.
+Delete the old log files.
+The user can upload a file up to ten megabytes.
+Which file did you change?
+Split the file into two parts.
+The search file input ignores the filter.
+Open a new user file for each customer.
+Pick an audio file and press play.
+The main folder on the shared drive is full.
+Make a folder for the photos.
+The scripts are fine, the docs are not.
+The dot product of the two vectors is zero.
+Draw a dot on the map for each station.
+Connect the dots and you see the problem.
+The red dot means that it is recording.
+Dot the i and cross the t.
+Send it to the address on example.com.
+Our site is app.example.org now.
+We use Node.js on the server and Next.js for the site.
+The game runs on Three.js and a bit of WebGL.
+Version 2.1 fixes this, 2.0 does not.
+It is either yes slash no or a number.
+The client slash server split is old.
+Use and slash or if both can be true.
+Type slash clear to start again.
+Dates are written day slash month slash year.
+The ratio is 3/4 of the width.
+I read it 24/7 and still do not get it.
+Add tests for the user service.
+The user service is down.
+Does the user service know the time zone?
+Test the orbit map before you merge.
+Test clean readings against the old numbers.
+Run the release on Thursday.
+Release it when the check is green.
+Make the page and the index load faster.
+The index page is slow.
+Sort the main index by date.
+The page index starts at one.
+Then update the main status and the plan.
+The parser fails on empty input.
+Search first, then ask.
+In time, the app will do this by itself.
+The light is on, the window is open.
+The app crashed when I pressed the button.
+Give the button a label and a tooltip.
+The error is gone.
+The library is well tested.
+Go to the store and buy bread.
+Rust is fast, and Go is simple.
+The TS types are fine, the CSS is a mess.
+The JSON is not valid.
+Markdown is enough for the docs.
+Write the SQL by hand.
+The YAML has a tab in it.
+Can you rename language hold to second key?
+Look at the settings and tell me what is missing.
+There is a gap between the two cards.
+Use a hyphen, not an underscore.
+Put a dash between the two words.
+The underscore at the end is a typo.
+Remove the two dots after the name.
+The station detail page needs a map.
+Our harbor notes are in the shared drive.
+I need notes on the canal, the delta and the strait.
+The Docker compose setup is broken on my machine.
+The Docker image is two gigabytes.
+Make sure the make target exists.
+Cargo builds are slow today.
+The package lock keeps changing.
+The app shell loads, then nothing happens.
+Two people asked for the same thing, so do it for both.
