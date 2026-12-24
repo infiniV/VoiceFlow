@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Drive one headless VoiceFlow instance (cargo feature `e2e`) with nothing on the operator's screen or speakers.
 #
-#   scripts/vf-agent build                     cargo build -p voiceflow --features e2e (VF_AGENT_PROFILE, default dev)
+#   scripts/vf-agent build                     cargo build of the e2e app (VF_AGENT_PROFILE, default dev)
 #   scripts/vf-agent start [DATA]              new instance on DATA (default: a fresh /tmp/vf-agent.XXXXXX); prints DATA=
 #   scripts/vf-agent doctor [DATA]             read-only: is this instance ours, alive, headless and isolated?
 #   scripts/vf-agent call <cmd> ['<json>']     run a command in the instance, print {"ok":..} / {"err":..}
@@ -51,7 +51,8 @@ guard_default_dir() {
 }
 
 cmd_build() {
-  (cd "$ROOT" && cargo build -p voiceflow --profile "$PROFILE" --features e2e) || die "build failed"
+  # --workspace: the same library features as scripts/check.sh, so its build is reused.
+  (cd "$ROOT" && cargo build --workspace --bin voiceflow --profile "$PROFILE" --features voiceflow/e2e) || die "build failed"
   echo "BIN=$BIN"
 }
 
