@@ -515,13 +515,51 @@
     min-height: 28px;
     margin-top: 2px;
   }
-  .row .foot .acts {
+  .row .foot .acts:not(.on) {
     opacity: 0;
     transition: opacity var(--fast);
   }
-  .row:hover .foot .acts,
-  .row:focus-within .foot .acts {
+  .row:hover .foot .acts:not(.on),
+  .row:focus-within .foot .acts:not(.on) {
     opacity: 1;
+  }
+  .said {
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+  }
+  .clamp {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+  }
+  .fold {
+    margin-left: var(--s4);
+  }
+  /* A paragraph and the time it starts at. */
+  .paras {
+    display: grid;
+    gap: var(--s2);
+  }
+  .para {
+    display: grid;
+    grid-template-columns: 60px minmax(0, 1fr);
+    gap: 0 var(--s4);
+    align-items: start;
+    padding: 2px 10px;
+    margin-inline: -10px;
+    border-radius: 10px;
+  }
+  .para[aria-current] {
+    background: var(--select);
+  }
+  .para > .act {
+    justify-self: start;
+  }
+  .row .para {
+    grid-template-columns: 44px minmax(0, 1fr);
+    gap: 0 var(--s3);
   }
   .opt {
     display: grid;
@@ -547,14 +585,6 @@
   .opt .wide {
     grid-column: 1 / -1;
     padding: var(--s2) 0;
-  }
-  details.more {
-    margin-top: var(--s6);
-    border-top: 1px solid var(--rule);
-  }
-  details.more summary {
-    padding: var(--s4) 0;
-    font: var(--t-head);
   }
   .empty {
     display: grid;

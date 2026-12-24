@@ -63,9 +63,12 @@ rust_lane() {
     step "cargo test" cargo test --workspace # includes export_bindings
     if [ "$(uname -s)" = Linux ]; then
       # The agent test mode (scripts/vf-agent, scripts/agent-e2e.sh) lives behind `e2e`; lint and test it so it can't rot.
-      step "e2e clippy" cargo clippy -p voiceflow --features e2e --all-targets -- -D warnings
+      # Cargo picks library features per set of selected packages: `-p voiceflow` alone compiles tauri and about 80 other
+      # crates again. `--workspace` reuses what the steps above built.
+      step "e2e clippy" cargo clippy --workspace --features voiceflow/e2e --all-targets -- -D warnings
       # Re-runs export_bindings with e2e on, so the feature can't add commands to bindings.ts unnoticed.
-      step "e2e test" cargo test -p voiceflow -p vf-output --features voiceflow/e2e
+      # Only voiceflow and vf-output change with e2e; vf-llm and vf-platform are here so the libraries are reused (see above).
+      step "e2e test" cargo test -p voiceflow -p vf-output -p vf-llm -p vf-platform --features voiceflow/e2e
     fi
   fi
   step "bindings drift" bindings_drift
@@ -112,6 +115,9 @@ printf '\n######## rust lane\n'; cat "$logs/rust"
 total=$(awk -v a="$t0" -v b="$(now)" 'BEGIN{printf "%.1f", (b-a)/1000}')
 printf '\n== summary (%ss, %s)\n' "$total" "$([ $FAST = 1 ] && echo fast || echo full)"
 grep -h '^-- ' "$logs/rust" "$logs/frontend" || true
+# Libraries the e2e steps had to compile again: the package lists there no longer match `--workspace`.
+again=$(awk '/^== e2e /{on=1} on && /^ *(Compiling|Checking) / && !/\(/{n++} END{print n+0}' "$logs/rust")
+[ "$again" = 0 ] || printf 'note: the e2e steps compiled %s downloaded crates again; see the e2e steps in scripts/check.sh\n' "$again"
 if [ $rust_rc != 0 ] || [ $fe_rc != 0 ]; then
   printf '\ncheck.sh: FAILED (rust lane exit %s, frontend lane exit %s)\n' $rust_rc $fe_rc
   exit 1
