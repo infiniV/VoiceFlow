@@ -1,0 +1,149 @@
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use anyhow::anyhow;
+use arboard::Clipboard;
+use vf_core::Result;
+
+use crate::pipeline::ClipboardSink;
+use crate::restore::{Pending, Role};
+
+/// The OS clipboard through arboard (X11, macOS, Windows). No read receipt here, so the previous text comes back
+/// at the 1.5 s cap, and only if the clipboard still holds the transient text.
+pub(crate) struct ArboardClipboard {
+    state: Arc<Mutex<State>>,
+}
+
+struct State {
+    clipboard: Option<Clipboard>,
+    transient: Option<String>,
+    pending: Option<Pending<Option<String>>>,
+    generation: u64,
+}
+
+impl ArboardClipboard {
+    pub fn new() -> ArboardClipboard {
+        ArboardClipboard {
+            state: Arc::new(Mutex::new(State { clipboard: None, transient: None, pending: None, generation: 0 })),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl State {
+    fn clipboard(&mut self) -> Result<&mut Clipboard> {
+        if self.clipboard.is_none() {
+            self.clipboard = Some(Clipboard::new().map_err(|e| anyhow!("clipboard unavailable: {e}"))?);
+        }
+        Ok(self.clipboard.as_mut().expect("opened"))
+    }
+
+    fn write(&mut self, text: &str, sensitive: bool) -> Result<()> {
+        let cb = self.clipboard()?;
+        set_text(cb, text, sensitive)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn set_text(cb: &mut Clipboard, text: &str, sensitive: bool) -> Result<()> {
+    use arboard::{LinuxClipboardKind, SetExtLinux};
+    for (primary, kind) in [(false, LinuxClipboardKind::Clipboard), (true, LinuxClipboardKind::Primary)] {
+        let set = cb.set().clipboard(kind);
+        let set = if sensitive { set.exclude_from_history() } else { set };
+        let r = set.text(text);
+        if !primary {
+            r.map_err(|e| anyhow!("could not set the clipboard: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn set_text(cb: &mut Clipboard, text: &str, sensitive: bool) -> Result<()> {
+    use arboard::SetExtApple;
+    let set = cb.set();
+    let set = if sensitive { set.exclude_from_history() } else { set };
+    set.text(text).map_err(|e| anyhow!("could not set the clipboard: {e}"))
+}
+
+#[cfg(target_os = "windows")]
+fn set_text(cb: &mut Clipboard, text: &str, sensitive: bool) -> Result<()> {
+    use arboard::SetExtWindows;
+    let set = cb.set();
+    let set = if sensitive { set.exclude_from_history().exclude_from_cloud().exclude_from_monitoring() } else { set };
+    set.text(text).map_err(|e| anyhow!("could not set the clipboard: {e}"))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+fn set_text(cb: &mut Clipboard, text: &str, _sensitive: bool) -> Result<()> {
+    cb.set_text(text).map_err(|e| anyhow!("could not set the clipboard: {e}"))
+}
+
+impl ClipboardSink for ArboardClipboard {
+    fn set_transient(&self, text: &str, restore: bool) -> Result<()> {
+        let mut st = self.lock();
+        st.generation += 1;
+        st.pending = if restore {
+            let previous = match (st.pending.take(), st.transient.take()) {
+                (Some(p), Some(_)) => p.saved(Role::Clipboard).cloned().flatten(),
+                _ => st.clipboard()?.get_text().ok(),
+            };
+            Some(Pending::new(previous, None))
+        } else {
+            None
+        };
+        st.write(text, true)?;
+        st.transient = Some(text.to_owned());
+        Ok(())
+    }
+
+    fn arm(&self, chord_at: Instant) {
+        let mut st = self.lock();
+        let Some(p) = &mut st.pending else { return };
+        p.arm(chord_at);
+        let Some(deadline) = p.deadline() else { return };
+        let generation = st.generation;
+        let state = self.state.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(deadline.saturating_duration_since(Instant::now()) + Duration::from_millis(1));
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+            if st.generation != generation {
+                return;
+            }
+            let Some(due) = st.pending.as_mut().and_then(|p| p.take_due(Instant::now())) else { return };
+            st.pending = None;
+            let transient = st.transient.take();
+            let current = st.clipboard().ok().map(|cb| cb.get_text().ok());
+            if current != Some(transient) {
+                return;
+            }
+            match due {
+                [Some(Some(previous)), _] => {
+                    let _ = st.write(&previous, false);
+                }
+                _ => {
+                    if let Ok(cb) = st.clipboard() {
+                        let _ = cb.clear();
+                    }
+                }
+            }
+        });
+    }
+
+    fn disarm(&self) {
+        let mut st = self.lock();
+        st.pending = None;
+        st.transient = None;
+    }
+
+    fn copy(&self, text: &str) -> Result<()> {
+        let mut st = self.lock();
+        st.generation += 1;
+        st.pending = None;
+        st.transient = None;
+        st.write(text, false)
+    }
+}
