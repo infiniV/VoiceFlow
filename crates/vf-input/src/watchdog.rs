@@ -90,8 +90,26 @@ impl Watchdog {
     /// The system must have seen this very press as down first: one that never does can't see the key at all. The hold
     /// counts up to that last look, not to now, so a tap stays a tap however late the looks are.
     pub fn look(&mut self, a: Action, down: Option<bool>, now: Duration) -> Option<KeyEdge> {
-        let _ = (a, down, now, UP_FOR);
-        None
+        let p = self.held.get_mut(&a)?;
+        match (down, p.seen_down) {
+            (Some(true), _) => {
+                p.seen_down = Some(now);
+                p.up_since = None;
+                None
+            }
+            (Some(false), Some(seen)) => {
+                if now.saturating_sub(*p.up_since.get_or_insert(now)) < UP_FOR {
+                    return None;
+                }
+                let held = seen.saturating_sub(p.first);
+                self.held.remove(&a);
+                Some(KeyEdge::Up { action: a, held })
+            }
+            _ => {
+                p.up_since = None;
+                None
+            }
+        }
     }
 
     pub fn held(&self) -> Vec<Action> {
