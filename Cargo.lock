@@ -5933,6 +5933,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "vf-bench"
+version = "2.0.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "transcribe-cpp",
+ "vf-core",
+ "vf-stt",
+ "vf-text",
+]
+
+[[package]]
 name = "vf-core"
 version = "2.0.0"
 dependencies = [

@@ -3,6 +3,7 @@
 //! Pipeline order for the runtime: `rules::apply`, then `replace::apply(.., PostStt)`, then the LLM, then
 //! `replace::apply(.., PostLlm)`.
 
+mod everyday;
 pub mod learn;
 pub mod metrics;
 pub mod replace;

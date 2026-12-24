@@ -3,7 +3,8 @@
 mod download;
 pub mod protocol;
 mod supervisor;
-mod tc;
+#[doc(hidden)]
+pub mod tc;
 #[doc(hidden)]
 pub mod worker;
 

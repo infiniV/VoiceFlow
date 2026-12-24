@@ -152,6 +152,7 @@ A unit starts as soon as nothing it touches is in progress; the waves are the de
 ### U15. One speech worker
 - **User gets:** dictation stays fast during a meeting transcript. About half the memory. Model unloads after 15 idle minutes.
 - **Owns:** `vf-stt/{supervisor,protocol,worker}.rs`, `vf-meetings/jobs.rs`. No change to how speech is cut or decoded: that is M1.
+  Removes the second decode in `take/` that M1 made redundant.
 - **Check (devbox):** release to text during a file job stays within 300 ms of an idle one (1.6 to 2.9 s today); changing CPU/GPU changes
   the worker; the probes on `laptop/q-architecture` return text.
 

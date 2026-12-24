@@ -82,7 +82,7 @@ common() { # common KIND ROOT MAX_MB FILE LIBDIR
   check "$kind: has our licence" "$kind: no $doc/copyright with our licence" grep -qs 'MIT License' "$doc/copyright"
   local list=$doc/third-party-licenses.txt mark
   if [ -s "$list" ]; then
-    for mark in 'Jost' 'SIL OPEN FONT LICENSE' 'transcribe-cpp-sys' 'The ggml authors'; do
+    for mark in 'Jost' 'SIL OPEN FONT LICENSE' 'transcribe-cpp-sys' 'The ggml authors' 'SCOWL word lists'; do
       check "$kind: licences name $mark" "$kind: third-party-licenses.txt does not name $mark" grep -qF "$mark" "$list"
     done
   else

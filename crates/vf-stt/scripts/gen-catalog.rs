@@ -20,6 +20,7 @@ struct Entry {
 
 const MIRROR: &str = "https://hf-mirror.com";
 
+/// `vocabulary` and `word_timestamps` say what the runtime does with each family; `tests/catalog_runtime.rs` asks it.
 const ENTRIES: &[Entry] = &[
     Entry {
         id: "cohere-2-nano-q8",
@@ -29,7 +30,7 @@ const ENTRIES: &[Entry] = &[
         family: ModelFamily::CohereTranscribe,
         role: ModelRole::Default,
         vocabulary: false,
-        word_timestamps: false,
+        word_timestamps: true,
         gpu_recommended: false,
     },
     Entry {
@@ -40,7 +41,7 @@ const ENTRIES: &[Entry] = &[
         family: ModelFamily::CohereTranscribe,
         role: ModelRole::LowRam,
         vocabulary: false,
-        word_timestamps: false,
+        word_timestamps: true,
         gpu_recommended: false,
     },
     Entry {
@@ -73,7 +74,7 @@ const ENTRIES: &[Entry] = &[
         family: ModelFamily::CohereTranscribe,
         role: ModelRole::Accurate,
         vocabulary: false,
-        word_timestamps: false,
+        word_timestamps: true,
         gpu_recommended: true,
     },
     Entry {
@@ -83,8 +84,8 @@ const ENTRIES: &[Entry] = &[
         file: "whisper-large-v3-turbo-Q4_K_M.gguf",
         family: ModelFamily::Whisper,
         role: ModelRole::Multilingual,
-        vocabulary: false,
-        word_timestamps: true,
+        vocabulary: true,
+        word_timestamps: false,
         gpu_recommended: false,
     },
     Entry {

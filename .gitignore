@@ -14,5 +14,6 @@ app/dist/
 .idea/
 .vscode/
 app/src-tauri/transcribe-libs/
+__pycache__/
 dist-release/
 app/src-tauri/third-party-licenses.txt
