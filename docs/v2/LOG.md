@@ -69,3 +69,15 @@ Picked by one worker from Handy's live issues and Discussions (spec: `/data/voic
 | F10 real "type it out" + trailing space | de38c3d | VERIFIED | Per-call XKB keymap golden ("héllo 東京 ✓" compiles under xkbcli); fallback to paste on error; no keystrokes were sent. |
 
 Merge notes: every conflict was additive (Settings fields, `Action` variants, command lists, fixtures); `Action::ALL` became 6 entries; bindings regenerated.
+
+## Live session with the operator (19:00–19:40) and the agent test mode
+
+| Item | SHA | Verdict | Evidence |
+|---|---|---|---|
+| Headless agent test mode + `verify-voiceflow` skill | 5f800fd (merged) | VERIFIED | `scripts/agent-e2e.sh` passed 6 runs in a row with nothing on screen (private broadway display and D-Bus, file sink, file-backed mic/loopback), 11 predicates each, release-to-paste 152 ms. Skill proof run evidence kept at `/tmp/voiceflow-verify/`. `InjectMethod::FileSink` added (e2e builds only); CONTRACTS updated. |
+| Mic test dead after picking a device | 8641565 | VERIFIED live by the operator | Reopening the mic dropped the running test stream; a running test now moves to the new device. |
+| Dashboard too small on large windows | 1f18ec5 | VERIFIED live | Opens at 115% with Ctrl +/-/0 zoom. |
+| Heading font | 9e773c3 | operator choice | Jost (the logo's Futura-style face) replaces Newsreader. |
+| Hyprland bind snippet ran `voiceflow` from PATH | 8946a77 | VERIFIED (golden) | Now uses the portal shortcut `io.github.infiniv.VoiceFlow:hold`, press + release. |
+
+Operator-reported, open at 19:40 (each must land with a check: test, lint, golden or a verify-voiceflow known-failure entry): the pill doesn't show on the first press after ~30 s idle (overlay destroyed and rebuilt); start/stop cues indistinct; onboarding skipped with no model ready; "1 words"; v1 import keeps punctuation-only rows; the onboarding hotkey test passes on any in-window keypress and never shows the bind; hotkey row stays "degraded" after the bind exists; snippet box wraps mid-command; duplicate transcribe job with auto-transcribe on; no visible "running on GPU/CPU"; a modifier-only hold acts as a toggle on Hyprland.
