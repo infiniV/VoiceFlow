@@ -104,7 +104,7 @@ const mayDelete = new Set([
   "app/src-tauri/src/transcribe_cli.rs",
 ]);
 for (const f of files.filter((f) => /^(crates\/[^/]+|app\/src-tauri)\/src\/.*\.rs$/.test(f))) {
-  const [runtime] = read(f).split(/^#\[cfg\(test\)\]\r?\n(?=mod |#\[)/m);
+  const [runtime] = read(f).split(/^#\[cfg\((?:test|all\(test, .*\))\)\]\r?\n(?=mod |#\[)/m);
   runtime.split("\n").forEach((line, i) => {
     if (/^\s*\/\//.test(line)) return;
     if (f !== "crates/vf-core/src/profile.rs" && names.test(line)) fail("profile-names", `${f}:${i + 1}: ask vf_core::Profile: ${line.trim()}`);
