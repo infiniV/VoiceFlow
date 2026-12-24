@@ -12,7 +12,7 @@ const LOAD_TIMEOUT: Duration = Duration::from_secs(180);
 const FINISH_TIMEOUT: Duration = Duration::from_secs(120);
 const UNLOAD_GRACE: Duration = Duration::from_secs(1);
 
-/// Spawns `exe stt-worker`, restarts it on crash, and restarts it CPU-only after a GPU fault.
+/// Spawns `exe stt-worker` and restarts it on crash. A GPU fault costs one take on the CPU; the next tries the GPU.
 pub struct Supervisor {
     exe: PathBuf,
     partials: broadcast::Sender<(SessionId, String)>,
@@ -24,14 +24,21 @@ struct Worker {
     child: Child,
     stdin: ChildStdin,
     replies: mpsc::UnboundedReceiver<Response>,
+    /// The take this process was given. A worker that replaced another one starts without it.
+    holds: Option<SessionId>,
 }
 
 #[derive(Default)]
 struct State {
     worker: Option<Worker>,
     model: Option<(ModelSpec, PathBuf, ComputePref)>,
+    /// Until the next `load`: the GPU hung, or it crashed before it ever loaded this model.
     cpu_only: bool,
+    /// For one take: the GPU failed, most often because another program holds its memory.
+    cpu_once: bool,
     backend_gpu: bool,
+    /// The GPU has loaded this model before, so a crash is worth another try.
+    gpu_worked: bool,
     session: Option<(SessionId, SttOptions, Vec<f32>)>,
     spawns: u32,
     loads: u32,
@@ -106,7 +113,7 @@ impl Supervisor {
                 }
             }
         });
-        Ok(Worker { child, stdin, replies })
+        Ok(Worker { child, stdin, replies, holds: None })
     }
 
     async fn ensure(&self, st: &mut State) -> std::result::Result<(), Failure> {
@@ -116,8 +123,8 @@ impl Supervisor {
             return Ok(());
         }
         if st.worker.take().is_some() && st.backend_gpu {
-            log::warn!("stt worker died on the GPU; restarting CPU-only");
-            st.cpu_only = true;
+            log::warn!("stt worker died on the GPU; this take runs on the CPU");
+            st.cpu_once = true;
         }
         st.worker = Some(self.spawn().map_err(Failure::Fatal)?);
         st.spawns += 1;
@@ -125,12 +132,33 @@ impl Supervisor {
             st.loads += 1;
         }
         let Some((spec, path, compute)) = st.model.clone() else { return Ok(()) };
-        let compute = if st.cpu_only { ComputePref::Cpu } else { compute };
+        let compute = if st.cpu_only || st.cpu_once { ComputePref::Cpu } else { compute };
         let info = self.call(st, &Request::Load { spec, path, compute }, LOAD_TIMEOUT, None).await?;
         let Response::Loaded(info) = info else { return Err(Failure::Fatal(anyhow!("unexpected reply to Load"))) };
         st.backend_gpu = info.backend != "cpu";
+        st.gpu_worked |= st.backend_gpu;
         self.set_info(Some(info));
         Ok(())
+    }
+
+    /// Before a new take: leaves the CPU that a GPU fault forced on the last one.
+    async fn retry_gpu(&self, st: &mut State) {
+        if std::mem::take(&mut st.cpu_once) && st.worker.is_some() {
+            log::info!("stt: trying the GPU again");
+            self.kill(st).await;
+            st.loads += 1;
+        }
+    }
+
+    /// `ensure`, falling back to the CPU when the GPU fails to load the model.
+    async fn ensure_or_cpu(&self, st: &mut State) -> std::result::Result<(), Failure> {
+        match self.ensure(st).await {
+            Err(Failure::Retry(e)) => {
+                log::warn!("stt worker did not start ({e}); trying once more");
+                self.ensure(st).await
+            }
+            r => r,
+        }
     }
 
     async fn send(st: &mut State, req: &Request) -> std::result::Result<(), Failure> {
@@ -167,8 +195,8 @@ impl Supervisor {
                 }
                 Ok(Some(Response::Error { message, gpu_fault })) => {
                     if gpu_fault {
-                        log::warn!("stt worker GPU fault: {message}; restarting CPU-only");
-                        st.cpu_only = true;
+                        log::warn!("stt worker GPU fault: {message}; this take runs on the CPU");
+                        st.cpu_once = true;
                         st.backend_gpu = false;
                         self.kill(st).await;
                         return Err(Failure::Retry(anyhow!(message)));
@@ -178,6 +206,14 @@ impl Supervisor {
                 Ok(Some(r)) => return Ok(r),
                 Ok(None) => {
                     let _ = w.child.wait().await;
+                    if matches!(req, Request::Load { compute, .. } if *compute != ComputePref::Cpu) {
+                        log::warn!("stt worker died while loading the model on the GPU");
+                        if st.gpu_worked {
+                            st.cpu_once = true;
+                        } else {
+                            st.cpu_only = true;
+                        }
+                    }
                     return Err(Failure::Retry(anyhow!("stt worker exited")));
                 }
                 Err(_) => {
@@ -229,11 +265,19 @@ impl Supervisor {
         if sid != s {
             return Err(Failure::Fatal(anyhow!("no session {}", s.0)));
         }
-        Self::send(st, &Request::Begin { s, opts }).await?;
+        Self::begin_on(st, s, opts).await?;
         for chunk in pcm.chunks(16_000 * 10) {
             Self::send(st, &Request::Push { s, pcm: chunk.to_vec() }).await?;
         }
         self.finish_reply(st, s).await
+    }
+
+    async fn begin_on(st: &mut State, s: SessionId, opts: SttOptions) -> std::result::Result<(), Failure> {
+        Self::send(st, &Request::Begin { s, opts }).await?;
+        if let Some(w) = st.worker.as_mut() {
+            w.holds = Some(s);
+        }
+        Ok(())
     }
 
     async fn finish_reply(&self, st: &mut State, s: SessionId) -> std::result::Result<SttResult, Failure> {
@@ -255,22 +299,16 @@ impl SpeechEngine for Supervisor {
     async fn load(&self, spec: &ModelSpec, path: &Path, compute: ComputePref) -> Result<EngineInfo> {
         let mut st = self.state.lock().await;
         st.model = Some((spec.clone(), path.to_path_buf(), compute));
-        st.cpu_only = compute == ComputePref::Cpu;
+        (st.cpu_only, st.cpu_once) = (compute == ComputePref::Cpu, false);
+        (st.backend_gpu, st.gpu_worked) = (false, false);
         self.set_info(None);
         self.kill(&mut st).await;
         st.loads += 1;
-        let mut last = None;
-        for _ in 0..2 {
-            match self.ensure(&mut st).await {
-                Ok(()) => return self.info().context("worker loaded no model"),
-                Err(Failure::Retry(e)) => last = Some(e),
-                Err(Failure::Fatal(e)) => {
-                    self.kill(&mut st).await;
-                    return Err(e);
-                }
-            }
+        if let Err(f) = self.ensure_or_cpu(&mut st).await {
+            self.kill(&mut st).await;
+            return Err(into_err(f));
         }
-        Err(last.unwrap_or_else(|| anyhow!("load failed")))
+        self.info().context("worker loaded no model")
     }
 
     async fn begin(&self, s: SessionId, opts: SttOptions) -> Result<()> {
@@ -279,7 +317,8 @@ impl SpeechEngine for Supervisor {
             bail!("no model loaded");
         }
         st.session = Some((s, opts.clone(), Vec::new()));
-        if self.ensure(&mut st).await.is_ok() && Self::send(&mut st, &Request::Begin { s, opts }).await.is_err() {
+        self.retry_gpu(&mut st).await;
+        if self.ensure_or_cpu(&mut st).await.is_ok() && Self::begin_on(&mut st, s, opts).await.is_err() {
             self.kill(&mut st).await;
         }
         Ok(())
@@ -291,7 +330,8 @@ impl SpeechEngine for Supervisor {
             Some((sid, _, buf)) if *sid == s => buf.extend_from_slice(&pcm16k),
             _ => bail!("no session {}", s.0),
         }
-        if st.worker.is_some() && Self::send(&mut st, &Request::Push { s, pcm: pcm16k }).await.is_err() {
+        let held = st.worker.as_ref().is_some_and(|w| w.holds == Some(s));
+        if held && Self::send(&mut st, &Request::Push { s, pcm: pcm16k }).await.is_err() {
             self.kill(&mut st).await;
         }
         Ok(())
@@ -300,10 +340,10 @@ impl SpeechEngine for Supervisor {
     async fn finish(&self, s: SessionId) -> Result<SttResult> {
         let released = Instant::now();
         let mut st = self.state.lock().await;
-        let first = if st.worker.is_some() {
+        let first = if st.worker.as_ref().is_some_and(|w| w.holds == Some(s)) {
             self.finish_reply(&mut st, s).await
         } else {
-            Err(Failure::Retry(anyhow!("stt worker not running")))
+            Err(Failure::Retry(anyhow!("the stt worker does not hold this take")))
         };
         let r = match first {
             Err(Failure::Retry(e)) => {
@@ -338,6 +378,9 @@ impl SpeechEngine for Supervisor {
         let mut st = self.state.lock().await;
         if st.model.is_none() {
             bail!("no model loaded");
+        }
+        if st.session.is_none() {
+            self.retry_gpu(&mut st).await;
         }
         let req = Request::File { wav: wav.to_path_buf(), ch, opts };
         let mut last = None;
