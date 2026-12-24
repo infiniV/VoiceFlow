@@ -8,7 +8,7 @@ import { settingsFixture } from "@/mock/fixtures";
 import { fields, matches, rows } from "@/dashboard/routes/settingsFields";
 import type { RowId } from "@/dashboard/routes/settingsFields";
 import { keyFromEvent, normalizeChord } from "@/dashboard/components/ChordInput";
-import { pickModel } from "@/dashboard/routes/settings/Rewrite";
+import { pickModel } from "@/dashboard/routes/settings/pickModel";
 
 function leafPaths(obj: Record<string, unknown>, prefix = ""): string[] {
   return Object.entries(obj).flatMap(([k, v]) => {
@@ -226,7 +226,7 @@ describe("the talk key", () => {
 
   it("says when the desktop does not pass the key on", async () => {
     const { row } = await open();
-    expect(await row("talk").findByText(/not connected yet/)).toBeInTheDocument();
+    expect(await row("talk").findByText(/needs one change/)).toBeInTheDocument();
     expect(row("talk").getByRole("link", { name: "See how" })).toHaveAttribute("href", "/settings/computer");
   });
 });

@@ -30,7 +30,7 @@ export function settingsFixture(): Settings_Serialize {
       method: "Auto",
     },
     audio: { input: null, cues: true },
-    stt: { model: "parakeet-tdt-0.6b-v3", language: "Auto", compute: "Auto", alt_language: { Code: "en" }, unload_after: "Min15" },
+    stt: { model: "cohere-2-nano-q8", language: "Auto", compute: "Auto", alt_language: { Code: "en" }, unload_after: "Min15" },
     text: {
       fillers: true,
       spoken_punctuation: false,
@@ -208,30 +208,39 @@ const spec = (
   bytes: bytesSize,
   sha256: "0".repeat(64),
   languages,
-  vocabulary: family !== "Parakeet",
+  vocabulary: false,
   word_timestamps: true,
   role,
   gpu_recommended: false,
   ...extra,
 });
 
+const COHERE = ["en", "fr", "de", "it", "es", "pt", "el", "nl", "pl", "zh", "ja", "ko", "vi", "ar"];
+const PARAKEET = ["bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "ru", "sk", "sl", "es", "sv", "uk"];
+const QWEN = ["zh", "en", "yue", "ar", "de", "fr", "es", "pt", "id", "it", "ko", "ru", "th", "vi", "ja", "tr", "hi", "ms", "nl", "sv", "da", "fi", "pl", "cs", "fil", "fa", "el", "ro", "hu", "mk"];
+const WHISPER = [...PARAKEET, ...COHERE, "cy", "gl", "hi", "id", "is", "ka", "sw", "ta", "th", "tr", "ur"];
+
+/** Names, sizes and roles from crates/vf-stt/catalog.json. The states are made up. */
 export function modelsFixture(): ModelRow_Serialize[] {
+  const missing = { status: "Missing" as const, selected: false };
   return [
-    { spec: spec("parakeet-tdt-0.6b-v3", "Parakeet TDT 0.6B v3", "Parakeet", 640_000_000, "Default", ["en", "de", "fr", "es", "+21"]), status: "Ready", selected: true },
-    { spec: spec("whisper-base-en", "Whisper Base (English)", "Whisper", 148_000_000, "LowRam", ["en"]), status: "Missing", selected: false },
-    { spec: spec("whisper-large-v3-turbo", "Whisper Large v3 Turbo", "Whisper", 1_620_000_000, "Multilingual", ["99 languages"], { gpu_recommended: true }), status: { Downloading: { done: 712_000_000, total: 1_620_000_000, bps: 18_400_000 } }, selected: false },
-    { spec: spec("cohere-transcribe-2b", "Cohere Transcribe 2B", "CohereTranscribe", 2_100_000_000, "Accurate", ["en", "+13"], { gpu_recommended: true }), status: "Missing", selected: false },
-    { spec: spec("qwen3-asr-0.6b-q8", "Qwen3-ASR 0.6B", "Qwen3Asr", 850_000_000, "Multilingual", ["zh", "en", "+28"]), status: "Missing", selected: false },
-    { spec: spec("whisper-small", "Whisper Small", "Whisper", 488_000_000, "Dictionary", ["99 languages"]), status: { Failed: { error: "checksum mismatch" } }, selected: false },
-    { spec: spec("silero-vad-5", "Silero VAD 5", "Vad", 2_300_000, "Aux", []), status: "Ready", selected: false },
+    { spec: spec("cohere-2-nano-q8", "Cohere Transcribe 2 Nano", "CohereTranscribe", 527_797_280, "Default", COHERE), status: "Ready", selected: true },
+    { spec: spec("cohere-2-nano-q4", "Cohere Transcribe 2 Nano (small)", "CohereTranscribe", 334_728_224, "LowRam", COHERE), ...missing },
+    { spec: spec("parakeet-v3-q8", "Parakeet TDT 0.6B v3", "Parakeet", 739_508_576, "Dictionary", PARAKEET, { vocabulary: true }), status: "Ready", selected: false },
+    { spec: spec("parakeet-110m-q8", "Parakeet TDT-CTC 110M", "Parakeet", 135_373_280, "LowEnd", ["en"], { vocabulary: true }), ...missing },
+    { spec: spec("cohere-2-q4", "Cohere Transcribe 2", "CohereTranscribe", 1_404_711_296, "Accurate", COHERE, { gpu_recommended: true }), status: { Downloading: { done: 604_000_000, total: 1_404_711_296, bps: 18_400_000 } }, selected: false },
+    { spec: spec("whisper-turbo-q4", "Whisper large-v3-turbo", "Whisper", 536_069_696, "Multilingual", [...new Set(WHISPER)]), ...missing },
+    { spec: spec("qwen3-asr-0.6b-q8", "Qwen3-ASR 0.6B", "Qwen3Asr", 850_423_456, "Multilingual", QWEN, { vocabulary: true }), status: { Failed: { error: "the file did not match its checksum" } }, selected: false },
+    { spec: spec("gigaam-v4-q8", "GigaAM v4 (Russian)", "GigaAm", 255_076_352, "Multilingual", ["ru", "en"]), ...missing },
   ];
 }
 
+/** The presets of vf-llm. Ollama and OpenAI name no default model there, so the page has to find one. */
 export function providersFixture(): ProviderRow_Serialize[] {
   return [
-    { provider: { id: "ollama", kind: "OpenAiCompatible", name: "Ollama (local)", base_url: "http://127.0.0.1:11434/v1", default_model: "qwen3:4b" }, has_key: false, preset: true },
-    { provider: { id: "openai", kind: "OpenAiCompatible", name: "OpenAI", base_url: "https://api.openai.com/v1", default_model: "gpt-5-mini" }, has_key: true, preset: true },
-    { provider: { id: "anthropic", kind: "Anthropic", name: "Anthropic", base_url: "https://api.anthropic.com", default_model: null }, has_key: false, preset: true },
+    { provider: { id: "ollama", kind: "OpenAiCompatible", name: "Ollama", base_url: "http://localhost:11434/v1", default_model: null }, has_key: false, preset: true },
+    { provider: { id: "openai", kind: "OpenAiCompatible", name: "OpenAI", base_url: "https://api.openai.com/v1", default_model: null }, has_key: true, preset: true },
+    { provider: { id: "anthropic", kind: "Anthropic", name: "Anthropic", base_url: "https://api.anthropic.com/v1", default_model: "claude-haiku-5-5" }, has_key: false, preset: true },
   ];
 }
 
@@ -313,15 +322,16 @@ export function capabilitiesFixture(): CapabilityReport_Serialize {
       inject: ["VirtualKeyboard", "WtypeBin"],
       clipboard: ["DataControl"],
       overlay: "LayerShell",
-      tray: true,
+      tray: false,
       loopback: true,
     },
+    // What crates/vf-platform/src/report.rs says on Hyprland, on a computer without a tray.
     rows: [
       {
         capability: "hotkey",
         method: "Portal",
         state: "Degraded",
-        why: "Hyprland lets the user, not the app, bind the key: add these lines to the Hyprland config",
+        why: "On Hyprland you connect the key yourself. Add these lines to your Hyprland settings file.",
         fix: {
           Snippet: {
             label: "Add to ~/.config/hypr/bindings.lua",
@@ -329,37 +339,17 @@ export function capabilitiesFixture(): CapabilityReport_Serialize {
           },
         },
       },
-      { capability: "Paste", method: "VirtualKeyboard", state: "Ok", why: "Hyprland supports zwp_virtual_keyboard_v1.", fix: null },
-      { capability: "Clipboard", method: "DataControl", state: "Ok", why: "wlr-data-control is available.", fix: null },
+      { capability: "paste", method: "VirtualKeyboard", state: "Ok", why: "Works.", fix: null },
+      { capability: "clipboard", method: "DataControl", state: "Ok", why: "Works.", fix: null },
+      { capability: "overlay", method: "LayerShell", state: "Ok", why: "Works. It stays on top and never takes your clicks or typing.", fix: null },
       {
-        capability: "Overlay",
-        method: "LayerShell",
-        state: "Degraded",
-        why: "Layer shell works, but click-through needs a window rule on Hyprland.",
-        fix: { Snippet: { label: "Add to hyprland.conf", text: "windowrule = nofocus, class:^(voiceflow-overlay)$\nwindowrule = pin, class:^(voiceflow-overlay)$" } },
-      },
-      {
-        capability: "Uinput fallback",
+        capability: "tray",
         method: null,
         state: "Missing",
-        why: "/dev/uinput is not writable, so the last-resort typing path is off.",
-        fix: { Command: { label: "Grant uinput access", cmd: "sudo usermod -aG input $USER && echo 'KERNEL==\"uinput\", GROUP=\"input\", MODE=\"0660\"' | sudo tee /etc/udev/rules.d/80-uinput.rules", needs_root: true } },
+        why: "This desktop shows no tray, so there is no VoiceFlow icon in it.",
+        fix: { Snippet: { label: "If you use waybar, add its tray", text: '"modules-right": ["tray"]' } },
       },
-      { capability: "System audio", method: "PipeWire", state: "Ok", why: "Monitor sources found for Meeting Mode.", fix: null },
-      {
-        capability: "Cleanup",
-        method: null,
-        state: "Missing",
-        why: "No LLM provider has a key yet, so AI cleanup is off.",
-        fix: { OpenSettings: { label: "Add a provider", pane: "providers" } },
-      },
-      {
-        capability: "Autostart",
-        method: null,
-        state: "Degraded",
-        why: "The XDG autostart entry is missing.",
-        fix: { Link: { label: "How autostart works", url: "https://github.com/infiniV/VoiceFlow/wiki/Autostart" } },
-      },
+      { capability: "loopback", method: null, state: "Ok", why: "Works. Meetings can record what the computer plays.", fix: null },
     ],
   };
 }

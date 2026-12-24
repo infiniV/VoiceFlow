@@ -548,14 +548,6 @@
     grid-column: 1 / -1;
     padding: var(--s2) 0;
   }
-  details.more {
-    margin-top: var(--s6);
-    border-top: 1px solid var(--rule);
-  }
-  details.more summary {
-    padding: var(--s4) 0;
-    font: var(--t-head);
-  }
   .empty {
     display: grid;
     gap: var(--s3);
@@ -572,6 +564,27 @@
   }
   .note.bad {
     border-top-color: var(--alert);
+  }
+  /* Settings: groups of rows, and a last group that starts folded. */
+  .group {
+    margin-top: var(--s6);
+  }
+  .group > h2 {
+    margin-bottom: var(--s2);
+  }
+  .folded {
+    margin-top: var(--s6);
+    border-top: 1px solid var(--rule);
+  }
+  .folded > summary {
+    width: fit-content;
+    padding: var(--s4) var(--s2) var(--s4) 0;
+    font: var(--t-head);
+  }
+  .strip {
+    display: block;
+    width: 100%;
+    height: 56px;
   }
   .clock {
     font: 500 64px/1 var(--font);

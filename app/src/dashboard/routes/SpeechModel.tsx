@@ -1,46 +1,51 @@
+import { useState } from "react";
 import { Link } from "react-router";
 import { commands, events } from "@/lib/bindings";
-import type { ModelFamily, ModelRole, ModelRow_Serialize, ModelStatus } from "@/lib/bindings";
-import { bytes, engineLabel, eta, percent, rate } from "@/lib/format";
+import type { ModelRole, ModelRow_Serialize, ModelStatus } from "@/lib/bindings";
+import { bytes, engineLabel, eta, percent, plural } from "@/lib/format";
 import { errorMessage, pickFile } from "@/lib/platform";
-import { Action, Button, Empty, Progress, useToast } from "@/dashboard/components/ui";
+import { Action, Button, Progress, useToast } from "@/dashboard/components/ui";
 import { useEvent, useLoad } from "@/dashboard/hooks";
+import { languageName } from "@/dashboard/routes/settings/Languages";
 
-const roleLabels: Record<ModelRole, string> = {
+/** The four most people choose from, in this order: the first model of each kind in the catalog. */
+const SUGGESTED: Partial<Record<ModelRole, string>> = {
   Default: "Recommended",
-  LowRam: "For little memory",
-  LowEnd: "For slower computers",
+  LowRam: "Smaller",
   Accurate: "Most accurate",
   Multilingual: "Most languages",
-  Dictionary: "Knows your words",
-  Aux: "Helper",
+};
+const HINT: Partial<Record<ModelRole, string>> = {
+  LowRam: "For computers with little memory.",
+  LowEnd: "For slow computers.",
 };
 
-const familyLabels: Record<ModelFamily, string> = {
-  CohereTranscribe: "Cohere Transcribe",
-  Parakeet: "Parakeet",
-  Whisper: "Whisper",
-  Diarization: "Diarization",
-  Vad: "VAD",
-  Qwen3Asr: "Qwen3-ASR",
-  GigaAm: "GigaAM",
-};
+type Listed = { row: ModelRow_Serialize; title: string };
 
-export function ModelsPage() {
+function split(all: ModelRow_Serialize[]): { first: Listed[]; rest: Listed[] } {
+  const speech = all.filter((r) => r.spec.family !== "Vad" && r.spec.family !== "Diarization");
+  const first = Object.entries(SUGGESTED).flatMap(([role, title]) => {
+    const row = speech.find((r) => r.spec.role === role);
+    return row ? [{ row, title }] : [];
+  });
+  const others = speech.filter((r) => !first.some((f) => f.row === r)).map((row) => ({ row, title: row.spec.name }));
+  return { first: [...others.filter((o) => o.row.selected), ...first], rest: others.filter((o) => !o.row.selected) };
+}
+
+function about({ row: { spec }, title }: Listed): string {
+  const [one] = spec.languages;
+  const known = spec.languages.length === 0 ? "" : spec.languages.length === 1 ? `Only ${languageName(one) ?? one}.` : `${plural(spec.languages.length, "language")}.`;
+  return [title !== spec.name && `${spec.name}.`, HINT[spec.role], known, spec.gpu_recommended && "Slow without a graphics card.", spec.vocabulary && "Listens for your own words.", `${bytes(spec.bytes)}.`].filter(Boolean).join(" ");
+}
+
+export function SpeechModelPage() {
   const toast = useToast();
   const { data, error, setData } = useLoad(() => commands.listModels());
   const engine = useLoad(() => commands.engineInfo());
-  const rows = data ?? [];
 
-  const patch = (id: string, fn: (row: ModelRow_Serialize) => ModelRow_Serialize) =>
-    setData((list) => (list ?? []).map((r) => (r.spec.id === id ? fn(r) : r)));
-  const select = (id: string) => {
-    setData((list) => (list ?? []).map((r) => ({ ...r, selected: r.spec.id === id })));
-    void engine.reload();
-  };
-
+  const setStatus = (id: string, status: ModelStatus) => setData((list) => list?.map((r) => (r.spec.id === id ? { ...r, status } : r)));
   useEvent(events.modelEvent, ({ id, status }) => {
-    patch(id, (r) => ({ ...r, status }));
+    setStatus(id, status);
     void engine.reload();
   });
 
@@ -52,93 +57,138 @@ export function ModelsPage() {
       toast.push(errorMessage(e), { tone: "error" });
     }
   };
-
-  const importFile = async () => {
-    const path = await pickFile("Import model", ["gguf", "bin"]);
-    if (!path) return;
-    await run(
-      () => commands.importModelFile(path).then((row) => setData((list) => [...(list ?? []), row])),
-      () => toast.push(`Imported ${path.split("/").pop()}`),
-    );
+  const on: Actions = {
+    download: (id) => run(() => commands.downloadModel(id)),
+    stop: (id) => run(() => commands.cancelDownload(id), () => setStatus(id, "Missing")),
+    remove: (id) => run(() => commands.deleteModel(id), () => setStatus(id, "Missing")),
+    use: (id) =>
+      run(
+        () => commands.selectModel(id),
+        () => {
+          setData((list) => list?.map((r) => ({ ...r, selected: r.spec.id === id })));
+          void engine.reload();
+        },
+      ),
   };
 
-  const speech = rows.filter((r) => r.spec.family !== "Vad" && r.spec.family !== "Diarization");
-  const helpers = rows.filter((r) => r.spec.family === "Vad" || r.spec.family === "Diarization");
+  const importFile = async () => {
+    const path = await pickFile("Use a model file", ["gguf", "bin"]);
+    if (!path) return;
+    await run(async () => {
+      const row = await commands.importModelFile(path);
+      setData((list) => [...(list ?? []), row]);
+      toast.push(`Added ${row.spec.name}`);
+    });
+  };
 
+  const { first, rest } = split(data ?? []);
   return (
     <>
       <p className="small">
         <Link to="/settings">Settings</Link>
       </p>
-      <div className="head mt-2 mb-2">
-        <h1>Speech model</h1>
-        <Button onClick={() => void importFile()}>Use a model file</Button>
-      </div>
-      <p className="soft">Models run on this computer. Download one once and it works offline.</p>
-      <p className="mt-2 mb-8" data-testid="engine-backend">
-        {engine.data ? `${rows.find((r) => r.spec.id === engine.data?.model)?.spec.name ?? engine.data.model}: ` : ""}
-        {engineLabel(engine.data)}
-      </p>
-      {error && <p role="alert" className="alert mb-4">{error}</p>}
-      {data && rows.length === 0 && <Empty title="No models to choose from.">Use a model file to get started.</Empty>}
-      {speech.length > 0 && <ModelGroup title="For writing down speech" rows={speech} run={run} patch={patch} select={select} />}
-      {helpers.length > 0 && <ModelGroup title="Helpers" rows={helpers} run={run} patch={patch} select={select} />}
+      <h1 className="mt-2 mb-2">Speech model</h1>
+      <p className="soft">Models run on this computer. Your voice is never uploaded.</p>
+      {error && <p role="alert" className="alert mt-4">{error}</p>}
+      {data && (
+        <>
+          <Models label="Suggested models" list={first} on={on} engine={engineLabel(engine.data)} />
+          <details className="folded">
+            <summary>Every model</summary>
+            <Models label="Every model" list={rest} on={on} />
+            <div className="acts mt-5">
+              <Button onClick={() => void importFile()}>Use a model file…</Button>
+              <span className="small soft">A GGUF or whisper.cpp file you already have.</span>
+            </div>
+          </details>
+        </>
+      )}
     </>
   );
 }
 
-type Run = (fn: () => Promise<unknown>, after?: () => void) => Promise<void>;
-type Patch = (id: string, fn: (row: ModelRow_Serialize) => ModelRow_Serialize) => void;
+type Actions = Record<"download" | "stop" | "remove" | "use", (id: string) => Promise<void>>;
 
-function ModelGroup({ title, rows, run, patch, select }: { title: string; rows: ModelRow_Serialize[]; run: Run; patch: Patch; select: (id: string) => void }) {
+function Models({ label, list, on, engine }: { label: string; list: Listed[]; on: Actions; engine?: string }) {
   return (
-    <section className="mb-10">
-      <h2 className="mb-3">{title}</h2>
-      <ul className="rows">
-        {rows.map((row) => (
-          <ModelItem key={row.spec.id} row={row} run={run} patch={patch} select={select} />
-        ))}
-      </ul>
-    </section>
+    <ul className="rows mt-6 first-of-type:mt-6" aria-label={label}>
+      {list.map((m) => (
+        <Model key={m.row.spec.id} listed={m} on={on} engine={engine} />
+      ))}
+    </ul>
   );
 }
 
-function ModelItem({ row, run, patch, select }: { row: ModelRow_Serialize; run: Run; patch: Patch; select: (id: string) => void }) {
-  const { spec, status, selected } = row;
-  const setStatus = (s: ModelStatus) => patch(spec.id, (r) => ({ ...r, status: s }));
-  const download = () => run(() => commands.downloadModel(spec.id));
+function Model({ listed, on, engine }: { listed: Listed; on: Actions; engine?: string }) {
+  const { spec, status, selected } = listed.row;
+  const [sure, setSure] = useState(false);
   const downloading = typeof status === "object" ? status.Downloading : undefined;
   const failed = typeof status === "object" ? status.Failed : undefined;
+  const MB = (n: number) => bytes(n).split(" ");
+  const progress = downloading && (() => {
+    const [done, unit] = MB(downloading.done);
+    const total = bytes(downloading.total);
+    return `${total.endsWith(unit) ? done : `${done} ${unit}`} of ${total}`;
+  })();
 
   return (
     <li data-testid={`model-${spec.id}`}>
       <div className="min-w-0">
-        <p>{spec.name}</p>
-        <p className="small soft">
-          {[roleLabels[spec.role], familyLabels[spec.family], bytes(spec.bytes), spec.gpu_recommended && "best with a graphics card", spec.vocabulary && "knows your words"].filter(Boolean).join(", ")}
-        </p>
-        {spec.languages.length > 0 && <p className="small soft wrap-anywhere">Languages: {spec.languages.join(", ")}</p>}
+        <p>{listed.title}</p>
+        <p className="small soft">{about(listed)}</p>
+        {selected && status === "Ready" && engine && (
+          <p className="small soft" data-testid="engine-backend">
+            {engine}
+          </p>
+        )}
       </div>
       <div className="acts justify-end">
-        {selected && <span>In use</span>}
-        {status === "Missing" && <Button onClick={download}>Download</Button>}
-        {downloading && <Button onClick={() => run(() => commands.cancelDownload(spec.id), () => setStatus("Missing"))}>Stop</Button>}
-        {status === "Ready" && !selected && spec.family !== "Vad" && spec.family !== "Diarization" && (
-          <Button onClick={() => run(() => commands.selectModel(spec.id), () => select(spec.id))}>Use</Button>
+        {selected && status === "Ready" && <span>In use</span>}
+        {status === "Missing" && (
+          <Button aria-label={`Download ${spec.name}`} onClick={() => void on.download(spec.id)}>
+            Download
+          </Button>
         )}
-        {status === "Ready" && !selected && (
-          <Action aria-label={`Delete ${spec.name}`} onClick={() => run(() => commands.deleteModel(spec.id), () => setStatus("Missing"))}>
-            Delete
-          </Action>
+        {downloading && (
+          <Button aria-label={`Stop downloading ${spec.name}`} onClick={() => void on.stop(spec.id)}>
+            Stop
+          </Button>
         )}
-        {failed && <Button onClick={download}>Try again</Button>}
+        {failed && (
+          <Button aria-label={`Try again to download ${spec.name}`} onClick={() => void on.download(spec.id)}>
+            Try again
+          </Button>
+        )}
+        {status === "Ready" && !selected && !sure && (
+          <>
+            <Action aria-label={`Delete ${spec.name}`} onClick={() => setSure(true)}>
+              Delete
+            </Action>
+            <Button aria-label={`Use ${spec.name}`} onClick={() => void on.use(spec.id)}>
+              Use
+            </Button>
+          </>
+        )}
+        {sure && status === "Ready" && (
+          <>
+            <Button
+              variant="danger"
+              autoFocus
+              onClick={() => {
+                setSure(false);
+                void on.remove(spec.id);
+              }}
+            >
+              Delete {bytes(spec.bytes)}
+            </Button>
+            <Action onClick={() => setSure(false)}>Cancel</Action>
+          </>
+        )}
       </div>
       {downloading && (
         <div className="wide mt-2 grid gap-1">
           <Progress value={percent(downloading.done, downloading.total)} label={`Downloading ${spec.name}`} />
-          <p className="small soft num">
-            {[`${percent(downloading.done, downloading.total)}%`, downloading.bps > 0 ? rate(downloading.bps) : "starting", eta(downloading.done, downloading.total, downloading.bps)].filter(Boolean).join(", ")}
-          </p>
+          <p className="small soft num">{[progress, eta(downloading.done, downloading.total, downloading.bps) || "starting"].join(", ")}</p>
         </div>
       )}
       {failed && <p className="wide small alert">The download failed: {failed.error}</p>}

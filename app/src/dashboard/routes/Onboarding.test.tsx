@@ -20,10 +20,10 @@ describe("Onboarding", () => {
   it("downloads and selects the model in the background and keeps Continue enabled", async () => {
     const { calls } = renderRoute("/onboarding?step=2", { onboarded: false });
     expect(await screen.findByText(/^Recommended, /)).toBeInTheDocument();
-    fireEvent.click(screen.getByText("Whisper Base (English)"));
+    fireEvent.click(screen.getByText("Cohere Transcribe 2 Nano (small)"));
     fireEvent.click(screen.getByRole("button", { name: /Download/ }));
-    await waitFor(() => expect(callsOf(calls, "downloadModel")[0]?.args).toEqual({ id: "whisper-base-en" }));
-    await waitFor(() => expect(callsOf(calls, "selectModel")[0]?.args).toEqual({ id: "whisper-base-en" }));
+    await waitFor(() => expect(callsOf(calls, "downloadModel")[0]?.args).toEqual({ id: "cohere-2-nano-q4" }));
+    await waitFor(() => expect(callsOf(calls, "selectModel")[0]?.args).toEqual({ id: "cohere-2-nano-q4" }));
     expect(screen.getByRole("button", { name: /Continue/ })).toBeEnabled();
   });
 

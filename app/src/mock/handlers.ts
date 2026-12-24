@@ -236,7 +236,7 @@ export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandH
       return null;
     },
     providerTest: () => 182,
-    providerModels: ({ id }) => (id === "ollama" ? ["qwen3:4b", "llama3.2:3b"] : ["gpt-5-mini", "gpt-5"]),
+    providerModels: ({ id }) => (id === "ollama" ? ["qwen3:4b", "llama3.2:3b"] : id === "anthropic" ? ["claude-haiku-5-5"] : ["gpt-5-mini", "gpt-5"]),
     meetingSources: () => devicesFixture(),
     meetingStart: ({ mic, loopback }) => {
       const id = nextId();
