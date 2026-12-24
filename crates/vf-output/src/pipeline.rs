@@ -71,8 +71,33 @@ pub(crate) trait ClipboardSink: Send + Sync {
     fn copy(&self, text: &str) -> Result<()>;
 }
 
+/// An error of an [`Injector`] in words for the user. Any other error is for the log.
+#[derive(Debug)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only Linux has injectors that say why"))]
+pub(crate) struct Said(pub &'static str);
+
+impl std::fmt::Display for Said {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for Said {}
+
 pub(crate) trait Injector: Send + Sync {
     fn method(&self) -> InjectMethod;
+    /// Does whatever takes time before the first key, and presses none. The hands and the window are checked after it.
+    fn get_ready(&self) -> Result<()> {
+        Ok(())
+    }
+    /// Whether the desktop lets it press keys. Only a method the user has to agree to can say no.
+    fn allowed(&self) -> bool {
+        true
+    }
+    /// Asks the user, and waits for the answer.
+    fn ask(&self) -> Result<bool> {
+        Ok(true)
+    }
     /// Sends `chord` (never `Auto`) to the focused window. Only the chord's keys, never Enter.
     fn paste(&self, chord: PasteChord) -> Result<()>;
 }
@@ -124,6 +149,8 @@ impl Pipeline {
         let app = target.and_then(|t| t.app.as_ref());
         let chord = crate::resolve_chord(settings, app);
         let parts = if app.is_some_and(is_terminal) { parts(&text) } else { vec![text.as_str()] };
+        // Nothing says which program has the text, or what it does with Ctrl V: a hand may have to paste it.
+        let unnamed = app.is_none();
         let mut last: Option<Sent> = None;
         let (mut done, mut by_target) = (0, true);
         for part in parts {
@@ -139,8 +166,9 @@ impl Pipeline {
             }
             done += part.len();
         }
-        let Some(Sent { method, .. }) = last else { anyhow::bail!("nothing to paste") };
-        self.clipboard.finish(if settings.restore_clipboard { After::Before } else { After::Text(text) });
+        let Some(Sent { method, blind, .. }) = last else { anyhow::bail!("nothing to paste") };
+        let restore = settings.restore_clipboard && !(blind && unnamed);
+        self.clipboard.finish(if restore { After::Before } else { After::Text(text) });
         Ok(if by_target { Delivery::Pasted { method } } else { Delivery::Sent { method } })
     }
 
@@ -166,6 +194,7 @@ impl Pipeline {
 
     /// One paste. An error says why the text is not in the target.
     fn paste(&self, text: &str, target: Option<&Window>, chord: PasteChord) -> Attempt<Sent> {
+        self.get_ready()?;
         // Before the clipboard is touched: whatever the user copies while we wait must not be pasted, or lost.
         self.hands_off()?;
         self.check_target(target)?;
@@ -213,13 +242,29 @@ impl Pipeline {
                 return Err(MOVED.into());
             }
         }
+        let mut why = NO_KEYS;
         for injector in &self.injectors {
             match injector.paste(chord) {
                 Ok(()) => return Ok(injector.method()),
-                Err(e) => log::warn!("paste via {:?} failed: {e:#}", injector.method()),
+                Err(e) => why = refused(injector.as_ref(), &e, why),
             }
         }
-        Err(NO_KEYS.into())
+        Err(why.into())
+    }
+
+    /// Waits until one way to press keys is ready.
+    fn get_ready(&self) -> Attempt<()> {
+        if self.desktop.reaches_any_window() {
+            return Ok(());
+        }
+        let mut why = NO_KEYS;
+        for injector in &self.injectors {
+            match injector.get_ready() {
+                Ok(()) => return Ok(()),
+                Err(e) => why = refused(injector.as_ref(), &e, why),
+            }
+        }
+        Err(why.into())
     }
 
     fn check_target(&self, target: Option<&Window>) -> Attempt<()> {
@@ -245,6 +290,15 @@ impl Pipeline {
             std::thread::sleep(Duration::from_millis(5));
         }
         Ok(())
+    }
+}
+
+/// Logs why `injector` pressed nothing. Returns what the user is told: the first reason meant for them.
+fn refused(injector: &dyn Injector, e: &anyhow::Error, so_far: &'static str) -> &'static str {
+    log::warn!("paste via {:?} failed: {e:#}", injector.method());
+    match e.downcast_ref::<Said>() {
+        Some(said) if so_far == NO_KEYS => said.0,
+        _ => so_far,
     }
 }
 
@@ -634,6 +688,68 @@ mod tests {
         let r = send_with(&p, &d, "héllo wörld, 東京 ✓", &vf_core::Output::default());
         assert_eq!(r, Delivery::Sent { method: SINK });
         assert_eq!(d.got(MAIN), "héllo wörld, 東京 ✓");
+    }
+
+    /// Notes what it is asked, and says `why` instead of pressing keys.
+    struct Refuses(Said, std::sync::Mutex<Vec<&'static str>>);
+
+    impl Injector for Refuses {
+        fn method(&self) -> InjectMethod {
+            InjectMethod::Uinput
+        }
+        fn get_ready(&self) -> Result<()> {
+            self.1.lock().unwrap().push("ready");
+            Err(Said(self.0.0).into())
+        }
+        fn paste(&self, _: PasteChord) -> Result<()> {
+            self.1.lock().unwrap().push("paste");
+            Err(Said(self.0.0).into())
+        }
+    }
+
+    #[test]
+    fn a_way_that_cannot_get_ready_says_why_and_the_text_is_copied() {
+        let d = desk();
+        let refuses = Arc::new(Refuses(Said("Which layout is on?"), Default::default()));
+        let p = Pipeline { injectors: vec![refuses.clone()], ..pipeline(&d) };
+        let r = send_with(&p, &d, "hello", &vf_core::Output::default());
+        not_landed(&d, &r, "Which layout is on?", "hello");
+        assert_eq!(*refuses.1.lock().unwrap(), ["ready"], "no key without being ready");
+        // The next one in line still gets its turn.
+        let p = Pipeline { injectors: vec![refuses, d.clone()], ..pipeline(&d) };
+        assert_eq!(send_with(&p, &d, "hello", &vf_core::Output::default()), Delivery::Sent { method: SINK });
+    }
+
+    /// Getting ready can take as long as the desktop needs. The user may put a hand back on the key meanwhile.
+    #[test]
+    fn keys_pressed_while_a_way_gets_ready_are_waited_for() {
+        struct Slow(Arc<Desk>, Arc<AtomicBool>);
+        impl Injector for Slow {
+            fn method(&self) -> InjectMethod {
+                SINK
+            }
+            fn get_ready(&self) -> Result<()> {
+                self.1.store(true, Ordering::Relaxed);
+                Ok(())
+            }
+            fn paste(&self, chord: PasteChord) -> Result<()> {
+                assert!(!self.1.load(Ordering::Relaxed), "a hand is on the keys");
+                Injector::paste(&*self.0, chord)
+            }
+        }
+        let (d, down) = (desk(), Arc::new(AtomicBool::new(false)));
+        let probe = {
+            let (down, polls) = (down.clone(), std::sync::atomic::AtomicU32::new(0));
+            move || {
+                if polls.fetch_add(1, Ordering::Relaxed) == 5 {
+                    down.store(false, Ordering::Relaxed);
+                }
+                down.load(Ordering::Relaxed)
+            }
+        };
+        let p =
+            Pipeline { injectors: vec![Arc::new(Slow(d.clone(), down))], probe: Some(Arc::new(probe)), ..pipeline(&d) };
+        assert_eq!(send_with(&p, &d, "hello", &vf_core::Output::default()), Delivery::Sent { method: SINK });
     }
 
     #[test]
