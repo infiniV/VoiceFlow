@@ -8,6 +8,7 @@ import { errorMessage } from "@/lib/platform";
 import { Action, Button, Empty, Progress, Select, useToast } from "@/dashboard/components/ui";
 import { useEvent, useLoad } from "@/dashboard/hooks";
 import { usePlayer } from "@/dashboard/player";
+import { OfflineNote, useOffline } from "@/dashboard/components/Offline";
 import { useSettings } from "@/dashboard/settings";
 import { WholeStrip } from "@/dashboard/routes/meetings/Strip";
 import { busy, cutShort, jobNews, live, progressOf, recordingTitle } from "@/dashboard/routes/meetings/news";
@@ -147,6 +148,7 @@ function Meeting({ detail: { recording: rec, segments }, onChange }: { detail: R
   const transcript = jobNews(rec.transcript, "transcript");
   const summary = jobNews(rec.summary, "summary");
   const service = settings?.meetings.summary_provider ?? settings?.text.cleanup.provider;
+  const offline = useOffline();
   const canSum = Boolean(service) && segments.length > 0 && !summing;
   const short = cutShort(rec.state);
 
@@ -209,15 +211,16 @@ function Meeting({ detail: { recording: rec, segments }, onChange }: { detail: R
         <section className="mt-8">
           <div className="head mb-2">
             <h2>In short</h2>
-            {canSum && <Button onClick={() => void act(() => commands.recordingSummarize(id))}>{rec.summary_text ? "Summarize again" : summary?.bad ? "Try again" : "Summarize"}</Button>}
+            {canSum && <Button disabled={offline} aria-describedby={offline ? "sum-offline" : undefined} onClick={() => void act(() => commands.recordingSummarize(id))}>{rec.summary_text ? "Summarize again" : summary?.bad ? "Try again" : "Summarize"}</Button>}
           </div>
+          {canSum && offline && <OfflineNote id="sum-offline" what="no summary can be written" />}
           {summary && (
             <p role="status" className={summary.bad ? "alert" : "soft"}>
               {summary.text}
             </p>
           )}
           {rec.summary_text && <Markdown text={rec.summary_text} />}
-          {!rec.summary_text && !summary && (
+          {!rec.summary_text && !summary && !(canSum && offline) && (
             <p className="soft">
               {service ? (
                 "The text goes to your AI service when you press Summarize."

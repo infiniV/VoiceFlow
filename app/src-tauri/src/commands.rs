@@ -348,11 +348,16 @@ pub async fn delete_model(app: AppHandle, id: ModelId) -> Res<()> {
 pub async fn select_model(app: AppHandle, id: ModelId) -> Res<()> {
     let core = core::get(&app);
     let spec = core.model(&id).ok_or_else(|| not_found("model"))?;
+    let vad_ready = matches!(core.downloader.status(&vf_stt::catalog::vad()), ModelStatus::Ready);
+    let here = matches!(core.downloader.status(&spec), ModelStatus::Ready) && vad_ready;
+    if !here {
+        // Before the choice is stored: the model in use must not give way to one that can't come.
+        online()?;
+    }
     let mut s = core.settings();
     s.stt.model = id.clone();
     core.put_settings(s.clone())?;
-    let vad_ready = matches!(core.downloader.status(&vf_stt::catalog::vad()), ModelStatus::Ready);
-    if matches!(core.downloader.status(&spec), ModelStatus::Ready) && vad_ready {
+    if here {
         core.load_model(&core.stt, &id, s.stt.compute).await?;
     } else {
         download_model(app, id).await?;

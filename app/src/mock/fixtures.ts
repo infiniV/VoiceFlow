@@ -21,7 +21,7 @@ const at = (minutesAgo: number) => new Date(Date.UTC(2026, 11, 24, 10, 0) - minu
 export function settingsFixture(): Settings_Serialize {
   return {
     version: 2,
-    general: { onboarding_done: true, launch_at_login: false, learning: true },
+    general: { onboarding_done: true, launch_at_login: false, learning: true, offline: false },
     hotkeys: {
       hold: ["Ctrl", "Super"],
       toggle: ["Ctrl", "Alt", { Char: "d" }],
@@ -78,6 +78,7 @@ export function record(
     after_llm: null,
     pasted,
     pauses: [],
+    sent_to: "Nobody",
     fin: null,
     edit_rate: null,
     audio_ms: 4200,
@@ -422,6 +423,24 @@ export function desktopFixture(name: "ready" | "copy" | "lines"): CapabilityRepo
   };
   const rows = report.rows.map((r) => (name === "copy" && r.capability === "paste" ? cannotPaste : { ...r, state: "Ok" as const, why: "Works.", fix: null }));
   return { ...report, rows };
+}
+
+/** A short one, in the form of `render` in report.rs. */
+export function reportFixture(): string {
+  return [
+    "VoiceFlow problem report",
+    "Nothing you said is in it. VoiceFlow has not sent it to anyone.",
+    "",
+    "Version: 2.0.0 (test, built from source)",
+    "Desktop: Hyprland on Wayland",
+    "Speech model: cohere-2-nano-q8",
+    "",
+    "Last crash",
+    "  none",
+    "",
+    "The last 1 dictations, newest first (times in ms)",
+    "  audio 4200, speech 180, wait 120, rules 2, rewrite no, paste 38: delivered, pasted by VirtualKeyboard, cohere-2-nano-q8",
+  ].join("\n");
 }
 
 export function pathsFixture(): Paths {

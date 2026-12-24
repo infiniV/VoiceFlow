@@ -3,6 +3,7 @@ import { commands } from "@/lib/bindings";
 import type { ProviderRow_Serialize, Settings_Deserialize, Settings_Serialize, Style } from "@/lib/bindings";
 import { errorMessage } from "@/lib/platform";
 import { Action, Button, Field, Input, Option, Select, Switch, useToast } from "@/dashboard/components/ui";
+import { OfflineNote } from "@/dashboard/components/Offline";
 import { useLoad } from "@/dashboard/hooks";
 import { pickModel } from "@/dashboard/routes/settings/pickModel";
 import { TextField } from "@/dashboard/routes/settings/TextField";
@@ -29,6 +30,7 @@ export function Rewrite({ settings, save, ...rest }: { settings: Settings_Serial
   const [newKey, setNewKey] = useState(false);
   const [answer, setAnswer] = useState<Answer | null>(null);
   const c = settings.text.cleanup;
+  const { offline } = settings.general;
   const services = data ?? [];
   const row = services.find((p) => p.provider.id === c.provider);
   const name = row?.provider.name ?? c.provider;
@@ -36,6 +38,8 @@ export function Rewrite({ settings, save, ...rest }: { settings: Settings_Serial
 
   /** Finds a model the service really has, keeps it, and asks for a short answer. No dictated text is sent. */
   const check = async ({ provider: p }: Pick<ProviderRow_Serialize, "provider">, stored: string) => {
+    // The panel says why.
+    if (offline) return;
     setAnswer({ busy: true });
     try {
       let model = stored;
@@ -105,6 +109,8 @@ export function Rewrite({ settings, save, ...rest }: { settings: Settings_Serial
 
   const help = !c.enabled
     ? "Off. Your text stays on this computer."
+    : offline
+      ? "Paused while VoiceFlow stays offline. Your text stays on this computer."
     : row && isLocal(row.provider.base_url)
       ? `Your text goes to ${name}, on this computer.`
       : `Your text, not your voice, is sent to ${name ?? "the service you pick"}.`;
@@ -145,13 +151,14 @@ export function Rewrite({ settings, save, ...rest }: { settings: Settings_Serial
         <KeyForm name={row.provider.name} first={!row.has_key} onSave={(key) => saveKey(row, key)} onCancel={newKey ? () => setNewKey(false) : undefined} />
       ) : (
         <div className="grid gap-2">
-          {answer && (
+          {offline && <OfflineNote id="rewrite-offline" what="your text is written down as you said it, and nothing is sent" />}
+          {answer && !offline && (
             <p role="status" className={"ok" in answer && !answer.ok ? "small alert wrap-anywhere" : "small soft"}>
               {"busy" in answer ? `Asking ${name}…` : answer.says}
             </p>
           )}
           <div className="acts">
-            <Button disabled={!!answer && "busy" in answer} onClick={() => void check(row, c.model)}>
+            <Button disabled={offline || (!!answer && "busy" in answer)} aria-describedby={offline ? "rewrite-offline" : undefined} onClick={() => void check(row, c.model)}>
               Check
             </Button>
             {!isLocal(row.provider.base_url) && <Action onClick={() => setNewKey(true)}>Change the key</Action>}

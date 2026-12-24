@@ -5,6 +5,7 @@ import type { ModelRole, ModelRow_Serialize, ModelStatus } from "@/lib/bindings"
 import { amount, bytes, engineLabel, eta, percent, plural } from "@/lib/format";
 import { errorMessage, pickFile } from "@/lib/platform";
 import { Action, Button, Progress, useToast } from "@/dashboard/components/ui";
+import { OfflineNote, useOffline } from "@/dashboard/components/Offline";
 import { useEvent, useLoad } from "@/dashboard/hooks";
 import { languageName } from "@/dashboard/routes/settings/Languages";
 
@@ -44,6 +45,7 @@ export const NEEDS_MODEL = { needed: true };
 export function SpeechModelPage() {
   const needed = (useLocation().state as Partial<typeof NEEDS_MODEL> | null)?.needed;
   const toast = useToast();
+  const offline = useOffline();
   const { data, error, setData } = useLoad(() => commands.listModels());
   const engine = useLoad(() => commands.engineInfo());
 
@@ -99,6 +101,11 @@ export function SpeechModelPage() {
           <p>VoiceFlow needs a speech model before it can write. Download one here. Your settings and dictations are as you left them.</p>
         </div>
       )}
+      {offline && (
+        <div className="mt-4">
+          <OfflineNote what="no speech model can be downloaded" />
+        </div>
+      )}
       {error && <p role="alert" className="alert mt-4">{error}</p>}
       {data && (
         <>
@@ -131,6 +138,7 @@ function Models({ label, list, on, engine }: { label: string; list: Listed[]; on
 
 function Model({ listed, on, engine }: { listed: Listed; on: Actions; engine?: string }) {
   const { spec, status, selected } = listed.row;
+  const offline = useOffline();
   const [sure, setSure] = useState(false);
   const downloading = typeof status === "object" ? status.Downloading : undefined;
   const failed = typeof status === "object" ? status.Failed : undefined;
@@ -149,7 +157,8 @@ function Model({ listed, on, engine }: { listed: Listed; on: Actions; engine?: s
       </div>
       <div className="acts justify-end">
         {selected && status === "Ready" && <span>In use</span>}
-        {status === "Missing" && (
+        {offline && (status === "Missing" || failed) && <span className="small soft">No download while offline</span>}
+        {!offline && status === "Missing" && (
           <Button aria-label={`Download ${spec.name}`} onClick={() => void on.download(spec.id)}>
             Download
           </Button>
@@ -159,7 +168,7 @@ function Model({ listed, on, engine }: { listed: Listed; on: Actions; engine?: s
             Stop
           </Button>
         )}
-        {failed && (
+        {!offline && failed && (
           <Button aria-label={`Try again to download ${spec.name}`} onClick={() => void on.download(spec.id)}>
             Try again
           </Button>

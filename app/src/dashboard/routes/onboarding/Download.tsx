@@ -64,14 +64,18 @@ export function useDownload(wanted: boolean): Download {
   return { model, done, still: going && stillAt === news, start };
 }
 
+/** The words of vf-net. */
+const isOffline = (error: string) => /stay offline/i.test(error);
+
 function whyFailed(error: string, done: number, total: number): string {
+  if (isOffline(error)) return "“Stay offline” is on, so the speech model can't be downloaded.";
   if (/no space|os error (28|112)\b/i.test(error)) return `There is no room for the speech model. Free ${bytes(total - done)}, then try again.`;
   if (/checksum/i.test(error)) return "The speech model arrived damaged. Try again to get a new copy.";
   return done > 0 ? `The download stopped at ${amount(done, total)}. Check your connection.` : "The download didn't start. Check your connection.";
 }
 
 /** Along the bottom of every step, until the speech model is here. */
-export function DownloadBar({ download: { model, done, still, start } }: { download: Download }) {
+export function DownloadBar({ download: { model, done, still, start }, goOnline }: { download: Download; goOnline: () => Promise<unknown> }) {
   if (!model || typeof model.status !== "object") return null;
   const { bytes: total } = model.spec;
   if (model.status.Failed) {
@@ -80,7 +84,11 @@ export function DownloadBar({ download: { model, done, still, start } }: { downl
         <p role="alert" className="small alert">
           {whyFailed(model.status.Failed.error, done, total)}
         </p>
-        <Button onClick={start}>Try again</Button>
+        {isOffline(model.status.Failed.error) ? (
+          <Button onClick={() => void goOnline().then((ok) => ok && start())}>Turn it off and download</Button>
+        ) : (
+          <Button onClick={start}>Try again</Button>
+        )}
       </footer>
     );
   }

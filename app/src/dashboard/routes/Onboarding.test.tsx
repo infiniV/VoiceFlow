@@ -2,10 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { events } from "@/lib/bindings";
-import type { DictationRecord_Serialize, ModelStatus, Outcome } from "@/lib/bindings";
+import type { CapabilityReport_Serialize, DictationRecord_Serialize, ModelStatus, Outcome } from "@/lib/bindings";
 import { saveStep } from "@/dashboard/routes/onboarding/step";
 import { desktopFixture, devicesFixture, historyFixture, pathsFixture, record } from "@/mock/fixtures";
 import { callsOf, renderRoute } from "@/test/render";
+import gnome from "../../../../crates/vf-platform/tests/golden/gnome.json";
+import kde from "../../../../crates/vf-platform/tests/golden/kde.json";
 import decodeRs from "../../../src-tauri/src/take/decode.rs?raw";
 
 const MODEL = "cohere-2-nano-q8";
@@ -86,7 +88,40 @@ describe("setup, step 1", () => {
   });
 });
 
+describe("setup, the older VoiceFlow", () => {
+  it("copies its history only when asked, and says how much", async () => {
+    const { calls } = open(0, { v1: true });
+    const copy = await screen.findByRole("button", { name: "Copy them here" });
+    expect(callsOf(calls, "importV1")).toHaveLength(0);
+    fireEvent.click(copy);
+    expect(await screen.findByText("Copied 214 dictations and 1 meeting.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Copy them here" })).not.toBeInTheDocument();
+  });
+
+  it("says why nothing was copied, and can try again", async () => {
+    open(0, { v1: true, override: { importV1: () => { throw { code: "internal", message: "the disk is full" }; } } });
+    fireEvent.click(await screen.findByRole("button", { name: "Copy them here" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Nothing was copied: the disk is full");
+    expect(screen.getByRole("button", { name: "Copy them here" })).toBeEnabled();
+  });
+
+  it("is not mentioned when there is none", async () => {
+    open(0);
+    await screen.findByText(/already on this computer/);
+    expect(screen.queryByText(/older VoiceFlow/)).not.toBeInTheDocument();
+  });
+});
+
 describe("setup, the download", () => {
+  it("says that VoiceFlow stays offline, and downloads once that is turned off", async () => {
+    const { calls } = open(1, { modelReady: false, settings: { general: { offline: true } } });
+    expect(await screen.findByRole("alert")).toHaveTextContent("“Stay offline” is on, so the speech model can't be downloaded.");
+    fireEvent.click(screen.getByRole("button", { name: "Turn it off and download" }));
+    await waitFor(() => expect(callsOf(calls, "downloadModel")).toHaveLength(2));
+    expect(callsOf(calls, "setSettings")[0].args).toMatchObject({ settings: { general: { offline: false } } });
+    expect(await screen.findByText(/Getting the speech model/)).toBeInTheDocument();
+  });
+
   it("says where it stopped, carries on from there, and never blocks the other steps", async () => {
     const { calls } = open(1, { modelReady: false });
     // Closing the window did not take back the yes, so it starts again by itself.
@@ -332,6 +367,19 @@ describe("setup, step 3 passes only on the user's own voice", () => {
 });
 
 describe("setup, the key", () => {
+  it.each([["GNOME", gnome], ["KDE", kde]])("%s can't be asked for Ctrl+Super: that comes first, with a key that works", async (name, golden) => {
+    let report = golden as CapabilityReport_Serialize;
+    const { calls } = open(2, { override: { getCapabilities: () => report } });
+    expect(await screen.findByRole("heading", { name: "First, pick another key." })).toBeInTheDocument();
+    expect(screen.getByText(`VoiceFlow can't ask ${name} for Ctrl+Super. In Settings, pick a key like F9.`)).toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    report = desktopFixture("ready");
+    fireEvent.click(screen.getByRole("button", { name: "Use F9" }));
+    expect(await screen.findByRole("heading", { name: "Hold F9 and say a sentence." })).toBeInTheDocument();
+    expect(callsOf(calls, "setSettings").at(-1)?.args).toMatchObject({ settings: { hotkeys: { hold: [{ F: 9 }] } } });
+    expect(await tryIt()).toBeInTheDocument();
+  });
+
   it("shows the lines this desktop needs, and goes on when the key is heard", async () => {
     open(2, { override: { getCapabilities: () => desktopFixture("lines") } });
     expect(await screen.findByTestId("snippet")).toHaveTextContent("release = true");

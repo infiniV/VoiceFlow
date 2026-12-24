@@ -91,6 +91,24 @@ describe("the latest take", () => {
   });
 });
 
+describe("where the text went", () => {
+  it("is said for every take, and nothing is claimed about one from before", async () => {
+    renderRoute("/", {
+      history: [
+        record(5, 1, "One."),
+        record(4, 2, "Two.", { sent_to: { Service: "Groq" }, after_llm: null }),
+        record(3, 3, "Three."),
+        record(2, 4, "Four.", { sent_to: "Unknown" }),
+        record(1, 5, "Five.", { sent_to: "Unknown", after_llm: "Five." }),
+      ],
+    });
+    const lead = await screen.findByRole("article", { name: "Latest dictation" });
+    expect(lead).toHaveTextContent("Stayed on this machine.");
+    const said = (id: number) => document.querySelector(`li[data-take="${id}"]`)!.textContent!.match(/Stayed on this machine|Text sent to (Groq|an AI service)/)?.[0];
+    expect([4, 3, 2, 1].map(said)).toEqual(["Text sent to Groq", "Stayed on this machine", undefined, "Text sent to an AI service"]);
+  });
+});
+
 describe("a take with nothing pasted", () => {
   const KEPT = ["Quiet", "TimeLimit", "MicLost", "DiskError", "Restart", "Retry"] as const;
   const EMPTY = ["NoSpeech", "DeadMic", "MissedSpeech"] as const;

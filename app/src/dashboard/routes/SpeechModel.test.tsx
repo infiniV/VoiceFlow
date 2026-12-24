@@ -46,6 +46,14 @@ describe("Speech model", () => {
     expect(within(row).getByRole("button", { name: /^Try again/ })).toBeInTheDocument();
   });
 
+  it("offers no download while VoiceFlow stays offline, and says why", async () => {
+    renderRoute("/settings/model", { settings: { general: { offline: true } } });
+    const row = await screen.findByTestId("model-cohere-2-nano-q4");
+    expect(await screen.findByText(/“Stay offline” is on, so no speech model can be downloaded/)).toBeInTheDocument();
+    expect(within(row).getByText("No download while offline")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^(Download|Try again)/ })).not.toBeInTheDocument();
+  });
+
   it("asks before it deletes a model", async () => {
     const { calls } = renderRoute("/settings/model");
     const row = await screen.findByTestId("model-parakeet-v3-q8");

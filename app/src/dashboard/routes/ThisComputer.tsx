@@ -1,12 +1,13 @@
 import type { ReactNode } from "react";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 import { version } from "../../../package.json";
 import { commands, events } from "@/lib/bindings";
-import type { CapabilityReport_Serialize, EngineInfo, Session_Serialize } from "@/lib/bindings";
+import type { Session_Serialize } from "@/lib/bindings";
 import { engineLabel } from "@/lib/format";
 import { Fix } from "@/dashboard/components/Fix";
+import { Report } from "@/dashboard/components/Report";
 import { useCopy } from "@/dashboard/components/Snippet";
-import { Action, Button } from "@/dashboard/components/ui";
+import { Action } from "@/dashboard/components/ui";
 import { useEvent, useLoad } from "@/dashboard/hooks";
 import { micInUse } from "@/dashboard/routes/settings/Microphone";
 import { useSettings } from "@/dashboard/settings";
@@ -27,18 +28,12 @@ function desktopOf(s: Session_Serialize): string {
   return s.X11?.wm ?? "X11";
 }
 
-/** For a bug report: what was found, and nothing the user said, named or stored. */
-function details({ caps, rows }: CapabilityReport_Serialize, engine: EngineInfo | null | undefined): string {
-  return [
-    `VoiceFlow ${version}`,
-    `${caps.os}${caps.flatpak ? ", Flatpak" : ""}, ${typeof caps.session === "string" ? caps.session : Object.keys(caps.session)[0]}, ${desktopOf(caps.session)}`,
-    ...rows.map((r) => `${r.capability}: ${r.state}${r.method ? `, ${r.method}` : ""}`),
-    `speech: ${engine ? `${engine.model.startsWith("custom:") ? "a model file" : engine.model}, ${engine.backend}` : "not loaded"}`,
-  ].join("\n");
-}
+/** Where the app sends a user after a crash. */
+export const CRASHED = { crashed: true };
 
 export function ThisComputerPage() {
   const { settings } = useSettings();
+  const crashed = (useLocation().state as Partial<typeof CRASHED> | null)?.crashed;
   const report = useLoad(() => commands.getCapabilities());
   const paths = useLoad(() => commands.getPaths());
   const engine = useLoad(() => commands.engineInfo());
@@ -88,12 +83,11 @@ export function ThisComputerPage() {
           <p className="small soft mt-6">
             VoiceFlow {version} on {desktopOf(data.caps.session)}
           </p>
-          <div className="acts mt-3">
-            <Button onClick={() => void copy(details(data, engine.data))}>Copy details for a bug report</Button>
-            <span className="small soft">Nothing you said is in them.</span>
-          </div>
         </>
       )}
+      <div className="mt-3">
+        <Report open={crashed} />
+      </div>
     </>
   );
 }
