@@ -50,3 +50,22 @@ One row per unit as it lands. Verdicts: VERIFIED, NOT VERIFIED, INCONCLUSIVE.
 16. **Vulkan wiring:** the app gets an optional direct `transcribe-cpp` dependency under `vulkan` only so its `build.rs` receives `DEP_TRANSCRIBE_CPP_RUNTIME_DIR`/`_MODULE_DIR`; it copies the libraries beside the executable and into `app/src-tauri/transcribe-libs/` (bundled through `tauri.vulkan.conf.json`), rpath `$ORIGIN:$ORIGIN/../lib/VoiceFlow`. Every library carries `RUNPATH $ORIGIN`; the only system dependency added is `libvulkan.so.1`, and without it the CPU module serves. Uncompressed size: `libggml-vulkan.so` 45 MB, `libtranscribe.so` 3.6 MB, plus 14 CPU variant modules.
 17. **Idle RSS needs splitting before it is judged:** the e2e reports app 230 MB + STT worker 534 MB on CPU, but the worker's figure includes the mmapped model file (file-backed, reclaimable). U3.e2e measures RssAnon and RssFile separately. The meeting worker stays alive after a job (~490 MB) and should exit when idle.
 
+
+## Feature batch after W3 (operator request, 18:00): borrow from and beat Handy
+
+Picked by one worker from Handy's live issues and Discussions (spec: `/data/voiceflow-v2/features/FEATURES.md`), built by ten workers in parallel at medium effort from `e4c18bb`, merged at `f6bd14e`. No worker opened a window, moved focus, played audio or launched the GUI (operator's rule after the e2e pop-ups). `scripts/check.sh` exit 0 on the merge: 294 Rust tests, 42 UI tests. Every live behaviour below stays NOT VERIFIED until a live run.
+
+| Feature | Branch tip | Verdict (headless) | Evidence |
+|---|---|---|---|
+| F1 transcribe any audio file + `voiceflow transcribe` CLI | d7fa486 | VERIFIED | mp3/ogg/flac fixtures decode to 16 kHz with channel frequencies kept; on the merged build `voiceflow transcribe jfk.mp3 --format srt` prints the exact JFK sentence, exit 0. Opus unsupported (no pure-Rust decoder). |
+| F2 cleanup prompt library (Handy JSON import) | 570b9f7 | VERIFIED | Mock-server test: the selected template reaches the provider's system prompt; Handy prompt arrays import. The transcript stays in the user message, never the system prompt. |
+| F3 fix-last hotkey | c848b06 | VERIFIED | One fix-last edit records a FixLast correction and activates the "Amerikans" rule; vitest covers the editor. |
+| F4 history audio, re-transcribe, star, retention applied | 0fbafb8 | VERIFIED | Schema V2 (`saved`); retention skips starred rows and preview matches apply; WAV written and read back. Asset scope narrowed to `recordings/` and `audio/`. |
+| F5 second-language hold key | 436565d | VERIFIED (via the merge's check.sh; the worker's report was cut off) | One-shot language override, duplicate-chord rejection, portal/snippet entries. |
+| F6 pause media while dictating (MPRIS) | 932efd6 | VERIFIED | Fake-player tests: pauses only playing players and resumes only those; a real-bus listing test found 0 players and never called Pause/Play. |
+| F7 catalog +4 models | 9244f54 | VERIFIED | Parakeet Unified EN, Qwen3-ASR 0.6B/1.7B, GigaAM v4: sha256 match, all four transcribe JFK correctly on CPU. |
+| F8 free RAM when idle | ead632f | VERIFIED | `unload-rss`: worker VmRSS 356 MB, unload 26 ms, pid gone, reload 0.74 s; meeting worker unloads when its queue is empty. Default stays Never. |
+| F9 command mode (voice-edit the selection) | 81ca854 | VERIFIED | Mock-server goldens for both provider kinds; no provider → "Command mode needs an AI provider", nothing pasted; password-hinted PRIMARY is never read. |
+| F10 real "type it out" + trailing space | de38c3d | VERIFIED | Per-call XKB keymap golden ("héllo 東京 ✓" compiles under xkbcli); fallback to paste on error; no keystrokes were sent. |
+
+Merge notes: every conflict was additive (Settings fields, `Action` variants, command lists, fixtures); `Action::ALL` became 6 entries; bindings regenerated.
