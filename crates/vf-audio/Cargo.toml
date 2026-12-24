@@ -9,6 +9,9 @@ vf-core.workspace = true
 anyhow.workspace = true
 log.workspace = true
 tokio.workspace = true
-cpal = "0.18.2"
+cpal = { version = "0.18.2", features = ["pipewire", "pulseaudio"] }
 rubato = "5.1.1"
+
+[dev-dependencies]
 hound = "3.5.1"
+tempfile = "3.27.0"
