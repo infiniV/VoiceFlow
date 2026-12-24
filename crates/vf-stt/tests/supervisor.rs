@@ -77,11 +77,12 @@ impl Engine for Fake {
         if self.gpu && pcm.contains(&GPU_ABORT_SAMPLE) {
             std::process::exit(134);
         }
-        let accident = opts.vocabulary.first().and_then(|v| v.strip_prefix(ONCE)).is_none_or(|p| first(Path::new(p)));
-        if accident && pcm.contains(&HANG_SAMPLE) {
+        let accident =
+            || opts.vocabulary.first().and_then(|v| v.strip_prefix(ONCE)).is_none_or(|p| first(Path::new(p)));
+        if pcm.contains(&HANG_SAMPLE) && accident() {
             hang();
         }
-        if accident && pcm.contains(&CRASH_SAMPLE) {
+        if pcm.contains(&CRASH_SAMPLE) && accident() {
             std::process::exit(1);
         }
         if pcm.contains(&SLOW_SAMPLE) {
@@ -596,7 +597,7 @@ async fn unload_stops_the_worker_and_the_next_take_starts_one() {
     w.end().await;
 }
 
-type Test = std::pin::Pin<Box<dyn std::future::Future<Output = ()>>>;
+type Test = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
 
 macro_rules! tests {
     ($($name:ident),+ $(,)?) => { vec![$((stringify!($name), Box::pin($name()) as Test)),+] };
@@ -628,16 +629,36 @@ fn main() {
         a_meeting_with_another_model_leaves_the_first_one_loaded,
         unload_stops_the_worker_and_the_next_take_starts_one,
     ];
-    let mut ran = 0;
-    for (name, test) in tests {
-        // `kill -STOP` has no counterpart on Windows.
-        if filter.as_deref().is_some_and(|f| !name.contains(f)) || (cfg!(windows) && name.contains("stopped_worker")) {
-            continue;
-        }
-        let t = Instant::now();
-        rt.block_on(async { tokio::time::timeout(Duration::from_secs(60), test).await.expect(name) });
-        println!("test {name} ... ok ({} ms)", t.elapsed().as_millis());
+    // `kill -STOP` has no counterpart on Windows.
+    let chosen = |name: &str| {
+        filter.as_deref().is_none_or(|f| name.contains(f)) && !(cfg!(windows) && name.contains("stopped_worker"))
+    };
+    let four = Arc::new(tokio::sync::Semaphore::new(4));
+    let running: Vec<_> = tests
+        .into_iter()
+        .filter(|(name, _)| chosen(name))
+        .map(|(name, test)| {
+            let four = four.clone();
+            let run = async move {
+                let _one = four.acquire_owned().await;
+                let t = Instant::now();
+                tokio::time::timeout(Duration::from_secs(60), test).await.expect("in time");
+                t.elapsed().as_millis()
+            };
+            (name, rt.spawn(run))
+        })
+        .collect();
+    let (mut ran, mut failed) = (0, 0);
+    for (name, test) in running {
         ran += 1;
+        match rt.block_on(test) {
+            Ok(ms) => println!("test {name} ... ok ({ms} ms)"),
+            Err(_) => {
+                failed += 1;
+                println!("test {name} ... FAILED");
+            }
+        }
     }
-    println!("test result: ok. {ran} passed");
+    println!("test result: {}. {} passed; {failed} failed", if failed == 0 { "ok" } else { "FAILED" }, ran - failed);
+    std::process::exit(i32::from(failed > 0));
 }

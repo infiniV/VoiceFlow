@@ -65,7 +65,7 @@ pub struct JobUpdate {
 }
 
 enum Cmd {
-    Enqueue(Job),
+    Enqueue(Box<Job>),
     Cancel(RecordingId),
 }
 
@@ -145,7 +145,7 @@ impl JobQueue {
         accept()?;
         active.push((job.id, job.kind));
         drop(active);
-        let _ = self.cmds.send(Cmd::Enqueue(job));
+        let _ = self.cmds.send(Cmd::Enqueue(Box::new(job)));
         Ok(true)
     }
 
@@ -204,7 +204,7 @@ impl Worker {
             Cmd::Enqueue(job) => {
                 let (id, kind) = (job.id, job.kind);
                 // `JobQueue::enqueue` already refused a duplicate of a queued or running job.
-                self.queue.push_back(job);
+                self.queue.push_back(*job);
                 self.count(running.is_some());
                 self.emit(id, kind, JobState::Queued, None).await;
                 false

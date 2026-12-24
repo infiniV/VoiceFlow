@@ -84,7 +84,7 @@ fn main() -> anyhow::Result<()> {
         let info = sup.load(&spec, model.as_ref(), compute).await?;
         println!("load_ms={} (worker {} ms) backend={}", t.elapsed().as_millis(), info.load_ms, info.backend);
         if file_mode {
-            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<vf_core::Piece>();
             let (model_path, opts) = (model.into(), SttOptions::default());
             let job = FileJob { model: spec, model_path, compute, wav, ch: channel, opts, from: 0 };
             let progress = tokio::spawn(async move {
