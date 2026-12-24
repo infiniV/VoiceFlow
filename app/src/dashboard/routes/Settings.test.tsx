@@ -3,7 +3,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { callsOf, renderRoute } from "@/test/render";
 import { settingsFixture } from "@/mock/fixtures";
 import { fields } from "@/dashboard/routes/settingsFields";
-import { keyFromEvent, normalizeChord } from "@/dashboard/routes/Settings";
+import { keyFromEvent, normalizeChord } from "@/dashboard/components/ChordInput";
 
 function leafPaths(obj: Record<string, unknown>, prefix = ""): string[] {
   return Object.entries(obj).flatMap(([k, v]) => {
