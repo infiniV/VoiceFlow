@@ -95,7 +95,7 @@ export const events = {
 	jobEvent: makeEvent<JobEvent, JobEvent>("job-event"),
 	learnedEvent: makeEvent<LearnedEvent_Serialize, LearnedEvent_Deserialize>("learned-event"),
 	levelEvent: makeEvent<LevelEvent, LevelEvent>("level-event"),
-	meetingEvent: makeEvent<MeetingEvent, MeetingEvent>("meeting-event"),
+	meetingEvent: makeEvent<MeetingEvent_Serialize, MeetingEvent_Deserialize>("meeting-event"),
 	modelEvent: makeEvent<ModelEvent, ModelEvent>("model-event"),
 	partialEvent: makeEvent<PartialEvent, PartialEvent>("partial-event"),
 	phaseEvent: makeEvent<PhaseEvent, PhaseEvent>("phase-event"),
@@ -590,12 +590,30 @@ export type LevelEvent = {
 };
 
 /**  At most 10 Hz. */
-export type MeetingEvent = {
+export type MeetingEvent = MeetingEvent_Serialize | MeetingEvent_Deserialize;
+
+/**  At most 10 Hz. */
+export type MeetingEvent_Deserialize = {
 	id: RecordingId,
 	state: RecordingState,
 	elapsed_ms: number,
+	/**  `None` for a side that is not recorded. */
+	level_l?: number | null,
+	level_r?: number | null,
+	/**  The call side has been silent for a minute. */
+	call_quiet: boolean,
+};
+
+/**  At most 10 Hz. */
+export type MeetingEvent_Serialize = {
+	id: RecordingId,
+	state: RecordingState,
+	elapsed_ms: number,
+	/**  `None` for a side that is not recorded. */
 	level_l: number | null,
 	level_r: number | null,
+	/**  The call side has been silent for a minute. */
+	call_quiet: boolean,
 };
 
 export type MeetingSegment = {
@@ -932,7 +950,13 @@ export type RecordingDetail_Serialize = {
 
 export type RecordingId = number;
 
-export type RecordingState = "Recording" | "Paused" | "Finished" | "Recovered";
+export type RecordingState = "Recording" | "Paused" | "Finished" | 
+/**  VoiceFlow closed while recording; the file was repaired at the next start. */
+"Recovered" | 
+/**  The disk got full, and the recording stopped there. */
+"OutOfSpace" | 
+/**  The file could not be written any more for another reason, and the recording stopped there. */
+"WriteFailed";
 
 export type Recording_Deserialize = {
 	id: RecordingId,

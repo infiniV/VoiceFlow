@@ -107,6 +107,8 @@ pub async fn reset_all(app: AppHandle, confirm: String) -> Res<()> {
         return Err(AppError::new("invalid", "type RESET to confirm"));
     }
     let core = core::get(&app);
+    // A meeting that is still being recorded would write its file again.
+    crate::meetings::discard(&core, None).await;
     let all = HistoryQuery { search: None, offset: 0, limit: 0 };
     for d in core.store.list_dictations(&all)?.items {
         // A take that is still running would write its row again.
@@ -532,9 +534,16 @@ pub async fn meeting_start(app: AppHandle, mic: Option<DeviceKey>, loopback: Opt
         updated_at: now,
         imported_from_v1: false,
     };
-    let id = core.store.insert_recording(&rec)?;
+    let id = match core.store.insert_recording(&rec) {
+        Ok(id) => id,
+        Err(e) => {
+            tauri::async_runtime::spawn_blocking(move || recorder.stop().ok()).await.ok();
+            let _ = std::fs::remove_file(&rec.audio_path);
+            return Err(e.into());
+        }
+    };
     *lock(&core.meeting) = Some(ActiveMeeting { id, recorder });
-    core::spawn_meeting_ticker(core.clone(), id);
+    crate::meetings::spawn_ticker(core.clone(), id);
     log::info!("meeting {} started", id.0);
     Ok(id)
 }
@@ -571,36 +580,7 @@ pub async fn meeting_resume(app: AppHandle) -> Res<()> {
 pub async fn meeting_stop(app: AppHandle) -> Res<Recording> {
     let core = core::get(&app);
     let active = lock(&core.meeting).take().ok_or_else(|| AppError::new("idle", "no meeting is recording"))?;
-    let id = active.id;
-    let fin = tauri::async_runtime::spawn_blocking(move || active.recorder.stop())
-        .await
-        .map_err(|e| anyhow::anyhow!("{e}"))??;
-    let mut rec = core.store.recording(id)?.ok_or_else(|| not_found("recording"))?;
-    rec.duration_ms = fin.duration_ms;
-    rec.channels = fin.channels;
-    rec.audio_path = fin.path;
-    rec.state = RecordingState::Finished;
-    rec.updated_at = now_iso();
-    core.store.update_recording(&rec)?;
-    crate::events::MeetingEvent {
-        id,
-        state: RecordingState::Finished,
-        elapsed_ms: rec.duration_ms,
-        level_l: 0.0,
-        level_r: 0.0,
-    }
-    .emit(&app)
-    .ok();
-    log::info!("meeting {} stopped: {} ms, {} ch", id.0, rec.duration_ms, rec.channels);
-    if core.settings().meetings.auto_transcribe {
-        let a = app.clone();
-        tauri::async_runtime::spawn(async move {
-            if let Err(e) = recording_transcribe(a, id, None).await {
-                log::warn!("auto transcribe: {}", e.message);
-            }
-        });
-    }
-    Ok(rec)
+    Ok(crate::meetings::finish(&core, active).await?)
 }
 
 #[tauri::command]
@@ -635,6 +615,7 @@ pub async fn recording_update(
 #[tauri::command]
 pub async fn recording_delete(app: AppHandle, id: RecordingId) -> Res<()> {
     let core = core::get(&app);
+    crate::meetings::discard(&core, Some(id)).await;
     if let Some(r) = core.store.recording(id)?
         && !r.imported_from_v1
     {
@@ -647,12 +628,18 @@ pub async fn recording_delete(app: AppHandle, id: RecordingId) -> Res<()> {
 
 #[tauri::command]
 pub async fn recording_transcribe(app: AppHandle, id: RecordingId, model: Option<ModelId>) -> Res<()> {
-    let core = core::get(&app);
+    transcribe_impl(&core::get(&app), id, model).await
+}
+
+pub async fn transcribe_impl(core: &Arc<Core>, id: RecordingId, model: Option<ModelId>) -> Res<()> {
     let mut rec = core.store.recording(id)?.ok_or_else(|| not_found("recording"))?;
     let s = core.settings();
     let model = model.unwrap_or(s.stt.model.clone());
     if !core.load_model(&core.meet_stt, &model, s.stt.compute).await? {
-        return Err(AppError::new("model_missing", format!("model {} is not downloaded", model.0)));
+        return Err(AppError::new("model_missing", "VoiceFlow needs the speech model first. Get it in Settings"));
+    }
+    if !rec.audio_path.is_file() {
+        return Err(AppError::new("no_audio", "VoiceFlow can't find the audio file"));
     }
     let job = Job {
         id,
@@ -734,8 +721,12 @@ pub async fn recording_summarize(app: AppHandle, id: RecordingId) -> Res<()> {
 
 #[tauri::command]
 pub async fn recording_cancel_job(app: AppHandle, id: RecordingId) -> Res<()> {
-    core::get(&app).jobs.cancel(id);
-    Ok(())
+    let core = core::get(&app);
+    if core.jobs.has(id) {
+        core.jobs.cancel(id);
+        return Ok(());
+    }
+    crate::meetings::forget_jobs(&core, id)
 }
 
 #[tauri::command]

@@ -6,11 +6,13 @@ import type {
   MockCommandHandlers,
   ModelRow_Serialize,
   Recording_Serialize,
+  Settings_Deserialize,
   Settings_Serialize,
   Suggestion,
 } from "@/lib/bindings";
 import {
   capabilitiesFixture,
+  cutShortFixture,
   devicesFixture,
   dictionaryFixture,
   historyFixture,
@@ -39,19 +41,33 @@ export function learnFromEdit(before: string, after: string, nextId: () => numbe
   return [{ id: nextId(), entry: nextId(), heard, term }];
 }
 
-export type MockOptions = { live?: boolean; onboarded?: boolean; modelReady?: boolean; history?: ReturnType<typeof historyFixture> };
+export type MockOptions = {
+  live?: boolean;
+  onboarded?: boolean;
+  modelReady?: boolean;
+  /** No words and no meetings yet. */
+  empty?: boolean;
+  /** "asked": every suggestion has its answer. */
+  words?: "asked";
+  /** "full": a disk got full, in the list and while recording. "quiet": the call side stays silent. */
+  meeting?: "full" | "quiet";
+  history?: ReturnType<typeof historyFixture>;
+  settings?: Settings_Deserialize;
+  notes?: string;
+};
 
 export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandHandlers> {
   const live = opts.live ?? false;
-  let settings: Settings_Serialize = settingsFixture();
+  let settings: Settings_Serialize = deepMerge(settingsFixture(), opts.settings);
   if (opts.onboarded === false) settings.general.onboarding_done = false;
   let history = opts.history ?? historyFixture();
-  let dictionary = dictionaryFixture();
-  let suggestions = suggestionsFixture();
+  let dictionary = opts.empty ? [] : dictionaryFixture();
+  let suggestions = opts.empty || opts.words === "asked" ? [] : suggestionsFixture();
   let models: ModelRow_Serialize[] = modelsFixture();
   if (opts.modelReady === false) models = models.map((m) => (m.spec.id === settings.stt.model ? { ...m, status: "Missing" } : m));
   let providers = providersFixture();
-  let recordings: Recording_Serialize[] = recordingsFixture();
+  let recordings: Recording_Serialize[] = opts.empty ? [] : recordingsFixture().map((r) => ({ ...r, notes: opts.notes ?? r.notes }));
+  if (opts.meeting === "full") recordings = [cutShortFixture(), ...recordings];
   let seq = 100;
   const nextId = () => ++seq;
   let meeting: { id: number; started: number; pausedAt: number | null; pausedMs: number; timer?: ReturnType<typeof setInterval> } | null = null;
@@ -248,13 +264,24 @@ export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandH
           if (!meeting) return;
           t += 1;
           const paused = meeting.pausedAt !== null;
+          const quiet = opts.meeting === "quiet";
+          const full = opts.meeting === "full" && t > 30;
+          // Turns of a few seconds, with the swell of speech in them.
+          const voice = (on: boolean, k: number) => (paused || full || !on ? 0 : 0.03 + Math.abs(Math.sin(t / k)) * 0.12);
+          const mine = Math.sin(t / 25) > -0.2;
           void events.meetingEvent.emit({
             id,
-            state: paused ? "Paused" : "Recording",
-            elapsed_ms: meetingElapsed(),
-            level_l: mic === null || paused ? null : 0.25 + Math.abs(Math.sin(t / 3)) * 0.5,
-            level_r: loopback === null || paused ? null : 0.15 + Math.abs(Math.cos(t / 5)) * 0.55,
+            state: full ? "OutOfSpace" : paused ? "Paused" : "Recording",
+            elapsed_ms: meetingElapsed() + 767_000,
+            level_l: mic === null ? null : voice(mine, 3),
+            level_r: loopback === null ? null : voice(!quiet && !mine, 4),
+            call_quiet: quiet && !paused,
           });
+          if (full) {
+            clearInterval(meeting.timer);
+            recordings = [cutShortFixture(), ...recordings];
+            meeting = null;
+          }
         }, 100);
       }
       return id;

@@ -2,12 +2,15 @@
 # Headless end-to-end loop for agents (no window, tray, focus change, keystroke, clipboard or sound): dictate the JFK
 # clip into the file sink, correct it and accept the suggested spelling, dictate again, drive the hotkey (tap, hold, slow
 # press), lose takes in every way (noise, cancel, missed speech, a kill) and find them in history, record a file-backed meeting (mic = silence,
-# loopback = JFK) and transcribe it.
+# loopback = JFK) and transcribe it, delete its folder and fill its disk while it records, and kill the app twice in the
+# middle of a transcript.
 #
 # Env: VF_AGENT_SKIP_BUILD=1 reuse the binary; VF_AGENT_KEEP=1 keep the data dir; VF_AGENT_RESULTS results root
 # (default /tmp/vf-agent-results); plus scripts/vf-agent's (CARGO_TARGET_DIR, VF_AGENT_PROFILE, models).
 # Prints PASS/FAIL lines, writes $RES/summary.txt, stops only the PIDs it started, exits 0 only when all pass.
 set -uo pipefail
+# A file that hits its size limit is then a write error, as on a full disk, and does not kill the app (step5).
+trap '' XFSZ
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 A=$ROOT/scripts/vf-agent
 JFK=${VF_AGENT_JFK:-/data/voiceflow-v2/spikes/models/jfk.wav}
@@ -151,6 +154,12 @@ echo "$learned" | jq_py 'e=d["ok"]; sys.exit((e["heard_as"], e["term"], e["statu
 text2=$(dictate second)
 printf '%s' "$text2" >"$RES/delivered2.txt"
 printf '%s' "$text2" | grep -q "Amerikans" && pred PASS step3.second_delivery_learned "\"$text2\"" || pred FAIL step3.second_delivery_learned "got \"$text2\""
+
+# A snippet from an older version is said by its name.
+snip=$(call dictionary_upsert '{"entry":{"id":0,"term":"fellow","heard_as":[],"kind":"Snippet","expansion":"dear old","apps":[],"source":"Manual","status":"Active","stt_bias":false,"case_sensitive":false,"hits":0,"misses":0,"created_at":"2026-12-01T00:00:00Z","last_used_at":null}}')
+text3=$(dictate snippet)
+printf '%s' "$text3" | grep -q "dear old Amerikans" && pred PASS step3.old_snippet_expands "\"$text3\"" || pred FAIL step3.old_snippet_expands "got \"$text3\" $snip"
+call dictionary_delete "{\"id\":$(echo "$snip" | jq_py 'print(d.get("ok",{}).get("id",0))')}" >/dev/null
 
 # The hotkey path: `hotkey` moves a fake key through the real watchdog, tracker, reducer and paste wait. The sink writes
 # an escape code if the paste is sent while a key is down.
@@ -405,5 +414,54 @@ print(round(difflib.SequenceMatcher(None, n(sys.argv[1]), n(sys.argv[2])).ratio(
     pred FAIL step4.export_txt "$ex"
   fi
 fi
+
+# A recording that can't be written stops within a second, keeps what it has, and its row says why.
+app_pid() { sed -n 's/^app=//p' "$VF_AGENT_DATA/e2e/pids"; }
+now_ms() { date +%s%3N; }
+recording() { call recording_get "{\"id\":$1}" | jq_py 'print(json.dumps(d.get("ok",{}).get("recording",{})))'; }
+start_meeting() { call meeting_start "{\"mic\":\"file:$SILENCE\",\"loopback\":\"file:$JFK\"}" | jq_py 'print(d.get("ok",""))'; }
+stopped_at_once() { # stopped_at_once <name> <recording id> <state> <ms from the error to the news> <least ms kept>
+  local r ms="" got
+  for _ in $(seq 50); do r=$(recording "$2"); [ "$(field "$r" state)" = "$3" ] && break; sleep 0.2; done
+  ms=$(wav_ms "$(field "$r" audio_path)")
+  got="news after $4 ms, state=$(field "$r" state) row_ms=$(field "$r" duration_ms) file_ms=$ms"
+  [ "$(field "$r" state)" = "$3" ] && [ "$4" -le 1000 ] && [ "$ms" -ge "$5" ] && [ "$ms" = "$(field "$r" duration_ms)" ] &&
+    pred PASS "$1" "$got" || pred FAIL "$1" "$got"
+}
+m=$("$A" mark); gone=$(start_meeting); sleep 3
+t=$(now_ms); rm -rf "$VF_AGENT_DATA/recordings"
+"$A" wait MeetingEvent --contains WriteFailed --since "$m" --timeout 10 >/dev/null
+stopped_at_once step5.folder_deleted "$gone" WriteFailed $(($(now_ms) - t)) 2500
+
+m=$("$A" mark); full=$(start_meeting)
+wav=$(field "$(recording "$full")" audio_path)
+# Room for the database and the logs, so the recording is what hits the limit.
+limit=$(($(find "$VF_AGENT_DATA" -name models -prune -o -type f ! -name '*.wav' -printf '%s\n' | sort -n | tail -1) + 200000))
+prlimit --pid "$(app_pid)" --fsize="$limit:"
+for _ in $(seq 1500); do [ "$(stat -c %s "$wav" 2>/dev/null || echo 0)" -ge $((limit - 6400)) ] && break; sleep 0.02; done
+t=$(now_ms)
+"$A" wait MeetingEvent --contains OutOfSpace --since "$m" --timeout 10 >/dev/null
+t=$(($(now_ms) - t))
+prlimit --pid "$(app_pid)" --fsize=unlimited:
+stopped_at_once step5.full_disk "$full" OutOfSpace "$t" $((limit / 64 - 300))
+
+# VoiceFlow is killed while it writes a meeting down: once and it starts again by itself, twice and it says so.
+crash() {
+  kill -9 "$(app_pid)"
+  "$A" stop >/dev/null 2>&1
+  m=$("$A" mark)
+  "$A" start "$VF_AGENT_DATA" >"$RES/restart.txt" 2>&1 || pred FAIL step6.restart "$(tail -1 "$RES/restart.txt")"
+}
+writing() { "$A" wait JobEvent --contains Transcribe --contains Running --contains "\"id\":$full," --since "$m" --timeout 90 >/dev/null; }
+for _ in $(seq 300); do [[ $(field "$(recording "$full")" transcript) == *Done* && $(field "$(recording "$gone")" transcript) == *Done* ]] && break; sleep 0.4; done
+m=$("$A" mark); call recording_transcribe "{\"id\":$full,\"model\":null}" >/dev/null
+writing; crash
+writing && pred PASS step6.killed_once_resumes || pred FAIL step6.killed_once_resumes "$(recording "$full")"
+crash
+for _ in $(seq 100); do r=$(field "$(recording "$full")" transcript); [[ $r == *Failed* ]] && break; sleep 0.3; done
+[[ $r == *"closed twice"* ]] && pred PASS step6.killed_twice_says_so "$r" || pred FAIL step6.killed_twice_says_so "$r"
+m=$("$A" mark); call recording_transcribe "{\"id\":$full,\"model\":null}" >/dev/null
+"$A" wait JobEvent --contains Transcribe --contains '"Done"' --since "$m" --timeout 180 >/dev/null &&
+  pred PASS step6.starts_again_when_asked || pred FAIL step6.starts_again_when_asked "$(recording "$full")"
 
 grep -E "ERROR|panicked" "$VF_AGENT_DATA/e2e/app.log" | head -5 | sed 's/^/INFO app.log: /' | tee -a "$SUMMARY"

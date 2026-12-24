@@ -45,6 +45,18 @@ export function clock(ms: number, withHours = false): string {
   return h > 0 || withHours ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
+/** A place in a recording, or how long it is, the way a player says it: 5:53, 1:02:03. */
+export function span(ms: number): string {
+  return clock(ms).replace(/^0(\d:)/, "$1");
+}
+
+/** How long a meeting was, in words: 42 min, 1 h 08 min. */
+export function lasted(ms: number): string {
+  const min = Math.round(ms / 60_000);
+  if (min < 1) return `${Math.round(ms / 1000)} s`;
+  return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, "0")} min`;
+}
+
 export function timeOfDay(iso: string): string {
   return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 }
