@@ -367,6 +367,7 @@ row_is takes.quiet_take_is_delivered "$quiet" Delivered 3300
 [[ $(field "$quiet" pasted) == *"fellow Ameri"[ck]ans* ]] && pred PASS takes.quiet_take_has_its_words "$(field "$quiet" pasted)" ||
   pred FAIL takes.quiet_take_has_its_words "$(field "$quiet" pasted)"
 
+sleep 1 # the card of the take before is gone, else the key press takes it away first
 pm=$("$A" mark); "$A" ptt start >/dev/null
 pill_says pill.no_microphone "$pm" "NoMic"
 
@@ -399,7 +400,10 @@ for line in open(sys.argv[1]).read().split("\n")[int(sys.argv[2]):-1]:
     phase = p if isinstance(p, str) else next(iter(p), "") if isinstance(p, dict) else ""
     if e["event"] == "PhaseEvent":
         if phase == "Starting": now = {"start": e["t_ms"]}; takes.append(now)
-        elif phase == "Recording" and now is not None: now.setdefault("recording", e["t_ms"])
+        elif phase == "Recording":
+            # An open microphone records at once: no Starting was ever told.
+            if now is None or "over" in now: now = {"start": e["t_ms"]}; takes.append(now)
+            now.setdefault("recording", e["t_ms"])
         elif now is not None: now.setdefault("over", e["t_ms"])
     elif e["event"] == "Cue" and p == "Start":
         if now is None or "over" in now: takes.append("late start sound")

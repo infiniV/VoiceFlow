@@ -434,13 +434,16 @@ impl Inner {
 
     /// Opens the microphone unless it is open, or about to be.
     fn ensure_open(self: &Arc<Self>, st: &mut State, asked: Instant) {
-        let usable = match &st.slot {
+        if !self.usable(st) {
+            self.open(st, asked);
+        }
+    }
+
+    fn usable(&self, st: &State) -> bool {
+        match &st.slot {
             Slot::Open(o) => !o.is_dead((self.clock)()),
             Slot::Opening => true,
             Slot::Closed => false,
-        };
-        if !usable {
-            self.open(st, asked);
         }
     }
 
@@ -523,7 +526,7 @@ impl Inner {
             }
         };
         let target = pick(&list, st.chosen.as_ref());
-        if st.target.as_ref() == Some(&target) && !matches!(st.slot, Slot::Closed) {
+        if st.target.as_ref() == Some(&target) && self.usable(&st) {
             return;
         }
         if let Some(s) = &target.skipped {

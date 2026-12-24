@@ -367,6 +367,17 @@ fn unplugging_ends_the_audio_and_the_next_take_has_another_microphone() {
 }
 
 #[test]
+fn a_microphone_pulled_out_and_put_back_is_opened_again() {
+    let rig = Rig::new(built_in(), Proofs::default(), 90).start(None);
+    rig.fake.opened.lock().unwrap().last().unwrap().1.unplug();
+    rig.mics.refresh();
+    rig.settled();
+    assert_eq!(rig.names(), ["Built-in", "Built-in"], "the list is the same, the old stream is dead");
+    rig.mics.refresh();
+    assert_eq!(rig.names().len(), 2, "a live one is left alone");
+}
+
+#[test]
 fn a_microphone_that_died_while_nobody_talked_is_opened_again_by_the_key() {
     let rig = Rig::new(built_in(), Proofs::default(), 90).start(None);
     // The laptop slept: no error, and no audio since.
