@@ -419,6 +419,8 @@ export type Hotkeys_Deserialize = {
 	toggle?: Chord | null,
 	fix_last?: Chord | null,
 	paste_last?: Chord | null,
+	/**  Command mode: hold, speak an instruction, and the selection is rewritten (F9). */
+	command?: Chord | null,
 	method?: MethodPref<HotkeyMethod>,
 };
 
@@ -427,6 +429,8 @@ export type Hotkeys_Serialize = {
 	toggle: Chord | null,
 	fix_last: Chord | null,
 	paste_last: Chord | null,
+	/**  Command mode: hold, speak an instruction, and the selection is rewritten (F9). */
+	command: Chord | null,
 	method: MethodPref<HotkeyMethod>,
 };
 

@@ -1,5 +1,6 @@
 mod anthropic;
 mod cleanup;
+pub mod command;
 mod http;
 mod openai;
 pub mod secrets;
@@ -8,6 +9,7 @@ pub mod text;
 
 pub use anthropic::{ANTHROPIC_VERSION, Anthropic};
 pub use cleanup::{CLEANUP_TIMEOUT_MS, CleanupRejected, cleanup_request};
+pub use command::edit_selection;
 pub use http::LlmError;
 pub use openai::OpenAiCompatible;
 pub use summary::{CHUNK_TOKENS, DEFAULT_SUMMARY_PROMPT, summarize_chunked};

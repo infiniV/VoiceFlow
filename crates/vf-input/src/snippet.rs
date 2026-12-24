@@ -75,7 +75,7 @@ fn lines(bindings: &Hotkeys, target: BindTarget) -> Vec<(Line, Vec<Trigger>)> {
             (BindTarget::Exec(_), Action::Hold) => &[(false, "start"), (true, "stop")],
             (BindTarget::Exec(_), Action::Toggle) => &[(false, "toggle")],
             (BindTarget::Exec(_), _) => &[],
-            (BindTarget::Global(_), Action::Hold) => &[(false, ""), (true, "")],
+            (BindTarget::Global(_), Action::Hold | Action::Command) => &[(false, ""), (true, "")],
             (BindTarget::Global(_), _) => &[(false, "")],
         };
         for &(release, verb) in edges {
@@ -105,6 +105,8 @@ fn description(l: &Line) -> String {
         (Action::Toggle, _) => "toggle dictation",
         (Action::FixLast, _) => "fix last dictation",
         (Action::PasteLast, _) => "paste last dictation",
+        (Action::Command, false) => "start command (hold)",
+        (Action::Command, true) => "stop command (release)",
     };
     format!("VoiceFlow: {what}")
 }
@@ -236,6 +238,7 @@ mod tests {
             toggle: Some("Super+F9".parse().unwrap()),
             fix_last: Some("Super+Shift+F".parse().unwrap()),
             paste_last: Some("Fn+V".parse().unwrap()),
+            command: None,
             method: MethodPref::Auto,
         }
     }
@@ -295,6 +298,18 @@ mod tests {
     }
 
     #[test]
+    fn command_binds_press_and_release_globally_but_not_as_exec() {
+        let b = Hotkeys { command: Some("Super+E".parse().unwrap()), ..bindings() };
+        let app = "io.github.infiniv.VoiceFlow";
+        let conf = hyprland_snippet(&b, BindTarget::Global(app), HyprSyntax::Conf).unwrap();
+        let cmd: Vec<&str> = conf.lines().filter(|l| l.contains(":command")).collect();
+        assert_eq!(cmd.len(), 2, "{conf}");
+        let exec = compositor_snippet(&Compositor::Sway, &b, Path::new(EXE)).unwrap();
+        let plain = compositor_snippet(&Compositor::Sway, &bindings(), Path::new(EXE)).unwrap();
+        assert_eq!(exec, plain);
+    }
+
+    #[test]
     fn quotes_paths_with_spaces() {
         let b = Hotkeys { hold: None, ..bindings() };
         let s = compositor_snippet(&Compositor::Sway, &b, Path::new("/opt/Voice Flow/voiceflow")).unwrap();
@@ -306,7 +321,14 @@ mod tests {
         for c in [Compositor::Gnome, Compositor::Kde, Compositor::Cosmic, Compositor::Other("xfwm4".into())] {
             assert_eq!(compositor_snippet(&c, &bindings(), Path::new(EXE)), None);
         }
-        let empty = Hotkeys { hold: None, toggle: None, fix_last: None, paste_last: None, method: MethodPref::Auto };
+        let empty = Hotkeys {
+            hold: None,
+            toggle: None,
+            fix_last: None,
+            paste_last: None,
+            command: None,
+            method: MethodPref::Auto,
+        };
         assert_eq!(compositor_snippet(&Compositor::Sway, &empty, Path::new(EXE)), None);
     }
 }

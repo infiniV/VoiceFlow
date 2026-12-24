@@ -23,6 +23,7 @@ async fn main() -> anyhow::Result<()> {
         toggle: Some("Super+F9".parse()?),
         fix_last: None,
         paste_last: None,
+        command: None,
         method: MethodPref::Force(method),
     };
     let caps = Capabilities {

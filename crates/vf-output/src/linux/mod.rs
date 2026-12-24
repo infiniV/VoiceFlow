@@ -13,6 +13,12 @@ use vf_core::{AppId, Capabilities, ClipboardMethod, InjectMethod, Session};
 use crate::arboard_clip::ArboardClipboard;
 use crate::pipeline::{ClipboardSink, Injector};
 
+/// PRIMARY as text; Wayland data-control only for now.
+pub(crate) fn read_primary(timeout: std::time::Duration) -> Option<String> {
+    std::env::var_os("WAYLAND_DISPLAY")?;
+    clip::read_primary(timeout)
+}
+
 pub(crate) fn parts(caps: &Capabilities) -> (Arc<dyn ClipboardSink>, Vec<Arc<dyn Injector>>) {
     let wayland = matches!(caps.session, Session::Wayland { .. });
     let clipboard: Arc<dyn ClipboardSink> = if wayland && caps.clipboard.contains(&ClipboardMethod::DataControl) {

@@ -68,6 +68,7 @@ mod tests {
             toggle: Some(toggle.parse().unwrap()),
             fix_last: None,
             paste_last: None,
+            command: None,
             method: MethodPref::Auto,
         }
     }

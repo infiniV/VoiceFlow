@@ -25,6 +25,7 @@ export function settingsFixture(): Settings_Serialize {
       toggle: ["Ctrl", "Alt", { Char: "d" }],
       fix_last: ["Ctrl", "Alt", { Char: "f" }],
       paste_last: null,
+      command: null,
       method: "Auto",
     },
     audio: { input: null, cues: true },

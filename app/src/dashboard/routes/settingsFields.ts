@@ -43,6 +43,13 @@ export const fields: Field[] = [
   { path: "hotkeys.fix_last", section: "hotkeys", label: "Fix last dictation", help: "Opens the last text for a quick correction.", kind: { type: "chord" } },
   { path: "hotkeys.paste_last", section: "hotkeys", label: "Paste last again", kind: { type: "chord" } },
   {
+    path: "hotkeys.command",
+    section: "hotkeys",
+    label: "Command mode",
+    help: "Select text, hold, and say what to do with it. Needs an AI provider.",
+    kind: { type: "chord" },
+  },
+  {
     path: "hotkeys.method",
     section: "hotkeys",
     label: "Capture method",

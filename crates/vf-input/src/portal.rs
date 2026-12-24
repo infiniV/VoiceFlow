@@ -47,6 +47,7 @@ fn description(a: Action) -> &'static str {
         Action::Toggle => "VoiceFlow: start or stop dictation",
         Action::FixLast => "VoiceFlow: fix the last dictation",
         Action::PasteLast => "VoiceFlow: paste the last dictation",
+        Action::Command => "VoiceFlow: hold to give a command for the selected text",
     }
 }
 

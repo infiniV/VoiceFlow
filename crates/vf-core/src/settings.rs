@@ -37,6 +37,8 @@ pub struct Hotkeys {
     pub toggle: Option<Chord>,
     pub fix_last: Option<Chord>,
     pub paste_last: Option<Chord>,
+    /// Command mode: hold, speak an instruction, and the selection is rewritten (F9).
+    pub command: Option<Chord>,
     pub method: MethodPref<HotkeyMethod>,
 }
 
@@ -235,6 +237,7 @@ impl Default for Hotkeys {
             toggle: None,
             fix_last: None,
             paste_last: None,
+            command: None,
             method: MethodPref::Auto,
         }
     }
@@ -313,6 +316,7 @@ impl Settings {
             ("hotkeys.toggle", &mut h.toggle),
             ("hotkeys.fix_last", &mut h.fix_last),
             ("hotkeys.paste_last", &mut h.paste_last),
+            ("hotkeys.command", &mut h.command),
         ] {
             let Some(chord) = slot.take() else { continue };
             match chord.normalize() {
@@ -351,6 +355,7 @@ mod tests {
                 toggle: Some("Ctrl+Shift+F9".parse().unwrap()),
                 fix_last: Some("Super+F".parse().unwrap()),
                 paste_last: Some("Super+V".parse().unwrap()),
+                command: Some("Super+E".parse().unwrap()),
                 method: MethodPref::Force(HotkeyMethod::Portal),
             },
             audio: Audio { input: Some(DeviceKey("usb-mic".into())), cues: false },
@@ -435,6 +440,15 @@ mod tests {
         let errs = s.validate().unwrap_err();
         assert_eq!(errs.len(), 1);
         assert_eq!(errs[0].field, "hotkeys.toggle");
+    }
+
+    #[test]
+    fn duplicate_command_chord_rejected() {
+        let mut s = Settings::default();
+        s.hotkeys.command = Some(Chord(vec![Key::Super, Key::Ctrl]));
+        let errs = s.validate().unwrap_err();
+        assert_eq!(errs.len(), 1);
+        assert_eq!(errs[0].field, "hotkeys.command");
     }
 
     #[test]
