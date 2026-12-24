@@ -8,6 +8,8 @@ use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 use vf_core::{OverlayMethod, Phase};
 
 pub const DASHBOARD: &str = "dashboard";
+/// The dashboard's type is sized for a laptop panel; most desktop windows read better a step larger.
+const DASHBOARD_ZOOM: f64 = 1.15;
 pub const OVERLAY: &str = "overlay";
 const OVERLAY_IDLE: Duration = Duration::from_secs(30);
 
@@ -27,7 +29,9 @@ pub fn open_dashboard(app: &AppHandle, route: &str) -> tauri::Result<()> {
         .title("VoiceFlow")
         .inner_size(1120.0, 760.0)
         .min_inner_size(820.0, 560.0)
-        .build()?;
+        .zoom_hotkeys_enabled(true)
+        .build()?
+        .set_zoom(DASHBOARD_ZOOM)?;
     Ok(())
 }
 
