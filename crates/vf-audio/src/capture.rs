@@ -11,9 +11,7 @@ const PREROLL_MS: u64 = 500;
 const LEVEL_HZ: u32 = 30;
 const OPEN_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// Routes device audio: raw into the pre-roll ring while idle (no resampling), resampled to the
-/// session channel while started.
-pub(crate) struct Core {
+pub(crate) struct Router {
     in_rate: u32,
     in_channels: u16,
     resampler: Resampler,
@@ -25,11 +23,16 @@ pub(crate) struct Core {
     levels: broadcast::Sender<f32>,
 }
 
-impl Core {
-    pub(crate) fn new(preroll_ms: u64, in_rate: u32, in_channels: u16, levels: broadcast::Sender<f32>) -> Result<Core> {
+impl Router {
+    pub(crate) fn new(
+        preroll_ms: u64,
+        in_rate: u32,
+        in_channels: u16,
+        levels: broadcast::Sender<f32>,
+    ) -> Result<Router> {
         let frames = (preroll_ms * u64::from(in_rate) / 1000) as usize;
         let ring_cap = frames * usize::from(in_channels);
-        Ok(Core {
+        Ok(Router {
             in_rate,
             in_channels,
             resampler: Resampler::new(in_rate, in_channels)?,
@@ -97,14 +100,14 @@ impl Core {
     }
 }
 
-fn lock(core: &Mutex<Core>) -> std::sync::MutexGuard<'_, Core> {
-    core.lock().unwrap_or_else(PoisonError::into_inner)
+fn lock(router: &Mutex<Router>) -> std::sync::MutexGuard<'_, Router> {
+    router.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn build_typed<T>(
     device: &cpal::Device,
     config: &cpal::SupportedStreamConfig,
-    core: Arc<Mutex<Core>>,
+    router: Arc<Mutex<Router>>,
 ) -> Result<cpal::Stream>
 where
     T: cpal::SizedSample,
@@ -116,7 +119,7 @@ where
         move |data: &[T], _| {
             buf.clear();
             buf.extend(data.iter().map(|&s| <f32 as cpal::FromSample<T>>::from_sample_(s)));
-            lock(&core).push(&buf, Instant::now());
+            lock(&router).push(&buf, Instant::now());
         },
         |e| log::warn!("capture stream: {e}"),
         Some(OPEN_TIMEOUT),
@@ -127,17 +130,17 @@ where
 fn build_stream(
     device: &cpal::Device,
     config: &cpal::SupportedStreamConfig,
-    core: Arc<Mutex<Core>>,
+    router: Arc<Mutex<Router>>,
 ) -> Result<cpal::Stream> {
     use cpal::SampleFormat as F;
     let stream = match config.sample_format() {
-        F::F32 => build_typed::<f32>(device, config, core),
-        F::I16 => build_typed::<i16>(device, config, core),
-        F::I32 => build_typed::<i32>(device, config, core),
-        F::U16 => build_typed::<u16>(device, config, core),
-        F::U8 => build_typed::<u8>(device, config, core),
-        F::I8 => build_typed::<i8>(device, config, core),
-        F::F64 => build_typed::<f64>(device, config, core),
+        F::F32 => build_typed::<f32>(device, config, router),
+        F::I16 => build_typed::<i16>(device, config, router),
+        F::I32 => build_typed::<i32>(device, config, router),
+        F::U16 => build_typed::<u16>(device, config, router),
+        F::U8 => build_typed::<u8>(device, config, router),
+        F::I8 => build_typed::<i8>(device, config, router),
+        F::F64 => build_typed::<f64>(device, config, router),
         other => anyhow::bail!("unsupported sample format {other:?}"),
     }?;
     stream.play()?;
@@ -158,7 +161,7 @@ fn describe(device: &cpal::Device, kind: DeviceKind, requested: Option<&DeviceKe
 /// The always-open mic stream. Keeps a 500 ms ring; `start` replays it first (R1).
 pub struct MicSource {
     info: DeviceInfo,
-    core: Arc<Mutex<Core>>,
+    router: Arc<Mutex<Router>>,
     levels: broadcast::Sender<f32>,
     _stream: cpal::Stream,
 }
@@ -181,12 +184,12 @@ impl MicSource {
         };
         let config = dev.default_input_config()?;
         let (levels, _) = broadcast::channel(16);
-        let core =
-            Arc::new(Mutex::new(Core::new(PREROLL_MS, config.sample_rate(), config.channels(), levels.clone())?));
-        let stream = build_stream(&dev, &config, core.clone())?;
+        let router =
+            Arc::new(Mutex::new(Router::new(PREROLL_MS, config.sample_rate(), config.channels(), levels.clone())?));
+        let stream = build_stream(&dev, &config, router.clone())?;
         let info = describe(&dev, DeviceKind::Mic, requested);
         log::info!("mic open: {} ({:?} on {})", info.name, config, host.id().name());
-        Ok(MicSource { info, core, levels, _stream: stream })
+        Ok(MicSource { info, router, levels, _stream: stream })
     }
 
     /// RMS level at no more than 30 Hz, only while started.
@@ -200,11 +203,11 @@ impl CaptureSource for MicSource {
         &self.info
     }
     fn start(&mut self, tx: mpsc::Sender<PcmChunk>) -> Result<()> {
-        lock(&self.core).start(tx);
+        lock(&self.router).start(tx);
         Ok(())
     }
     fn stop(&mut self) -> Result<()> {
-        lock(&self.core).stop();
+        lock(&self.router).stop();
         Ok(())
     }
 }
@@ -214,7 +217,7 @@ pub struct LoopbackSource {
     info: DeviceInfo,
     device: cpal::Device,
     config: cpal::SupportedStreamConfig,
-    core: Arc<Mutex<Core>>,
+    router: Arc<Mutex<Router>>,
     stream: Option<cpal::Stream>,
 }
 
@@ -226,8 +229,8 @@ impl LoopbackSource {
         let (levels, _) = broadcast::channel(1);
         let info = describe(&dev, DeviceKind::Loopback, requested);
         log::info!("loopback open: {} ({:?} on {})", info.name, config, host.id().name());
-        let core = Arc::new(Mutex::new(Core::new(0, config.sample_rate(), config.channels(), levels)?));
-        Ok(LoopbackSource { info, device: dev, config, core, stream: None })
+        let router = Arc::new(Mutex::new(Router::new(0, config.sample_rate(), config.channels(), levels)?));
+        Ok(LoopbackSource { info, device: dev, config, router, stream: None })
     }
 }
 
@@ -280,12 +283,12 @@ impl CaptureSource for LoopbackSource {
         &self.info
     }
     fn start(&mut self, tx: mpsc::Sender<PcmChunk>) -> Result<()> {
-        lock(&self.core).start(tx);
+        lock(&self.router).start(tx);
         if self.stream.is_none() {
-            match build_stream(&self.device, &self.config, self.core.clone()) {
+            match build_stream(&self.device, &self.config, self.router.clone()) {
                 Ok(stream) => self.stream = Some(stream),
                 Err(e) => {
-                    lock(&self.core).stop();
+                    lock(&self.router).stop();
                     return Err(e);
                 }
             }
@@ -294,7 +297,7 @@ impl CaptureSource for LoopbackSource {
     }
     fn stop(&mut self) -> Result<()> {
         self.stream = None;
-        lock(&self.core).stop();
+        lock(&self.router).stop();
         Ok(())
     }
 }
@@ -303,13 +306,13 @@ impl CaptureSource for LoopbackSource {
 mod tests {
     use super::*;
 
-    fn core(preroll_ms: u64) -> Core {
-        Core::new(preroll_ms, SAMPLE_RATE, 1, broadcast::channel(4).0).unwrap()
+    fn router(preroll_ms: u64) -> Router {
+        Router::new(preroll_ms, SAMPLE_RATE, 1, broadcast::channel(4).0).unwrap()
     }
 
     #[test]
     fn preroll_replays_last_500ms_in_order_then_live() {
-        let mut c = core(500);
+        let mut c = router(500);
         let now = Instant::now();
         let all: Vec<f32> = (0..12_000).map(|i| i as f32).collect();
         for block in all.chunks(160) {
@@ -330,7 +333,7 @@ mod tests {
 
     #[test]
     fn preroll_holds_only_audio_since_stop() {
-        let mut c = core(500);
+        let mut c = router(500);
         let now = Instant::now();
         let (tx, mut rx) = mpsc::channel(16);
         c.start(tx);
@@ -347,7 +350,7 @@ mod tests {
 
     #[test]
     fn preroll_single_oversized_push_keeps_newest() {
-        let mut c = core(500);
+        let mut c = router(500);
         c.push(&(0..20_000).map(|i| i as f32).collect::<Vec<_>>(), Instant::now());
         let (tx, mut rx) = mpsc::channel(4);
         c.start(tx);
@@ -357,7 +360,7 @@ mod tests {
 
     #[test]
     fn zero_preroll_and_full_channel_keep_clock() {
-        let mut c = core(0);
+        let mut c = router(0);
         let now = Instant::now();
         c.push(&[1.0; 160], now);
         let (tx, mut rx) = mpsc::channel(1);
@@ -374,7 +377,7 @@ mod tests {
     #[test]
     fn levels_only_while_started() {
         let (levels, mut rx) = broadcast::channel(8);
-        let mut c = Core::new(500, SAMPLE_RATE, 1, levels).unwrap();
+        let mut c = Router::new(500, SAMPLE_RATE, 1, levels).unwrap();
         let t0 = Instant::now();
         c.push(&[0.5; 160], t0);
         assert!(rx.try_recv().is_err());
@@ -385,7 +388,7 @@ mod tests {
 
     #[test]
     fn preroll_at_device_rate_is_resampled_on_start() {
-        let mut c = Core::new(500, 48_000, 2, broadcast::channel(4).0).unwrap();
+        let mut c = Router::new(500, 48_000, 2, broadcast::channel(4).0).unwrap();
         let now = Instant::now();
         for _ in 0..100 {
             c.push(&[0.25; 960], now);
