@@ -55,7 +55,7 @@ const CHUNK: usize = RATE / 10;
 const MIN_DECODE: usize = RATE / 10;
 
 /// Audio without a voice is decoded again with at least `CHECK_SILENCE` after it and no shorter than `CHECK_TOTAL`, to
-/// see whether the model still hears words. Measured on 537 empty taps: docs/v2/evidence/speech.md.
+/// see whether the model still hears words. Measured on 1,287 empty taps: docs/v2/evidence/speech.md.
 const CHECK_SILENCE: usize = 3 * RATE;
 const CHECK_TOTAL: usize = 6 * RATE;
 
