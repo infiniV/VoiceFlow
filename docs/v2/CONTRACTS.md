@@ -8,7 +8,7 @@ Sources for each decision are in `research/01` to `research/07`.
 
 ```
 voiceflow (main process, Tauri 2.13, Rust)
-  ├─ runtime actor        owns Phase, runs Effects, the only writer of dictation state
+  ├─ runtime actor        steps the take machine, runs its Effects, the only writer of dictation state
   ├─ input                hotkey backends -> HotkeyEvent channel
   ├─ audio                mic always-open stream with 500 ms pre-roll; meeting mic + loopback
   ├─ output               clipboard + paste ladder
@@ -37,7 +37,7 @@ CLI on the same binary:
 repo/                                  git worktree, branch v2 (from main)
   Cargo.toml                           [workspace] members = ["crates/*", "app/src-tauri"]
   crates/
-    vf-core/       types below + dictation reducer. No IO, no async runtime deps except trait defs
+    vf-core/       types below + the take machine. No IO, no async runtime deps except trait defs
     vf-audio/      cpal capture, pre-roll ring, resample to 16 kHz mono, level meter, device list,
                    loopback capture (PipeWire monitor / WASAPI loopback / CoreAudio tap), WavWriter
     vf-stt/        SpeechEngine impl: supervisor + worker + wire protocol, catalog, downloader
@@ -265,6 +265,7 @@ pub struct DictationRecord {
     pub fin: Option<String>, pub edit_rate: Option<f32>, pub audio_ms: u64, pub stt_model: ModelId,
     pub llm_model: Option<String>, pub t_stt_ms: u64, pub t_tail_ms: u64, pub t_rules_ms: u64,
     pub t_llm_ms: Option<u64>, pub t_paste_ms: u64, pub delivery: Delivery,
+    pub saved: bool, pub outcome: Option<Outcome> /* None: still running */, pub ended_at: Option<String>, pub has_audio: bool,
 }
 ```
 
@@ -288,62 +289,26 @@ pub struct Recording {
 
 Audio layout is unchanged from v1 ADR 0001: two sources give stereo 16 kHz PCM16 (L = mic, R = loopback), one source gives mono. Speaker comes from the channel for free: L is `Me`, R is `Them`. Diarizing R into several speakers is v2.1.
 
-## 4. Dictation reducer (vf-core, pure)
+## 4. The take machine (vf-core, pure)
+
+A take is one dictation, from key down to one `Outcome`. The code is the contract: `crates/vf-core/src/dictation.rs`.
 
 ```rust
-pub enum Mode { Hold, Toggle }
-pub enum Phase {
-    Idle,
-    Recording { s: SessionId, mode: Mode, since_ms: u64 },
-    Transcribing { s: SessionId },
-    Cleaning { s: SessionId, text: String },   // after-rules text, delivered if cleanup fails
-    Delivering { s: SessionId },
-    Failed { message: String },
-}
-pub enum Input {
-    HoldDown { key: TalkKey }, HoldUp { held_ms: u64 }, TogglePress, CliStart, CliStop, CliToggle, Cancel,
-    SttDone { s: SessionId, text: String /* after rules */, audio_ms: u64 },
-    SttFailed { s: SessionId, error: String },
-    CleanupDone { s: SessionId, text: String }, CleanupFailed { s: SessionId },
-    Delivered { s: SessionId, delivery: Delivery },
-    ClearError,
-}
-pub enum TalkKey { Main, Language, Command }
-pub enum Cue { Start, Stop, Cancel, Busy, Error }
-pub enum Effect {
-    BeginCapture { s: SessionId, key: TalkKey }, EndCapture { s: SessionId }, AbortCapture { s: SessionId },
-    Cleanup { s: SessionId, text: String }, Deliver { s: SessionId, text: String },
-    Persist { s: SessionId }, Emit(Phase), Cue(Cue), ClearErrorAfter { ms: u64 },
-}
-pub struct Policy { pub cleanup: bool, pub min_audio_ms: u64 /* 300 */ }
-pub fn step(p: &Phase, i: Input, pol: &Policy, next_session: SessionId, now_ms: u64) -> (Phase, Vec<Effect>);
+impl Machine { pub fn step(&mut self, event: Event, now_ms: u64) -> Vec<Effect>; pub fn phase(&self) -> Phase; }
+pub enum Phase { Idle, Starting { s }, Recording { s, mode, since_ms }, Transcribing { s }, Cleaning { s, text }, Delivering { s } }
+pub enum Outcome { Delivered, Kept { why: Kept }, Empty { why: Empty }, Cancelled, Failed { error }, TooShort }
+pub enum Kept { Quiet, TimeLimit, MicLost, DiskError, Restart, Retry }
+pub enum Empty { NoSpeech, DeadMic, MissedSpeech }
 ```
 
-| From | Input | To | Effects |
-|---|---|---|---|
-| Idle | HoldDown | Recording{Hold} | BeginCapture, Cue(Start), Emit |
-| Idle | TogglePress, CliToggle, CliStart | Recording{Toggle} | BeginCapture, Cue(Start), Emit |
-| Recording{Hold} | HoldUp, held < 500 ms (`TAP_MS`) | Recording{Toggle}, same `s` | Emit (a tap latches) |
-| Recording{Hold} | HoldUp, held longer | Transcribing | EndCapture, Cue(Stop), Emit |
-| Recording (either mode) | HoldDown | Transcribing | EndCapture, Cue(Stop), Emit. Key repeat is dropped before the reducer, so this is a real second press |
-| Recording{Toggle} | TogglePress, CliToggle, CliStop | Transcribing | EndCapture, Cue(Stop), Emit |
-| Recording{Toggle} | HoldUp | unchanged | none |
-| Recording | Cancel | Idle | AbortCapture, Cue(Cancel), Emit |
-| Transcribing | SttDone, text empty or audio_ms < min | Idle | Emit (no history row, R3) |
-| Transcribing | SttDone, cleanup on | Cleaning | Cleanup, Emit |
-| Transcribing | SttDone, cleanup off | Delivering | Deliver, Emit |
-| Transcribing | SttFailed | Failed | Cue(Error), Emit, ClearErrorAfter 1000 (R6) |
-| Cleaning | CleanupDone | Delivering | Deliver(cleaned), Emit |
-| Cleaning | CleanupFailed | Delivering | Deliver(after-rules text held in `Cleaning`), Emit. Cleanup never loses a dictation |
-| Failed | HoldDown, TogglePress, CliToggle, CliStart | Recording | as from Idle (a press during the error flash is not lost) |
-| Recording (either mode) | CliStop, CliToggle | Transcribing | EndCapture, Cue(Stop), Emit |
-| Transcribing, Cleaning | Cancel | Idle | AbortCapture, Cue(Cancel), Emit |
-| Delivering | Delivered | Idle | Persist, Emit |
-| Failed | ClearError | Idle | Emit |
-| Transcribing, Cleaning, Delivering | HoldDown, TogglePress, Cli* | unchanged | Cue(Busy) |
-| any | event whose `s` is not the current session | unchanged | none |
+- The microphone and the pipeline behind it are two halves. A new take records while the last one is decoded or pasted; sealed takes wait their turn. A text that gets ready while a talk key is held is pasted when the key comes up.
+- `Effect::Begin` creates `takes/<uid>.wav` and the row before `OpenMic`. Every `Begin` gets one `Finish`.
+- A press under 500 ms (`TAP_MS`) latches, a longer one is hold-to-talk, a second press ends any take. Under 300 ms leaves nothing behind.
+- 60 s of silence ends a held take (a lost release), 5 minutes a latched one, 30 minutes any. These, a lost microphone and a full disk end as `Kept`: the text goes to history, never to the cursor or the clipboard.
+- Every wait has a deadline. A live transcript that fails or hangs is decoded again from the file by another worker on the CPU. An empty one that sounded like a voice is decoded again without the voice gate, then ends as `Empty(MissedSpeech)`.
+- Cleanup never loses a dictation: if it fails, the after-rules text goes out.
 
-The runtime actor in `app/src-tauri` is the only caller of `step` and the only writer of `Phase`. Every other component sends it an `Input` over one mpsc channel. The runtime keeps the session's draft `DictationRecord` and fills it as effects complete.
+The actor in `app/src-tauri/src/take/` is the only caller of `step`. Other components send it an `Event` over one channel. Settings are frozen at key down. At start, `take::recover` transcribes takes that have no outcome into history as `Kept(Restart)`. `Store::sweep_audio` deletes audio 24 h after a take ended, unless the row is starred, and never a file outside the data folder. With `history.keep_audio` off, only `Delivered` takes drop their audio at once.
 
 ## 5. UI bridge (tauri-specta)
 
@@ -357,7 +322,7 @@ The shapes named here but not in §3 (`Paths`, `ModelRow`, `HistoryQuery`, `Page
 | dictation | `dictation_start`, `dictation_stop`, `dictation_cancel`, `paste_last` |
 | audio | `list_devices -> Vec<DeviceInfo>`, `mic_test(on: bool)` |
 | models | `list_models -> Vec<ModelRow>`, `download_model(id)`, `cancel_download(id)`, `delete_model(id)`, `select_model(id)`, `import_model_file(path)` |
-| history | `history_list(HistoryQuery) -> Page<DictationRecord>`, `history_edit(id, fin) -> Vec<DictionaryEntry>` (learned), `history_delete(id)`, `stats -> Stats`, `learning_metrics -> LearningMetrics` |
+| history | `history_list(HistoryQuery) -> Page<DictationRecord>`, `history_edit(id, fin) -> Vec<DictionaryEntry>` (learned), `history_delete(id)`, `history_audio(id) -> Option<PathBuf>`, `history_retranscribe(id, model: Option<ModelId>) -> String` (saved only when the take has no text), `stats -> Stats`, `learning_metrics -> LearningMetrics` |
 | dictionary | `dictionary_list`, `dictionary_upsert(DictionaryEntry)`, `dictionary_set_status(id, EntryStatus)`, `dictionary_delete(id)` |
 | providers | `providers_list`, `provider_upsert(Provider, api_key: Option<String>)`, `provider_delete(id)`, `provider_test(id) -> u64 /* ms */`, `provider_models(id) -> Vec<String>` |
 | meetings | `meeting_sources -> Vec<DeviceInfo>`, `meeting_start(mic, loopback)`, `meeting_pause`, `meeting_resume`, `meeting_stop -> Recording`, `recordings_list`, `recording_get(id) -> RecordingDetail`, `recording_update(id, title, notes)`, `recording_delete(id)`, `recording_transcribe(id, model: Option<ModelId>)`, `recording_summarize(id)`, `recording_cancel_job(id)`, `recording_export(id, ExportFormat) -> PathBuf`, `recording_import(path)` |
@@ -369,8 +334,9 @@ Events (typed `tauri_specta::Event`):
 |---|---|---|
 | `PhaseEvent` | `Phase` | on change |
 | `LevelEvent` | `{ rms: f32 }` | ≤ 30 Hz, only while recording |
-| `PartialEvent` | `{ text: String }` | per finished VAD segment |
+| `PartialEvent` | `{ s: SessionId, text: String }` | per finished VAD segment |
 | `DeliveredEvent` | `{ text: String, delivery: Delivery }` | per dictation |
+| `TakeEvent` | `{ id: Option<DictationId>, outcome: Outcome, notice: Option<String> }` | per take, once its row is written |
 | `ModelEvent` | `{ id: ModelId, status: ModelStatus }` | ≤ 10 Hz |
 | `MeetingEvent` | `{ id, state, elapsed_ms, level_l, level_r }` | ≤ 10 Hz |
 | `JobEvent` | `{ id: RecordingId, kind: JobKind, state: JobState }` | ≤ 2 Hz |
