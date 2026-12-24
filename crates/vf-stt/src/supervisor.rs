@@ -50,7 +50,6 @@ impl Supervisor {
         Supervisor::with_args(exe, vec!["stt-worker".into()])
     }
 
-    /// Like [`Supervisor::new`] with explicit worker arguments.
     pub fn with_args(exe: PathBuf, args: Vec<OsString>) -> Supervisor {
         Supervisor {
             exe,
@@ -61,12 +60,10 @@ impl Supervisor {
         }
     }
 
-    /// The loaded model and backend, if any.
     pub fn info(&self) -> Option<EngineInfo> {
         self.info.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// Process id of the running worker, if one is up.
     pub async fn worker_pid(&self) -> Option<u32> {
         let st = self.state.lock().await;
         st.worker.as_ref().and_then(|w| w.child.id())
@@ -116,7 +113,6 @@ impl Supervisor {
         Ok(Worker { child, stdin, replies })
     }
 
-    /// Makes sure a live worker holds the current model, spawning and loading as needed.
     async fn ensure(&self, st: &mut State) -> std::result::Result<(), Failure> {
         if let Some(w) = st.worker.as_mut()
             && w.child.try_wait().ok().flatten().is_none()
@@ -149,7 +145,6 @@ impl Supervisor {
         r.map_err(|e| Failure::Retry(anyhow!("worker pipe: {e}")))
     }
 
-    /// Sends `req` and waits for its terminal reply, forwarding progress.
     async fn call(
         &self,
         st: &mut State,
@@ -203,8 +198,7 @@ impl Supervisor {
         }
     }
 
-    /// Replays the held session onto a fresh worker, then finishes it.
-    async fn finish_once(&self, st: &mut State, s: SessionId) -> std::result::Result<SttResult, Failure> {
+    async fn replay_and_finish(&self, st: &mut State, s: SessionId) -> std::result::Result<SttResult, Failure> {
         self.ensure(st).await?;
         let Some((sid, opts, pcm)) = st.session.clone() else {
             return Err(Failure::Fatal(anyhow!("no session {}", s.0)));
@@ -291,7 +285,7 @@ impl SpeechEngine for Supervisor {
         let r = match first {
             Err(Failure::Retry(e)) => {
                 log::warn!("stt finish failed ({e}); replaying the session on a fresh worker");
-                self.finish_once(&mut st, s).await
+                self.replay_and_finish(&mut st, s).await
             }
             other => other,
         };

@@ -29,7 +29,6 @@ pub struct Decoded {
     pub segments: Vec<(u64, u64, String)>,
 }
 
-/// What the worker needs from a speech model. The real one is transcribe.cpp; tests use fakes.
 pub trait Engine {
     fn load(&mut self, spec: &ModelSpec, path: &Path, compute: ComputePref) -> Result<EngineInfo, Fault>;
     fn decode(&mut self, pcm: &[f32], opts: &SttOptions, timestamps: bool) -> Result<Decoded, Fault>;
@@ -56,7 +55,6 @@ const MIN_SEGMENT_MS: usize = 1_000;
 /// A tail with less speech than this is noise and is not decoded.
 const MIN_SPEECH_MS: usize = 250;
 
-/// Incremental state of one held-key session.
 struct Dictation {
     s: SessionId,
     opts: SttOptions,
@@ -404,7 +402,8 @@ pub fn transcribe_file(
 mod tests {
     use super::*;
 
-    /// Speech wherever |sample| > 0.1; decodes to one word per 100 ms of input.
+    const SPEECH_LEVEL: f32 = 0.1;
+
     struct Fake {
         vad: bool,
         decodes: Vec<usize>,
@@ -427,7 +426,7 @@ mod tests {
             let n = self.pending.len() / 512;
             let probs = self.pending[..n * 512]
                 .chunks(512)
-                .map(|f| if f.iter().any(|v| v.abs() > 0.1) { 1.0 } else { 0.0 })
+                .map(|f| if f.iter().any(|v| v.abs() > SPEECH_LEVEL) { 1.0 } else { 0.0 })
                 .collect();
             self.pending.drain(..n * 512);
             probs
