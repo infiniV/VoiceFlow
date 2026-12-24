@@ -1,9 +1,11 @@
 //! [`Engine`] over transcribe.cpp, with Silero VAD loaded from the model's directory.
-use crate::worker::{Decoded, Engine, Fault, RATE};
+use crate::worker::{Decoded, Engine, Fault, RATE, Stopper};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 use transcribe_cpp::{
-    Backend, Model, ModelOptions, RunOptions, Session, TimestampKind, Transcript, VadOptions, VadSession,
+    Backend, CancelToken, Model, ModelOptions, RunOptions, Session, TimestampKind, Transcript, VadOptions, VadSession,
+    VadSessionOptions,
 };
 use vf_core::{ComputePref, EngineInfo, Language, ModelSpec, SttOptions};
 
@@ -14,6 +16,9 @@ pub const VAD_FILE: &str = "silero-vad-v6.2-F32.gguf";
 pub struct TcEngine {
     asr: Option<(Model, Session, TimestampKind)>,
     vad: Option<(VadSession, usize)>,
+    /// The file `vad` came from.
+    vad_path: Option<PathBuf>,
+    cancel: CancelToken,
     gpu: bool,
     max_samples: usize,
 }
@@ -71,6 +76,15 @@ pub fn find_vad(dir: &Path) -> Option<PathBuf> {
     })
 }
 
+/// `threads` 0 lets the library choose. Each call loads the model (1 MB) again: a stream on one blocks its other users.
+fn open_vad(path: &Path, threads: i32) -> transcribe_cpp::Result<(VadSession, usize)> {
+    let model = Model::load_with(path, &ModelOptions { backend: Backend::Cpu, ..Default::default() })?;
+    Ok((
+        model.vad_session_with(&VadSessionOptions { n_threads: threads })?,
+        model.vad_info()?.frame_samples.max(1) as usize,
+    ))
+}
+
 fn backend_name(model: &Model) -> (String, bool) {
     match model.device() {
         Ok(d) if d.kind != "cpu" && d.kind != "accel" => (format!("{}:{}", d.kind, d.description), true),
@@ -82,7 +96,7 @@ impl Engine for TcEngine {
     fn load(&mut self, spec: &ModelSpec, path: &Path, compute: ComputePref) -> Result<EngineInfo, Fault> {
         let t = Instant::now();
         self.asr = None;
-        self.vad = None;
+        (self.vad, self.vad_path) = (None, None);
         transcribe_cpp::init_backends_default().map_err(|e| fault(e, false))?;
         let backend = match compute {
             ComputePref::Cpu => Backend::Cpu,
@@ -106,17 +120,14 @@ impl Engine for TcEngine {
                 return Err(f);
             }
         }
+        session.set_cancel_token(&self.cancel);
         self.asr = Some((model, session, caps.max_timestamp_kind));
 
         match path.parent().and_then(find_vad) {
-            Some(vad_path) => {
-                let vad = Model::load_with(&vad_path, &ModelOptions { backend: Backend::Cpu, ..Default::default() })
-                    .and_then(|m| Ok((m.vad_info()?.frame_samples, m.vad_session()?)));
-                match vad {
-                    Ok((frame, s)) => self.vad = Some((s, frame.max(1) as usize)),
-                    Err(e) => log::warn!("stt-worker: VAD {} unusable, decoding whole clips: {e}", vad_path.display()),
-                }
-            }
+            Some(vad_path) => match open_vad(&vad_path, 0) {
+                Ok(vad) => (self.vad, self.vad_path) = (Some(vad), Some(vad_path)),
+                Err(e) => log::warn!("stt-worker: VAD {} unusable, decoding whole clips: {e}", vad_path.display()),
+            },
             None => log::warn!("stt-worker: no VAD model next to {}, decoding whole clips", path.display()),
         }
         Ok(EngineInfo { model: spec.id.clone(), backend: name, load_ms: t.elapsed().as_millis() as u64 })
@@ -183,6 +194,18 @@ impl Engine for TcEngine {
                 None
             }
         }
+    }
+
+    fn listener(&self) -> Result<Option<Box<dyn Engine>>, Fault> {
+        let Some(path) = &self.vad_path else { return Ok(None) };
+        // One thread: it reads whole meetings while a take is decoded.
+        let vad = open_vad(path, 1).map_err(|e| fault(e, false))?;
+        Ok(Some(Box::new(TcEngine { vad: Some(vad), ..Default::default() })))
+    }
+
+    fn stopper(&self) -> Option<Stopper> {
+        let cancel = self.cancel.clone();
+        Some(Arc::new(move |stop| if stop { cancel.cancel() } else { cancel.reset() }))
     }
 }
 

@@ -1,35 +1,96 @@
 #![allow(clippy::print_stdout, reason = "harness = false test binary prints its own results")]
-use std::path::Path;
-use std::time::Duration;
+//! The supervisor against a scripted worker: this binary, started again as `stt-worker`. The audio is the script.
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+use tokio::runtime::Handle;
+use tokio::sync::mpsc;
 use vf_core::{
-    Channel, ComputePref, EngineInfo, ModelFamily, ModelId, ModelRole, ModelSpec, SessionId, SpeechEngine, SttOptions,
+    Channel, ComputePref, EngineInfo, FileJob, ModelFamily, ModelId, ModelRole, ModelSpec, Piece, SessionId,
+    SpeechEngine, SttOptions, SttResult, TimedText,
 };
-use vf_stt::Supervisor;
-use vf_stt::worker::{Decoded, Engine, Fault};
+use vf_stt::worker::{Decoded, Engine, Fault, RATE, Stopper};
+use vf_stt::{Lane, Limits, Supervisor, TakeFile};
 
 const GPU_FAULT_SAMPLE: f32 = 9.0;
 /// ggml aborts the whole process on some memory errors instead of returning them.
 const GPU_ABORT_SAMPLE: f32 = 8.0;
+/// The decode never comes back, on any processor.
+const HANG_SAMPLE: f32 = 7.0;
+/// The process dies in the decode, on any processor.
+const CRASH_SAMPLE: f32 = 6.0;
+/// Each second of this takes 50 ms, and a stopper stops it.
+const SLOW_SAMPLE: f32 = 5.0;
+/// Fails or hangs only as long as the file named in the language option exists; the decode deletes it.
+const ONCE: &str = "once:";
 
+const QUICK: Limits = Limits {
+    tick: Duration::from_millis(50),
+    ping: Duration::from_millis(1_000),
+    decode: Duration::from_millis(500),
+    load: Duration::from_millis(1_500),
+    shaders: Duration::ZERO,
+    leave: Duration::from_millis(500),
+};
+
+#[derive(Default)]
 struct Fake {
     gpu: bool,
+    stop: Arc<AtomicBool>,
+}
+
+fn hang() -> ! {
+    loop {
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// True once per file: whoever deletes it has the accident.
+fn first(path: &Path) -> bool {
+    std::fs::remove_file(path).is_ok()
 }
 
 impl Engine for Fake {
     fn load(&mut self, spec: &ModelSpec, path: &Path, compute: ComputePref) -> Result<EngineInfo, Fault> {
         self.gpu = compute != ComputePref::Cpu;
-        if self.gpu && path.ends_with("gpu-load-aborts.gguf") {
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        if self.gpu && name == "gpu-load-aborts.gguf" {
             std::process::exit(134);
+        }
+        if self.gpu && name == "gpu-is-full.gguf" {
+            return Err(Fault { message: "out of device memory".into(), gpu: true });
+        }
+        if name == "hangs.gguf" || (name == "hangs-once.gguf" && first(path)) {
+            hang();
+        }
+        if name == "slow.gguf" {
+            std::thread::sleep(Duration::from_millis(400));
         }
         let backend = if self.gpu { "vulkan:fake" } else { "cpu" };
         Ok(EngineInfo { model: spec.id.clone(), backend: backend.into(), load_ms: 1 })
     }
-    fn decode(&mut self, pcm: &[f32], _: &SttOptions, _: bool) -> Result<Decoded, Fault> {
+    fn decode(&mut self, pcm: &[f32], opts: &SttOptions, _: bool) -> Result<Decoded, Fault> {
         if self.gpu && pcm.contains(&GPU_FAULT_SAMPLE) {
             return Err(Fault { message: "out of device memory".into(), gpu: true });
         }
         if self.gpu && pcm.contains(&GPU_ABORT_SAMPLE) {
             std::process::exit(134);
+        }
+        let accident = opts.vocabulary.first().and_then(|v| v.strip_prefix(ONCE)).is_none_or(|p| first(Path::new(p)));
+        if accident && pcm.contains(&HANG_SAMPLE) {
+            hang();
+        }
+        if accident && pcm.contains(&CRASH_SAMPLE) {
+            std::process::exit(1);
+        }
+        if pcm.contains(&SLOW_SAMPLE) {
+            for _ in 0..pcm.len() / RATE {
+                if self.stop.load(Ordering::SeqCst) {
+                    return Err(Fault::new("stopped"));
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
         }
         Ok(Decoded { text: format!("{} samples", pcm.len()), ..Default::default() })
     }
@@ -43,12 +104,16 @@ impl Engine for Fake {
     fn vad_spans(&mut self, _: &[f32]) -> Option<Vec<(usize, usize)>> {
         None
     }
+    fn stopper(&self) -> Option<Stopper> {
+        let stop = self.stop.clone();
+        Some(Arc::new(move |on| stop.store(on, Ordering::SeqCst)))
+    }
 }
 
-fn spec() -> ModelSpec {
+fn model(id: &str) -> ModelSpec {
     ModelSpec {
-        id: ModelId("custom:fake".into()),
-        name: "fake".into(),
+        id: ModelId(format!("custom:{id}")),
+        name: id.into(),
         family: ModelFamily::Whisper,
         file: "fake.gguf".into(),
         url: String::new(),
@@ -63,141 +128,123 @@ fn spec() -> ModelSpec {
     }
 }
 
-fn supervisor() -> Supervisor {
-    Supervisor::new(std::env::current_exe().unwrap())
+/// A folder for one test, and the workers it started: they must all be gone at the end.
+struct World {
+    dir: PathBuf,
+    sup: Arc<Supervisor>,
+    seen: Vec<u32>,
 }
 
-fn kill_hard(pid: u32) -> bool {
-    let pid = pid.to_string();
-    let mut cmd = if cfg!(windows) {
-        let mut c = std::process::Command::new("taskkill");
-        c.args(["/F", "/PID", &pid]);
-        c
-    } else {
-        let mut c = std::process::Command::new("kill");
-        c.args(["-9", &pid]);
-        c
-    };
-    cmd.status().is_ok_and(|s| s.success())
-}
-
-async fn dictate(sup: &Supervisor, s: u64, pcm: Vec<f32>) -> anyhow::Result<String> {
-    let s = SessionId(s);
-    sup.begin(s, SttOptions::default()).await?;
-    for c in pcm.chunks(1600) {
-        sup.push(s, c.to_vec()).await?;
+impl World {
+    fn new(name: &str) -> World {
+        let dir = std::env::temp_dir().join(format!("vf-stt-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sup = Supervisor::with_limits(std::env::current_exe().unwrap(), Handle::current(), QUICK);
+        World { dir, sup: Arc::new(sup), seen: vec![] }
     }
-    Ok(sup.finish(s).await?.text)
-}
 
-async fn restarts_after_the_worker_is_killed() {
-    let sup = supervisor();
-    sup.load(&spec(), Path::new("/fake.gguf"), ComputePref::Cpu).await.unwrap();
-    assert_eq!(dictate(&sup, 1, vec![0.0; 16_000]).await.unwrap(), "16000 samples");
+    async fn load(&mut self, file: &str, compute: ComputePref) -> EngineInfo {
+        let info = self.sup.load(&model("fake"), &self.dir.join(file), compute).await.unwrap();
+        self.pid();
+        info
+    }
 
-    let s = SessionId(2);
-    sup.begin(s, SttOptions::default()).await.unwrap();
-    sup.push(s, vec![0.0; 8_000]).await.unwrap();
-    let pid = sup.worker_pid().await.unwrap();
-    assert!(kill_hard(pid), "kill worker {pid}");
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    sup.push(s, vec![0.0; 8_000]).await.unwrap();
-    let r = sup.finish(s).await.unwrap();
-    assert_eq!(r.text, "16000 samples", "the held session is replayed onto the new worker");
-    assert_eq!(sup.restarts().await, 1);
-    assert_ne!(sup.worker_pid().await.unwrap(), pid);
-    assert_eq!(dictate(&sup, 3, vec![0.0; 3_200]).await.unwrap(), "3200 samples");
-}
+    fn pid(&mut self) -> u32 {
+        let pid = self.sup.worker_pid().expect("a worker");
+        self.seen.push(pid);
+        pid
+    }
 
-async fn a_gpu_fault_costs_one_take_on_the_cpu() {
-    let sup = supervisor();
-    let info = sup.load(&spec(), Path::new("/fake.gguf"), ComputePref::Gpu).await.unwrap();
-    assert_eq!(info.backend, "vulkan:fake");
-    for (i, sample) in [GPU_FAULT_SAMPLE, GPU_ABORT_SAMPLE].into_iter().enumerate() {
-        let i = i as u64;
-        let mut pcm = vec![0.0; 16_000];
-        pcm[100] = sample;
-        assert_eq!(dictate(&sup, 2 * i + 1, pcm).await.unwrap(), "16000 samples", "the take survives");
-        assert_eq!(sup.info().unwrap().backend, "cpu", "this take ran on the CPU");
-        assert_eq!(sup.restarts().await, i as u32 + 1);
+    /// A file that makes the next accident happen, and the option that names it.
+    fn once(&self, name: &str) -> SttOptions {
+        let path = self.dir.join(name);
+        std::fs::write(&path, "").unwrap();
+        SttOptions { vocabulary: vec![format!("{ONCE}{}", path.display())], ..Default::default() }
+    }
 
-        assert_eq!(dictate(&sup, 2 * i + 2, vec![0.0; 3_200]).await.unwrap(), "3200 samples");
-        assert_eq!(sup.info().unwrap().backend, "vulkan:fake", "the next take is back on the GPU");
-        assert_eq!(sup.restarts().await, i as u32 + 1, "going back to the GPU is a reload, not a crash");
+    fn wav(&self, name: &str, pcm: &[f32]) -> PathBuf {
+        let path = self.dir.join(name);
+        let (channels, sample_rate, sample_format) = (1, RATE as u32, hound::SampleFormat::Float);
+        let spec = hound::WavSpec { channels, sample_rate, bits_per_sample: 32, sample_format };
+        let mut w = hound::WavWriter::create(&path, spec).unwrap();
+        pcm.iter().for_each(|v| w.write_sample(*v).unwrap());
+        w.finalize().unwrap();
+        path
+    }
+
+    fn take_file(&self, pcm: &[f32], opts: SttOptions) -> TakeFile {
+        TakeFile {
+            model: model("fake"),
+            model_path: self.dir.join("fake.gguf"),
+            compute: ComputePref::Cpu,
+            wav: self.wav("take.wav", pcm),
+            opts,
+            lane: Lane::Live,
+        }
+    }
+
+    fn meeting(&self, id: &str, pcm: &[f32], opts: SttOptions) -> FileJob {
+        FileJob {
+            model: model(id),
+            model_path: self.dir.join(format!("{id}.gguf")),
+            compute: ComputePref::Cpu,
+            wav: self.wav(&format!("{id}.wav"), pcm),
+            ch: Channel::Mono,
+            opts,
+            from: 0,
+        }
+    }
+
+    fn start(&self, job: FileJob) -> Running {
+        let (tx, pieces) = mpsc::unbounded_channel();
+        let sup = self.sup.clone();
+        Running { pieces, task: tokio::spawn(async move { sup.transcribe_file(job, tx).await }) }
+    }
+
+    async fn end(mut self) {
+        self.seen.extend(self.sup.worker_pid());
+        drop(self.sup);
+        let t = Instant::now();
+        while cfg!(target_os = "linux") && self.seen.iter().any(|p| alive(*p)) {
+            assert!(t.elapsed() < Duration::from_secs(3), "a worker is left behind: {:?}", self.seen);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        std::fs::remove_dir_all(&self.dir).unwrap();
     }
 }
 
-async fn a_gpu_that_cannot_load_the_model_leaves_takes_on_the_cpu() {
-    let sup = supervisor();
-    let info = sup.load(&spec(), Path::new("/gpu-load-aborts.gguf"), ComputePref::Auto).await.unwrap();
-    assert_eq!(info.backend, "cpu");
-    let pid = sup.worker_pid().await;
-    assert_eq!(dictate(&sup, 1, vec![0.0; 3_200]).await.unwrap(), "3200 samples");
-    assert_eq!(sup.worker_pid().await, pid, "a driver that crashes on load is not tried before every take");
+struct Running {
+    pieces: mpsc::UnboundedReceiver<Piece>,
+    task: tokio::task::JoinHandle<anyhow::Result<SttResult>>,
 }
 
-async fn a_file_job_keeps_the_held_take() {
-    let sup = supervisor();
-    sup.load(&spec(), Path::new("/fake.gguf"), ComputePref::Gpu).await.unwrap();
-    let mut pcm = vec![0.0; 16_000];
-    pcm[100] = GPU_FAULT_SAMPLE;
-    dictate(&sup, 1, pcm.clone()).await.unwrap();
+impl Running {
+    async fn first_piece(&mut self) -> Piece {
+        loop {
+            let p = self.pieces.recv().await.expect("the job goes on");
+            if p.upto > 0 {
+                return p;
+            }
+        }
+    }
 
-    let dir = std::env::temp_dir().join(format!("vf-stt-held-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let wav = dir.join("a.wav");
-    let ws = hound::WavSpec {
-        channels: 1,
-        sample_rate: 16_000,
-        bits_per_sample: 32,
-        sample_format: hound::SampleFormat::Float,
-    };
-    let mut w = hound::WavWriter::create(&wav, ws).unwrap();
-    pcm.iter().for_each(|v| w.write_sample(*v).unwrap());
-    w.finalize().unwrap();
-    let s = SessionId(2);
-    sup.begin(s, SttOptions::default()).await.unwrap();
-    sup.push(s, vec![0.0; 8_000]).await.unwrap();
-    let file = sup.transcribe_file(&wav, Channel::Mono, SttOptions::default(), tokio::sync::mpsc::channel(8).0).await;
-    assert_eq!(file.unwrap().text, "16000 samples", "the file job falls back to the CPU too");
-    sup.push(s, vec![0.0; 8_000]).await.unwrap();
-    assert_eq!(sup.finish(s).await.unwrap().text, "16000 samples", "the worker was replaced under a held take");
-    std::fs::remove_dir_all(&dir).unwrap();
+    /// The result, once it is sure that the pieces say the same and nothing comes twice.
+    async fn whole(mut self, samples: usize) -> SttResult {
+        let r = self.task.await.unwrap().unwrap();
+        self.pieces.close();
+        let mut sent = Vec::new();
+        while let Ok(p) = self.pieces.try_recv() {
+            sent.extend(p.segments);
+        }
+        assert!(r.segments.ends_with(&sent), "{sent:?} of {:?}", r.segments);
+        let said: usize = r.segments.iter().map(said).sum();
+        assert_eq!(said, samples, "every sample once: {:?}", r.segments);
+        r
+    }
 }
 
-async fn transcribe_file_reports_progress() {
-    let dir = std::env::temp_dir().join(format!("vf-stt-sup-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let wav = dir.join("a.wav");
-    let ws = hound::WavSpec {
-        channels: 2,
-        sample_rate: 16_000,
-        bits_per_sample: 16,
-        sample_format: hound::SampleFormat::Int,
-    };
-    let mut w = hound::WavWriter::create(&wav, ws).unwrap();
-    for _ in 0..16_000 * 3 {
-        w.write_sample(1000i16).unwrap();
-        w.write_sample(0i16).unwrap();
-    }
-    w.finalize().unwrap();
-
-    let sup = supervisor();
-    assert!(
-        sup.transcribe_file(&wav, Channel::Left, SttOptions::default(), tokio::sync::mpsc::channel(8).0).await.is_err()
-    );
-    sup.load(&spec(), Path::new("/fake.gguf"), ComputePref::Cpu).await.unwrap();
-    let (tx, mut rx) = tokio::sync::mpsc::channel(64);
-    let r = sup.transcribe_file(&wav, Channel::Left, SttOptions::default(), tx).await.unwrap();
-    assert_eq!(r.text, "48000 samples");
-    assert_eq!(r.timings.audio_ms, 3000);
-    let mut seen = Vec::new();
-    while let Ok(p) = rx.try_recv() {
-        seen.push(p);
-    }
-    assert_eq!(seen.first(), Some(&0.0));
-    assert_eq!(seen.last(), Some(&1.0));
-    std::fs::remove_dir_all(&dir).unwrap();
+fn said(t: &TimedText) -> usize {
+    t.text.split(' ').next().and_then(|n| n.parse().ok()).unwrap()
 }
 
 fn alive(pid: u32) -> bool {
@@ -208,60 +255,388 @@ fn alive(pid: u32) -> bool {
     }
 }
 
-async fn unload_stops_worker_and_reload_works() {
-    let sup = supervisor();
-    sup.load(&spec(), Path::new("/fake.gguf"), ComputePref::Cpu).await.unwrap();
-    let pid = sup.worker_pid().await.unwrap();
-    assert!(sup.info().is_some());
+fn signal(pid: u32, signal: &str) {
+    let pid = pid.to_string();
+    let status = if cfg!(windows) {
+        std::process::Command::new("taskkill").args(["/F", "/PID", &pid]).status()
+    } else {
+        std::process::Command::new("kill").args([signal, &pid]).status()
+    };
+    assert!(status.is_ok_and(|s| s.success()), "kill {signal} {pid}");
+}
 
-    sup.unload().await;
-    assert!(sup.info().is_none(), "info is cleared");
-    assert_eq!(sup.worker_pid().await, None);
-    if cfg!(target_os = "linux") {
-        assert!(!alive(pid), "worker {pid} is gone");
+fn audio(seconds: usize, mark: f32) -> Vec<f32> {
+    let mut pcm = vec![0.1; seconds * RATE];
+    pcm[100] = mark;
+    pcm
+}
+
+/// Audio that takes the fake 50 ms a second.
+fn slow(seconds: usize) -> Vec<f32> {
+    let mut pcm = audio(seconds, SLOW_SAMPLE);
+    pcm.iter_mut().step_by(RATE).for_each(|v| *v = SLOW_SAMPLE);
+    pcm
+}
+
+async fn feed(sup: &Supervisor, s: SessionId, pcm: &[f32]) -> anyhow::Result<()> {
+    for c in pcm.chunks(1600) {
+        sup.push(s, c.to_vec())?;
+        tokio::task::yield_now().await;
     }
-    sup.unload().await;
+    Ok(())
+}
 
-    // A session after an unload respawns the worker with the kept model.
-    assert_eq!(dictate(&sup, 1, vec![0.0; 3_200]).await.unwrap(), "3200 samples");
-    assert_ne!(sup.worker_pid().await.unwrap(), pid);
-    assert_eq!(sup.restarts().await, 0, "a reload after unload is not a crash restart");
+async fn dictate(sup: &Supervisor, s: u64, pcm: &[f32], opts: SttOptions) -> anyhow::Result<String> {
+    let s = SessionId(s);
+    sup.begin(s, opts).await?;
+    feed(sup, s, pcm).await?;
+    Ok(sup.finish(s).await?.text)
+}
 
-    sup.unload().await;
-    let info = sup.load(&spec(), Path::new("/fake.gguf"), ComputePref::Cpu).await.unwrap();
-    assert_eq!(info.backend, "cpu");
-    assert_eq!(sup.info(), Some(info));
-    assert_eq!(dictate(&sup, 2, vec![0.0; 1_600]).await.unwrap(), "1600 samples");
-    assert_eq!(sup.restarts().await, 0);
+/// What the take machine does: the live transcript, and the file when that fails.
+async fn take(w: &World, s: u64, pcm: &[f32], opts: SttOptions) -> String {
+    match dictate(&w.sup, s, pcm, opts.clone()).await {
+        Ok(text) => text,
+        Err(_) => {
+            w.sup.give_up();
+            w.sup.take_file(w.take_file(pcm, opts)).await.unwrap().text
+        }
+    }
+}
+
+fn plain() -> SttOptions {
+    SttOptions::default()
+}
+
+async fn a_killed_worker_fails_the_take_at_once_and_the_file_has_it() {
+    let mut w = World::new("killed");
+    w.load("fake.gguf", ComputePref::Cpu).await;
+    assert_eq!(dictate(&w.sup, 1, &audio(1, 0.1), plain()).await.unwrap(), "16000 samples");
+
+    let (s, pcm) = (SessionId(2), audio(1, 0.1));
+    w.sup.begin(s, plain()).await.unwrap();
+    w.sup.push(s, pcm[..8_000].to_vec()).unwrap();
+    let pid = w.pid();
+    signal(pid, "-9");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(w.sup.push(s, pcm[8_000..].to_vec()).is_err(), "known while the user still talks");
+    assert!(w.sup.finish(s).await.is_err());
+    assert_eq!(w.sup.restarts(), 1);
+    w.sup.give_up();
+    assert_eq!(w.sup.take_file(w.take_file(&pcm, plain())).await.unwrap().text, "16000 samples");
+    assert_ne!(w.pid(), pid);
+    assert_eq!(dictate(&w.sup, 3, &audio(2, 0.1), plain()).await.unwrap(), "32000 samples");
+    w.end().await;
+}
+
+async fn a_gpu_fault_costs_one_take_on_the_cpu() {
+    let mut w = World::new("fault");
+    assert_eq!(w.load("fake.gguf", ComputePref::Gpu).await.backend, "vulkan:fake");
+    for (i, sample) in [GPU_FAULT_SAMPLE, GPU_ABORT_SAMPLE].into_iter().enumerate() {
+        let i = i as u64;
+        assert_eq!(take(&w, 2 * i + 1, &audio(1, sample), plain()).await, "16000 samples", "the take survives");
+        assert_eq!(w.sup.info().unwrap().backend, "cpu", "this take ran on the CPU");
+        assert_eq!(w.sup.restarts(), i as u32 + 1);
+        w.pid();
+
+        assert_eq!(dictate(&w.sup, 2 * i + 2, &audio(2, 0.1), plain()).await.unwrap(), "32000 samples");
+        assert_eq!(w.sup.info().unwrap().backend, "vulkan:fake", "the next take is back on the GPU");
+        assert_eq!(w.sup.restarts(), i as u32 + 1, "going back to the GPU is no crash");
+        w.pid();
+    }
+    w.end().await;
+}
+
+async fn a_gpu_that_cannot_load_the_model_leaves_takes_on_the_cpu() {
+    let mut w = World::new("gpu-load");
+    assert_eq!(w.load("gpu-load-aborts.gguf", ComputePref::Auto).await.backend, "cpu");
+    let pid = w.pid();
+    assert_eq!(dictate(&w.sup, 1, &audio(1, 0.1), plain()).await.unwrap(), "16000 samples");
+    assert_eq!(w.pid(), pid, "a driver that crashes on load is not tried before every take");
+    assert_eq!(w.load("gpu-is-full.gguf", ComputePref::Auto).await.backend, "cpu", "one that says no costs one load");
+    w.end().await;
+}
+
+async fn a_worker_that_hangs_while_loading_is_replaced() {
+    let mut w = World::new("hang-load");
+    std::fs::write(w.dir.join("hangs-once.gguf"), "").unwrap();
+    let t = Instant::now();
+    w.load("hangs-once.gguf", ComputePref::Cpu).await;
+    assert!(t.elapsed() < Duration::from_secs(4), "{:?}", t.elapsed());
+    assert_eq!(w.sup.restarts(), 1);
+    assert_eq!(dictate(&w.sup, 1, &audio(1, 0.1), plain()).await.unwrap(), "16000 samples");
+
+    let never = w.sup.load(&model("fake"), &w.dir.join("hangs.gguf"), ComputePref::Cpu).await;
+    assert!(never.is_err(), "twice is enough");
+    assert_eq!(w.sup.restarts(), 3);
+    w.end().await;
+}
+
+async fn a_decode_that_hangs_costs_seconds() {
+    let mut w = World::new("hang-decode");
+    w.load("fake.gguf", ComputePref::Cpu).await;
+    // Teaches the supervisor how fast this computer is.
+    dictate(&w.sup, 1, &audio(4, 0.1), plain()).await.unwrap();
+    let t = Instant::now();
+    let text = take(&w, 2, &audio(4, HANG_SAMPLE), w.once("hang")).await;
+    assert_eq!(text, "64000 samples");
+    assert!(t.elapsed() < Duration::from_secs(4), "{:?}", t.elapsed());
+    assert_eq!(w.sup.restarts(), 1);
+    w.end().await;
+}
+
+async fn a_stopped_worker_is_found_while_the_user_talks() {
+    let mut w = World::new("stopped");
+    w.load("fake.gguf", ComputePref::Cpu).await;
+    let (s, pcm) = (SessionId(1), audio(1, 0.1));
+    w.sup.begin(s, plain()).await.unwrap();
+    let pid = w.pid();
+    signal(pid, "-STOP");
+    let t = Instant::now();
+    // Far more than a pipe holds: a full one must not make anybody wait.
+    while w.sup.push(s, vec![0.1; RATE]).is_ok() {
+        assert!(t.elapsed() < Duration::from_secs(3), "never noticed");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(w.sup.finish(s).await.is_err());
+    w.sup.give_up();
+    assert_eq!(w.sup.take_file(w.take_file(&pcm, plain())).await.unwrap().text, "16000 samples");
+    w.end().await;
+}
+
+async fn a_meeting_goes_on_after_a_crash_from_its_last_piece() {
+    let mut w = World::new("crash-piece");
+    w.load("fake.gguf", ComputePref::Cpu).await;
+    let mut pcm = audio(100, 0.1);
+    pcm[60 * RATE] = CRASH_SAMPLE;
+    let r = w.start(w.meeting("fake", &pcm, w.once("crash"))).whole(100 * RATE).await;
+    assert_eq!((w.sup.restarts(), r.timings.audio_ms), (1, 100_000));
+
+    let error = w.start(w.meeting("fake", &pcm, plain())).task.await.unwrap().unwrap_err();
+    assert!(error.to_string().contains("twice"), "{error}");
+    assert_eq!(w.sup.restarts(), 3, "one more try, then it fails");
+    w.end().await;
+}
+
+async fn a_crash_with_both_lanes_busy_loses_neither() {
+    let mut w = World::new("both");
+    w.load("fake.gguf", ComputePref::Cpu).await;
+    let mut job = w.start(w.meeting("fake", &audio(100, 0.1), plain()));
+    job.first_piece().await;
+    // The meeting stands still or is done by now; either way it may not notice the take.
+    assert_eq!(take(&w, 1, &audio(5, CRASH_SAMPLE), w.once("crash")).await, "80000 samples");
+    job.pieces.close();
+    job.task.await.unwrap().unwrap();
+
+    let slow = slow(100);
+    let mut job = w.start(w.meeting("fake", &slow, plain()));
+    let p = job.first_piece().await;
+    let s = SessionId(2);
+    w.sup.begin(s, plain()).await.unwrap();
+    let pid = w.pid();
+    signal(pid, "-9");
+    assert!(feed_until_error(&w.sup, s).await);
+    w.sup.give_up();
+    let file = w.sup.take_file(w.take_file(&audio(3, 0.1), plain())).await.unwrap();
+    assert_eq!(file.text, "48000 samples");
+    let r = job.whole_after(p, 100 * RATE).await;
+    assert_eq!(r.timings.audio_ms, 100_000);
+    w.end().await;
+}
+
+async fn feed_until_error(sup: &Supervisor, s: SessionId) -> bool {
+    for _ in 0..200 {
+        if sup.push(s, vec![0.1; 160]).is_err() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    false
+}
+
+impl Running {
+    /// [`Running::whole`] when a piece was already taken out.
+    async fn whole_after(self, first: Piece, samples: usize) -> SttResult {
+        let r = self.whole(samples).await;
+        assert!(r.segments.starts_with(&first.segments));
+        r
+    }
+}
+
+async fn a_take_does_not_wait_for_a_meeting() {
+    let mut w = World::new("lanes");
+    w.load("fake.gguf", ComputePref::Cpu).await;
+    // A chunk of 28 s takes 1.4 s.
+    let slow = slow(140);
+    let mut job = w.start(w.meeting("fake", &slow, plain()));
+    let p = job.first_piece().await;
+    let mut worst = Duration::ZERO;
+    for i in 0..5 {
+        let s = SessionId(i);
+        w.sup.begin(s, plain()).await.unwrap();
+        feed(&w.sup, s, &audio(1, 0.1)).await.unwrap();
+        // The chunk that was running is still running.
+        let t = Instant::now();
+        assert_eq!(w.sup.finish(s).await.unwrap().text, "16000 samples");
+        worst = worst.max(t.elapsed());
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    assert!(worst < Duration::from_millis(400), "{worst:?}");
+    job.whole_after(p, 140 * RATE).await;
+    assert_eq!(w.sup.restarts(), 0);
+    w.end().await;
+}
+
+async fn a_meeting_waits_as_long_as_the_user_talks() {
+    let mut w = World::new("waits");
+    w.load("fake.gguf", ComputePref::Cpu).await;
+    let slow = slow(100);
+    let mut job = w.start(w.meeting("fake", &slow, plain()));
+    let p = job.first_piece().await;
+    let s = SessionId(1);
+    w.sup.begin(s, plain()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1_800)).await;
+    while job.pieces.try_recv().is_ok() {}
+    tokio::time::sleep(Duration::from_millis(1_800)).await;
+    assert!(job.pieces.try_recv().is_err(), "the meeting stands still");
+    w.sup.cancel(s);
+    let r = job.whole_after(p, 100 * RATE).await;
+    assert_eq!((r.timings.audio_ms, w.sup.restarts()), (100_000, 0));
+    w.end().await;
+}
+
+async fn a_late_answer_of_a_dropped_job_reaches_nobody() {
+    let mut w = World::new("late");
+    w.load("fake.gguf", ComputePref::Cpu).await;
+    let slow = slow(100);
+    let job = w.start(w.meeting("fake", &slow, plain()));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    job.task.abort();
+    assert!(job.task.await.unwrap_err().is_cancelled());
+    // Its running chunk ends during this one, which must see only its own.
+    w.start(w.meeting("fake", &audio(40, 0.1), plain())).whole(40 * RATE).await;
+    assert_eq!(dictate(&w.sup, 1, &audio(1, 0.1), plain()).await.unwrap(), "16000 samples");
+    assert_eq!(w.sup.restarts(), 0);
+    w.end().await;
+}
+
+async fn an_unload_that_races_a_key_press_loses_nothing() {
+    let mut w = World::new("race");
+    w.load("fake.gguf", ComputePref::Cpu).await;
+    for i in 0..30 {
+        let sup = w.sup.clone();
+        let unload = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_micros(i * 100)).await;
+            sup.unload().await;
+        });
+        assert_eq!(dictate(&w.sup, i, &audio(1, 0.1), plain()).await.unwrap(), "16000 samples", "round {i}");
+        unload.await.unwrap();
+        w.seen.extend(w.sup.worker_pid());
+    }
+    assert_eq!(w.sup.restarts(), 0);
+    w.end().await;
+}
+
+async fn new_settings_during_a_take_leave_it_one_outcome() {
+    let mut w = World::new("settings");
+    w.load("fake.gguf", ComputePref::Cpu).await;
+    let slow = slow(100);
+    let mut job = w.start(w.meeting("fake", &slow, plain()));
+    let p = job.first_piece().await;
+    let (s, pcm) = (SessionId(1), audio(1, 0.1));
+    w.sup.begin(s, plain()).await.unwrap();
+    feed(&w.sup, s, &pcm).await.unwrap();
+    assert_eq!(w.load("fake.gguf", ComputePref::Gpu).await.backend, "vulkan:fake", "the running worker changed");
+    assert!(w.sup.finish(s).await.is_err(), "the new worker never heard this take");
+    assert_eq!(w.sup.take_file(w.take_file(&pcm, plain())).await.unwrap().text, "16000 samples");
+    job.whole_after(p, 100 * RATE).await;
+    assert_eq!(w.sup.restarts(), 0, "nothing failed");
+    w.end().await;
+}
+
+async fn a_meeting_with_another_model_leaves_the_first_one_loaded() {
+    let mut w = World::new("two");
+    w.load("fake.gguf", ComputePref::Cpu).await;
+    let pid = w.pid();
+    let slow = slow(60);
+    let job = w.start(w.meeting("slow", &slow, plain()));
+    // While the other model loads.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let t = Instant::now();
+    assert_eq!(dictate(&w.sup, 1, &audio(1, 0.1), plain()).await.unwrap(), "16000 samples");
+    assert!(t.elapsed() < Duration::from_millis(300), "{:?}", t.elapsed());
+    w.sup.unload().await;
+    assert_eq!((w.sup.info(), w.sup.is_running()), (None, true), "beside a job only the unused model goes");
+    job.whole(60 * RATE).await;
+    assert_eq!(w.pid(), pid);
+    assert_eq!(dictate(&w.sup, 2, &audio(1, 0.1), plain()).await.unwrap(), "16000 samples");
+    w.sup.unload().await;
+    assert!(!w.sup.is_running(), "nobody uses the second model any more");
+    w.end().await;
+}
+
+async fn unload_stops_the_worker_and_the_next_take_starts_one() {
+    let mut w = World::new("unload");
+    assert!(
+        w.start(FileJob { model_path: "/nothing".into(), ..w.meeting("fake", &audio(3, 0.1), plain()) })
+            .task
+            .await
+            .is_ok()
+    );
+    let info = w.load("fake.gguf", ComputePref::Cpu).await;
+    assert_eq!(w.sup.info(), Some(info));
+    let pid = w.pid();
+    w.sup.unload().await;
+    assert_eq!((w.sup.info(), w.sup.worker_pid(), w.sup.is_running()), (None, None, false));
+    assert!(!cfg!(target_os = "linux") || !alive(pid), "worker {pid} is gone");
+    w.sup.unload().await;
+    assert_eq!(dictate(&w.sup, 1, &audio(1, 0.1), plain()).await.unwrap(), "16000 samples");
+    assert_ne!(w.pid(), pid);
+    assert_eq!(w.sup.restarts(), 0, "a reload after unload is not a crash");
+    w.end().await;
 }
 
 type Test = std::pin::Pin<Box<dyn std::future::Future<Output = ()>>>;
 
+macro_rules! tests {
+    ($($name:ident),+ $(,)?) => { vec![$((stringify!($name), Box::pin($name()) as Test)),+] };
+}
+
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("stt-worker") {
-        let mut engine = Fake { gpu: false };
-        std::process::exit(vf_stt::worker::serve(&mut engine, std::io::stdin(), std::io::stdout().lock()));
+        let make = || Box::<Fake>::default() as Box<dyn Engine>;
+        // A worker that hangs must not outlive the test that lost it.
+        let gone = || std::process::exit(0);
+        std::process::exit(vf_stt::serve::serve(Arc::new(make), std::io::stdin(), std::io::stdout(), gone));
     }
     let filter = std::env::args().skip(1).find(|a| !a.starts_with('-'));
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
-    let tests: [(&str, Test); 6] = [
-        ("restarts_after_the_worker_is_killed", Box::pin(restarts_after_the_worker_is_killed())),
-        ("a_gpu_fault_costs_one_take_on_the_cpu", Box::pin(a_gpu_fault_costs_one_take_on_the_cpu())),
-        (
-            "a_gpu_that_cannot_load_the_model_leaves_takes_on_the_cpu",
-            Box::pin(a_gpu_that_cannot_load_the_model_leaves_takes_on_the_cpu()),
-        ),
-        ("a_file_job_keeps_the_held_take", Box::pin(a_file_job_keeps_the_held_take())),
-        ("transcribe_file_reports_progress", Box::pin(transcribe_file_reports_progress())),
-        ("unload_stops_worker_and_reload_works", Box::pin(unload_stops_worker_and_reload_works())),
+    let tests = tests![
+        a_killed_worker_fails_the_take_at_once_and_the_file_has_it,
+        a_gpu_fault_costs_one_take_on_the_cpu,
+        a_gpu_that_cannot_load_the_model_leaves_takes_on_the_cpu,
+        a_worker_that_hangs_while_loading_is_replaced,
+        a_decode_that_hangs_costs_seconds,
+        a_stopped_worker_is_found_while_the_user_talks,
+        a_meeting_goes_on_after_a_crash_from_its_last_piece,
+        a_crash_with_both_lanes_busy_loses_neither,
+        a_take_does_not_wait_for_a_meeting,
+        a_meeting_waits_as_long_as_the_user_talks,
+        a_late_answer_of_a_dropped_job_reaches_nobody,
+        an_unload_that_races_a_key_press_loses_nothing,
+        new_settings_during_a_take_leave_it_one_outcome,
+        a_meeting_with_another_model_leaves_the_first_one_loaded,
+        unload_stops_the_worker_and_the_next_take_starts_one,
     ];
     let mut ran = 0;
     for (name, test) in tests {
-        if filter.as_deref().is_some_and(|f| !name.contains(f)) {
+        // `kill -STOP` has no counterpart on Windows.
+        if filter.as_deref().is_some_and(|f| !name.contains(f)) || (cfg!(windows) && name.contains("stopped_worker")) {
             continue;
         }
-        rt.block_on(test);
-        println!("test {name} ... ok");
+        let t = Instant::now();
+        rt.block_on(async { tokio::time::timeout(Duration::from_secs(60), test).await.expect(name) });
+        println!("test {name} ... ok ({} ms)", t.elapsed().as_millis());
         ran += 1;
     }
     println!("test result: ok. {ran} passed");

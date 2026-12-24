@@ -7,7 +7,9 @@
 #![allow(clippy::print_stdout, clippy::print_stderr, reason = "command-line example: output is the point")]
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
-use vf_core::{Channel, ComputePref, ModelFamily, ModelId, ModelRole, ModelSpec, SessionId, SpeechEngine, SttOptions};
+use vf_core::{
+    Channel, ComputePref, FileJob, ModelFamily, ModelId, ModelRole, ModelSpec, SessionId, SpeechEngine, SttOptions,
+};
 use vf_stt::Supervisor;
 
 const DEFAULT_MODEL: &str = "/data/voiceflow-v2/evidence/stt/models/cohere-transcribe-2.0-nano-Q4_K_M.gguf";
@@ -62,7 +64,7 @@ fn main() -> anyhow::Result<()> {
     let pcm = vf_stt::worker::read_wav(&wav, Channel::Mono).map_err(|f| anyhow::anyhow!(f.message))?;
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     rt.block_on(async move {
-        let sup = Supervisor::new(std::env::current_exe()?);
+        let sup = Supervisor::new(std::env::current_exe()?, tokio::runtime::Handle::current());
         let spec = ModelSpec {
             id: ModelId("custom:dictate".into()),
             name: "dictate".into(),
@@ -82,13 +84,15 @@ fn main() -> anyhow::Result<()> {
         let info = sup.load(&spec, model.as_ref(), compute).await?;
         println!("load_ms={} (worker {} ms) backend={}", t.elapsed().as_millis(), info.load_ms, info.backend);
         if file_mode {
-            let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            let (model_path, opts) = (model.into(), SttOptions::default());
+            let job = FileJob { model: spec, model_path, compute, wav, ch: channel, opts, from: 0 };
             let progress = tokio::spawn(async move {
                 while let Some(p) = rx.recv().await {
-                    println!("progress={p:.2}");
+                    println!("progress={:.2}", p.progress);
                 }
             });
-            let r = sup.transcribe_file(&wav, channel, SttOptions::default(), tx).await?;
+            let r = sup.transcribe_file(job, tx).await?;
             let _ = progress.await;
             println!(
                 "file decode_ms={} audio_ms={} segments={}",
@@ -115,7 +119,7 @@ fn main() -> anyhow::Result<()> {
             let start = tokio::time::Instant::now();
             for (i, chunk) in pcm.chunks(1600).enumerate() {
                 tokio::time::sleep_until(start + Duration::from_millis(100 * i as u64)).await;
-                sup.push(s, chunk.to_vec()).await?;
+                sup.push(s, chunk.to_vec())?;
             }
             tokio::time::sleep_until(start + Duration::from_millis(100 * pcm.len().div_ceil(1600) as u64)).await;
             let r = sup.finish(s).await?;
