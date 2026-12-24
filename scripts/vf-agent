@@ -33,6 +33,8 @@ die() { echo "vf-agent: $*" >&2; exit 2; }
 data_arg() { D=${1:-${VF_AGENT_DATA:-}}; [ -n "$D" ] || die "no data dir (argument or VF_AGENT_DATA)"; }
 pidof_key() { sed -n "s/^$1=//p" "$D/e2e/pids" 2>/dev/null; }
 alive() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null; }
+# ours <pid> <cmdline substring>: alive AND still the process we recorded (guards against PID reuse or a wrong $!).
+ours() { alive "$1" && tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null | grep -qF -- "$2"; }
 vf() { VOICEFLOW_DATA_DIR=$D "$BIN" "$@"; }
 
 guard_default_dir() {
@@ -99,9 +101,9 @@ cmd_doctor() {
   no() { echo "FAIL $*"; bad=1; }
   [ -f "$D/e2e/pids" ] && ok "pids file $D/e2e/pids" || { no "no $D/e2e/pids: not started by vf-agent"; return 1; }
   app=$(pidof_key app) bw=$(pidof_key broadwayd) sess=$(pidof_key session)
-  alive "$app" && ok "app pid $app alive ($(tr '\0' ' ' </proc/"$app"/cmdline 2>/dev/null))" || no "app pid ${app:-?} not running"
-  alive "$bw" && ok "broadwayd pid $bw alive (display $(pidof_key display))" || no "broadwayd pid ${bw:-?} not running"
-  alive "$sess" && ok "dbus-run-session pid $sess alive" || no "dbus-run-session pid ${sess:-?} not running"
+  ours "$app" --headless && ok "app pid $app alive ($(tr '\0' ' ' </proc/"$app"/cmdline 2>/dev/null))" || no "app pid ${app:-?} not running"
+  ours "$bw" broadwayd && ok "broadwayd pid $bw alive (display $(pidof_key display))" || no "broadwayd pid ${bw:-?} not running"
+  ours "$sess" dbus-run-session && ok "dbus-run-session pid $sess alive" || no "dbus-run-session pid ${sess:-?} not running"
   r=$(vf e2e call ping 2>&1)
   if echo "$r" | python3 -I -c "
 import json,sys; d=json.load(sys.stdin)['ok']
@@ -127,21 +129,24 @@ cmd_stop() {
   local app bw sess kids p
   app=$(pidof_key app) bw=$(pidof_key broadwayd) sess=$(pidof_key session)
   kids=""
-  alive "$app" && kids=$(pgrep -P "$app" | tr '\n' ' ')
-  if alive "$app"; then
+  ours "$app" --headless && kids=$(pgrep -P "$app" | tr '\n' ' ')
+  if ours "$app" --headless; then
     timeout 5 env VOICEFLOW_DATA_DIR="$D" "$BIN" e2e call quit >/dev/null 2>&1
     for _ in $(seq 1 30); do alive "$app" || break; sleep 0.1; done
-    alive "$app" && kill "$app" 2>/dev/null
+    ours "$app" --headless && kill "$app" 2>/dev/null
     for _ in $(seq 1 30); do alive "$app" || break; sleep 0.1; done
-    alive "$app" && kill -9 "$app" 2>/dev/null
+    ours "$app" --headless && kill -9 "$app" 2>/dev/null
   fi
-  for p in $kids; do alive "$p" && kill "$p" 2>/dev/null; done
+  for p in $kids; do ours "$p" stt-worker && kill "$p" 2>/dev/null; done
   for _ in $(seq 1 20); do alive "$sess" || break; sleep 0.1; done
-  alive "$sess" && kill "$sess" 2>/dev/null
-  alive "$bw" && kill "$bw" 2>/dev/null
+  ours "$sess" dbus-run-session && kill "$sess" 2>/dev/null
+  ours "$bw" broadwayd && kill "$bw" 2>/dev/null
   sleep 0.2
   local left=""
-  for p in $app $kids $sess $bw; do alive "$p" && left="$left $p"; done
+  ours "$app" --headless && left="$left $app"
+  for p in $kids; do ours "$p" stt-worker && left="$left $p"; done
+  ours "$sess" dbus-run-session && left="$left $sess"
+  ours "$bw" broadwayd && left="$left $bw"
   mv "$D/e2e/pids" "$D/e2e/pids.stopped"
   rm -f "$D/e2e/control.sock" "$D/e2e/broadway-http.sock"
   [ -z "$left" ] && echo "stopped: app=$app workers=[${kids% }] session=$sess broadwayd=$bw" || { echo "vf-agent: still alive:$left" >&2; return 1; }

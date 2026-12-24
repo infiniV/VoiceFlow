@@ -8,7 +8,7 @@
 - `cli-formats` `--format srt|md|json` produce timed exports.
 - `cli-out` `--out <path>` writes the file instead of stdout.
 - `cli-model` `--model <id>` overrides the stored `stt.model`.
-- `cli-missing` a model that is not on disk exits 3 with a message naming the models dir.
+- `cli-missing` a catalog model that is not on disk exits 3 with a message naming the models dir; an unknown id exits 1.
 - `cli-errors` bad arguments exit 2 with usage; a missing file exits 1.
 
 ## How to get to it (user POV)
@@ -24,11 +24,12 @@ Preconditions:
 - A data dir with the models linked. Any vf-agent `DATA` works, running or stopped; or a bare one: `T=$(mktemp -d /tmp/vf-cli.XXXXXX); mkdir $T/models; ln -s /data/voiceflow-v2/spikes/models/cohere-nano-Q4_K_M.gguf $T/models/cohere-transcribe-2.0-nano-Q4_K_M.gguf; ln -s /data/voiceflow-v2/evidence/stt/models/silero-vad-v6.2-F32.gguf $T/models/`.
 - `EV=/tmp/voiceflow-verify/$(date +%Y%m%d-%H%M%S)-transcribe-cli; mkdir -p $EV`.
 
-- **Plain text.** Run `VOICEFLOW_DATA_DIR=$T $BIN transcribe /data/voiceflow-v2/spikes/models/jfk.wav --model cohere-2-nano-q4 >$EV/jfk.txt 2>$EV/jfk.err; echo $? >$EV/jfk.exit`. Exit 0; `jfk.txt` normalises to the JFK sentence; progress lines only in stderr.
-- **SRT to a file.** Run `VOICEFLOW_DATA_DIR=$T $BIN transcribe /data/voiceflow-v2/spikes/models/jfk.wav --model cohere-2-nano-q4 --format srt --out $EV/jfk.srt`. Exit 0; `jfk.srt` starts with `1` and a `00:00:00,000 --> ` timing line.
-- **JSON.** Same with `--format json --out $EV/jfk.json`. `python3 -m json.tool $EV/jfk.json` parses; segments carry `start_ms`/`end_ms`/`text`.
-- **Missing model.** Run `VOICEFLOW_DATA_DIR=$T $BIN transcribe /data/voiceflow-v2/spikes/models/jfk.wav --model whisper-base-q8; echo $?`. Exit 3; stderr names the model and `$T/models`.
-- **Bad arguments.** Run `$BIN transcribe jfk.wav --format docx; echo $?`. Exit 2 and the usage text.
+- **Plain text.** Run `VOICEFLOW_DATA_DIR=$T $BIN transcribe /data/voiceflow-v2/spikes/models/jfk.wav --model cohere-2-nano-q4 >$EV/jfk.txt 2>$EV/jfk.err; echo $? >$EV/jfk.exit`. Exit 0; `jfk.txt` is one `[hh:mm:ss] text` line per segment (`[00:00:00] And so, my fellow Americans, …`); with the timestamp prefix stripped it normalises to the JFK sentence. Progress (`decoding …`, `loading cohere-2-nano-q4`) goes to stderr only.
+- **SRT to a file.** Run `VOICEFLOW_DATA_DIR=$T $BIN transcribe /data/voiceflow-v2/spikes/models/jfk.wav --model cohere-2-nano-q4 --format srt --out $EV/jfk.srt`. Exit 0; `jfk.srt` is `1`, then a timing line like `00:00:00,052 --> 00:00:10,992`, then the sentence.
+- **JSON.** Same with `--format json --out $EV/jfk.json`. `python3 -m json.tool $EV/jfk.json` parses; it has `title` `jfk`, `duration_ms` 11000, `channels` 1 and `segments` with `start_ms`/`end_ms`/`speaker` (`Unknown`)/`text`.
+- **Missing model.** Run `VOICEFLOW_DATA_DIR=$T $BIN transcribe /data/voiceflow-v2/spikes/models/jfk.wav; echo $?` (the default `cohere-2-nano-q8` is not linked). Exit 3; stderr says `model cohere-2-nano-q8 is not downloaded to $T/models; download it in VoiceFlow or pass --model <id>`.
+- **Unknown model.** Run `VOICEFLOW_DATA_DIR=$T $BIN transcribe /data/voiceflow-v2/spikes/models/jfk.wav --model whisper-base-q8; echo $?`. Exit 1; stderr `unknown model whisper-base-q8`.
+- **Bad arguments.** Run `$BIN transcribe jfk.wav --format docx; echo $?`. Exit 2; stderr `unknown format 'docx' (txt, srt, md or json)` and the usage text.
 - **Proof.** Keep the files in `$EV`; record each command and exit code in `$EV/commands.txt`.
 
 ## Gotchas

@@ -134,6 +134,7 @@ Each row is a mistake this project already made, with the check that catches it.
 | **`recording_transcribe` after auto-transcribe queues a second job** (two `JobEvent … "Done"`). | Set `meetings.auto_transcribe=false` before an explicit transcribe (agent-e2e does), or count `JobEvent` lines and wait for the last `Done`. |
 | **GTK needs a display**: without one, tao panics in `gtk::init` before `--headless` matters. | `vf-agent start` provides broadway; never "fix" it by exporting `WAYLAND_DISPLAY`. `doctor` checks `gdk_backend: broadway`. |
 | **Sound cues default to on** (`audio.cues = true`, canberra-gtk-play through the speakers) and v1 import reads `~/.VoiceFlow` + keyring at startup. | Only drive `--headless` builds: `doctor` requires `headless: true`; `app.log` must have no `v1 import` line. |
+| **`a && b &` backgrounds a subshell**, so `$!` is the subshell, not `b`; killing it orphaned a test `broadwayd`. | Start each long-lived process as its own simple command before `&`. `vf-agent stop`/`doctor` only signal a PID whose `/proc/<pid>/cmdline` still matches (`--headless`, `stt-worker`, `dbus-run-session`, `broadwayd`). After a run, `pgrep -a broadwayd` lists none of ours. |
 | **The old e2e killed workers by name** (`pkill -f "$BIN stt-worker"`). | `vf-agent stop` kills `pgrep -P <app pid>` children only and reports any survivor. |
 
 ## Maintenance
