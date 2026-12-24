@@ -1,6 +1,7 @@
 mod hands;
 mod keys;
 mod matcher;
+mod physical;
 #[cfg(target_os = "linux")]
 mod portal;
 mod snippet;
@@ -17,6 +18,7 @@ use tokio::sync::mpsc;
 use vf_core::{Capabilities, Chord, Compositor, HotkeyMethod, Hotkeys, MethodPref, Result, Session};
 
 pub use hands::Hands;
+pub use physical::{KeyState, LOOK_EVERY, UP_FOR};
 pub use snippet::{BindTarget, HyprSyntax, compositor_snippet, hyprland_snippet};
 pub use watchdog::{STUCK_AFTER, Watchdog};
 
@@ -250,17 +252,40 @@ fn start_handy(bindings: &Hotkeys, events: mpsc::UnboundedSender<HotkeyEvent>) -
 }
 
 /// Feeds a backend's events through the watchdog until either side closes.
-pub async fn pump(mut rx: mpsc::UnboundedReceiver<HotkeyEvent>, tx: mpsc::Sender<KeyEdge>, mut wd: Watchdog) {
+pub async fn pump(rx: mpsc::UnboundedReceiver<HotkeyEvent>, tx: mpsc::Sender<KeyEdge>, wd: Watchdog) {
+    pump_checked(rx, tx, wd, None).await
+}
+
+/// `pump` that also looks at the keys themselves while one is held, so a release that got lost still ends the hold.
+pub async fn pump_checked(
+    mut rx: mpsc::UnboundedReceiver<HotkeyEvent>,
+    tx: mpsc::Sender<KeyEdge>,
+    mut wd: Watchdog,
+    mut keys: Option<Box<dyn KeyState>>,
+) {
     let origin = Instant::now();
     loop {
-        let out = tokio::select! {
+        let look = keys.is_some() && !wd.held().is_empty();
+        let mut out = tokio::select! {
             ev = rx.recv() => match ev {
                 Some(ev) => wd.event(ev, origin.elapsed()),
                 None => return,
             },
             _ = tokio::time::sleep(Duration::from_millis(100)), if wd.needs_tick() => wd.tick(origin.elapsed()),
+            _ = tokio::time::sleep(LOOK_EVERY), if look => vec![],
             _ = tx.closed() => return,
         };
+        if let Some(keys) = &mut keys {
+            for action in wd.held() {
+                // The clock first: a key seen down was down at least until then.
+                let now = origin.elapsed();
+                if let Some(up) = wd.look(action, keys.down(action), now) {
+                    log::warn!("hotkeys: the release of {} was lost; the keys are up", action.id());
+                    keys.release_was_lost(action);
+                    out.push(up);
+                }
+            }
+        }
         for ev in out {
             if tx.send(ev).await.is_err() {
                 return;

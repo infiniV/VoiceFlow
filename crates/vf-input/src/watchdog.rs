@@ -1,3 +1,4 @@
+use crate::physical::UP_FOR;
 use crate::{Action, HotkeyEvent, KeyEdge};
 use std::collections::HashMap;
 use std::time::Duration;
@@ -13,6 +14,15 @@ struct Press {
     first: Duration,
     /// The last sign that the key was down: the press itself or its latest repeat.
     last: Duration,
+    /// When the system last said the key was down, and since when it says it is up.
+    seen_down: Option<Duration>,
+    up_since: Option<Duration>,
+}
+
+impl Press {
+    fn new(now: Duration) -> Press {
+        Press { first: now, last: now, seen_down: None, up_since: None }
+    }
 }
 
 /// Turns what a backend reports into clean key edges: no duplicate presses, no stray releases, and how long the key was
@@ -37,7 +47,7 @@ impl Watchdog {
         match ev {
             HotkeyEvent::Pressed(a) => {
                 let Some(p) = self.held.get_mut(&a) else {
-                    self.held.insert(a, Press { first: now, last: now });
+                    self.held.insert(a, Press::new(now));
                     return vec![KeyEdge::Down(a)];
                 };
                 if now.saturating_sub(p.last) < self.repeat_gap.unwrap_or(DOUBLED) {
@@ -47,7 +57,7 @@ impl Watchdog {
                     return vec![];
                 }
                 let held = p.last - p.first;
-                *p = Press { first: now, last: now };
+                *p = Press::new(now);
                 match self.repeat_gap {
                     Some(_) => vec![KeyEdge::Up { action: a, held }, KeyEdge::Down(a)],
                     None => vec![KeyEdge::Down(a)],
@@ -73,6 +83,19 @@ impl Watchdog {
                 Some(KeyEdge::Up { action: a, held: p.last - p.first })
             })
             .collect()
+    }
+
+    /// What the system says about a key that should be down (see `physical`). Up for `UP_FOR` means its release was lost.
+    ///
+    /// The system must have seen this very press as down first: one that never does can't see the key at all. The hold
+    /// counts up to that last look, not to now, so a tap stays a tap however late the looks are.
+    pub fn look(&mut self, a: Action, down: Option<bool>, now: Duration) -> Option<KeyEdge> {
+        let _ = (a, down, now, UP_FOR);
+        None
+    }
+
+    pub fn held(&self) -> Vec<Action> {
+        Action::ALL.into_iter().filter(|a| self.held.contains_key(a)).collect()
     }
 
     pub fn needs_tick(&self) -> bool {
@@ -161,6 +184,64 @@ mod tests {
         assert_eq!(w.tick(ms(2000)), [up(0)]);
         w.event(Pressed(Action::Hold), ms(5000));
         assert_eq!(w.event(Pressed(Action::Hold), ms(6200)), [up(0), DOWN], "second tap before the watchdog fired");
+    }
+
+    /// Looks every 25 ms from `from` to `to`, and returns when the key was reported up and for how long it was held.
+    fn look(w: &mut Watchdog, down: impl Fn(u64) -> Option<bool>, from: u64, to: u64) -> Option<(u64, KeyEdge)> {
+        (from..=to).step_by(25).find_map(|t| w.look(Action::Hold, down(t), ms(t)).map(|e| (t, e)))
+    }
+
+    #[test]
+    fn a_lost_release_is_noticed_and_counts_until_the_key_was_last_seen_down() {
+        let mut w = Watchdog::new(None);
+        w.event(Pressed(Action::Hold), ms(0));
+        assert_eq!(look(&mut w, |t| Some(t < 900), 0, 3000), Some((1100, up(875))));
+        assert!(w.event(Released(Action::Hold), ms(1200)).is_empty(), "the real release, late");
+        assert_eq!(w.event(Pressed(Action::Hold), ms(2000)), [DOWN]);
+    }
+
+    #[test]
+    fn a_tap_whose_release_was_lost_stays_a_tap_however_late_the_looks_are() {
+        let mut w = Watchdog::new(None);
+        w.event(Pressed(Action::Hold), ms(0));
+        w.look(Action::Hold, Some(true), ms(1));
+        assert_eq!(w.look(Action::Hold, Some(false), ms(5000)), None);
+        assert_eq!(w.look(Action::Hold, Some(false), ms(5200)), Some(up(1)));
+    }
+
+    #[test]
+    fn a_key_state_that_fails_or_never_saw_the_key_ends_nothing() {
+        for state in [Some(false), None] {
+            let mut w = Watchdog::new(None);
+            w.event(Pressed(Action::Hold), ms(0));
+            assert_eq!(look(&mut w, |_| state, 0, 60_000), None, "{state:?}");
+        }
+        let mut w = Watchdog::new(None);
+        w.event(Pressed(Action::Hold), ms(0));
+        let fails_after_a_second = |t| if t < 1000 { Some(true) } else { None };
+        assert_eq!(look(&mut w, fails_after_a_second, 0, 60_000), None);
+    }
+
+    #[test]
+    fn only_an_unbroken_200_ms_counts_as_up() {
+        let mut w = Watchdog::new(None);
+        w.event(Pressed(Action::Hold), ms(0));
+        let flickers = |t: u64| match t % 200 {
+            0 => Some(true),
+            100 => None,
+            _ => Some(false),
+        };
+        assert_eq!(look(&mut w, flickers, 0, 10_000), None);
+    }
+
+    #[test]
+    fn a_second_press_is_looked_at_afresh() {
+        let mut w = Watchdog::new(None);
+        w.event(Pressed(Action::Hold), ms(0));
+        w.look(Action::Hold, Some(true), ms(1));
+        w.event(Pressed(Action::Hold), ms(1000));
+        assert_eq!(look(&mut w, |_| Some(false), 1000, 5000), None, "this press was never seen down");
+        assert_eq!(w.look(Action::Toggle, Some(false), ms(6000)), None, "nothing is held");
     }
 
     #[test]

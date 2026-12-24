@@ -690,4 +690,74 @@ mod tests {
         assert!(matches!(r.delivery, Some(Delivery::NotPasted { .. })), "{:?}", r.delivery);
         assert_eq!(r.landed, "");
     }
+
+    /// What the system says about the hold key at a millisecond.
+    struct Says(Instant, fn(u64) -> Option<bool>);
+
+    impl vf_input::KeyState for Says {
+        fn down(&mut self, _: Action) -> Option<bool> {
+            (self.1)(self.0.elapsed().as_millis() as u64)
+        }
+    }
+
+    /// Runs `heard` beside a key state for `for_ms`: how many takes began, and when each ended.
+    async fn beside(heard: &[(u64, HotkeyEvent)], says: fn(u64) -> Option<bool>, for_ms: u64) -> (usize, Vec<u64>) {
+        let t0 = Instant::now();
+        let ms = || t0.elapsed().as_millis() as u64;
+        let (raw, raw_rx) = mpsc::unbounded_channel();
+        let (tx, mut edges) = mpsc::channel(8);
+        let pump = vf_input::pump_checked(raw_rx, tx, Watchdog::new(None), Some(Box::new(Says(t0, says))));
+        let pump = tokio::spawn(pump);
+        let heard = heard.to_vec();
+        let presses = tokio::spawn(async move {
+            for (at, ev) in heard {
+                tokio::time::sleep_until((t0 + Duration::from_millis(at)).into()).await;
+                raw.send(ev).unwrap();
+            }
+            std::future::pending::<()>().await;
+        });
+        let (mut machine, mut begins, mut ends) = (Machine::default(), 0, vec![]);
+        let over = t0 + Duration::from_millis(for_ms);
+        while let Ok(Some(edge)) = tokio::time::timeout_at(over.into(), edges.recv()).await {
+            let Some(event) = take_event(edge) else { continue };
+            let mut effects = machine.step(event, ms());
+            if let Some(Effect::OpenMic(s)) = effects.last().cloned() {
+                effects.extend(machine.step(vf_core::Event::MicOpened(s), ms()));
+            }
+            begins += effects.iter().filter(|e| matches!(e, Effect::Begin { .. })).count();
+            if effects.iter().any(|e| matches!(e, Effect::Seal(_))) {
+                ends.push(ms());
+            }
+        }
+        presses.abort();
+        pump.abort();
+        (begins, ends)
+    }
+
+    #[tokio::test]
+    async fn a_hold_whose_release_got_lost_ends_soon_after_the_keys_come_up() {
+        let (begins, ends) = beside(&[(0, PRESS)], |t| Some(t < 1200), 2500).await;
+        assert_eq!((begins, ends.len()), (1, 1), "{ends:?}");
+        assert!((1375..1500 + BUSY_MS).contains(&ends[0]), "keys up at 1200, take ended at {}", ends[0]);
+    }
+
+    #[tokio::test]
+    async fn the_key_check_never_ends_a_take_that_a_tap_started() {
+        let tap = |t| Some(t < 120);
+        assert_eq!(beside(&[(0, PRESS), (120, RELEASE)], tap, 1500).await, (1, vec![]));
+        assert_eq!(beside(&[(0, PRESS)], tap, 1500).await, (1, vec![]), "the tap's release got lost");
+        let (begins, ends) = beside(&[(0, PRESS), (900, PRESS)], |t| Some(t < 120 || t >= 900), 1500).await;
+        assert_eq!((begins, ends.len()), (1, 1), "the second press still ends it: {ends:?}");
+    }
+
+    #[tokio::test]
+    async fn a_key_check_that_fails_or_cannot_see_the_key_ends_nothing() {
+        let blind: [fn(u64) -> Option<bool>; 3] =
+            [|_| None, |_| Some(false), |t| if t < 700 { Some(true) } else { None }];
+        for says in blind {
+            let (begins, ends) = beside(&[(0, PRESS), (1500, RELEASE)], says, 1800).await;
+            assert_eq!((begins, ends.len()), (1, 1));
+            assert!(ends[0] >= 1500, "ended at {}, before the key came up", ends[0]);
+        }
+    }
 }
