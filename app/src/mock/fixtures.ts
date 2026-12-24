@@ -335,19 +335,19 @@ export function capabilitiesFixture(): CapabilityReport_Serialize {
         fix: {
           Snippet: {
             label: "Add to ~/.config/hypr/bindings.lua",
-            text: 'hl.bind("CTRL + SUPER + Super_L", hl.dsp.global("io.github.infiniv.VoiceFlow:hold"), { description = "VoiceFlow: hold to dictate" })\nhl.bind("CTRL + SUPER + Super_L", hl.dsp.global("io.github.infiniv.VoiceFlow:hold"), { release = true, description = "VoiceFlow: release" })',
+            text: "hl.bind(\"SUPER + Control_L\", hl.dsp.global(\"io.github.infiniv.VoiceFlow:hold\"), { description = \"VoiceFlow: dictate (tap or hold)\" })\nhl.bind(\"CTRL + Super_L\", hl.dsp.global(\"io.github.infiniv.VoiceFlow:hold\"), { description = \"VoiceFlow: dictate (tap or hold)\" })\nhl.bind(\"Control_L\", hl.dsp.global(\"io.github.infiniv.VoiceFlow:hold\"), { release = true, ignore_mods = true, non_consuming = true, transparent = true, description = \"VoiceFlow: dictation key up\" })\nhl.bind(\"Super_L\", hl.dsp.global(\"io.github.infiniv.VoiceFlow:hold\"), { release = true, ignore_mods = true, non_consuming = true, transparent = true, description = \"VoiceFlow: dictation key up\" })\n",
           },
         },
       },
       { capability: "paste", method: "VirtualKeyboard", state: "Ok", why: "Works.", fix: null },
       { capability: "clipboard", method: "DataControl", state: "Ok", why: "Works.", fix: null },
-      { capability: "overlay", method: "LayerShell", state: "Ok", why: "Works. It stays on top and never takes your clicks or typing.", fix: null },
+      { capability: "overlay", method: "LayerShell", state: "Ok", why: "Works. It never takes clicks or typing from other apps.", fix: null },
       {
         capability: "tray",
         method: null,
         state: "Missing",
-        why: "This desktop shows no tray, so there is no VoiceFlow icon in it.",
-        fix: { Snippet: { label: "If you use waybar, add its tray", text: '"modules-right": ["tray"]' } },
+        why: "This desktop has no tray, so there is no VoiceFlow icon.",
+        fix: { Snippet: { label: "Use a bar with a tray. In waybar, add this", text: '"modules-right": ["tray"]' } },
       },
       { capability: "loopback", method: null, state: "Ok", why: "Works. Meetings can record what the computer plays.", fix: null },
     ],

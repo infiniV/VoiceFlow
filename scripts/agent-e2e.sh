@@ -80,7 +80,7 @@ call set_settings "$new" | grep -q '"ok"' || say "INFO set_settings failed"
 r=$(call select_model "{\"id\":\"$MODEL_ID\"}")
 echo "$r" | grep -q '"ok"' && pred PASS select_model "$MODEL_ID loaded ($(grep -o 'stt model loaded: .*' "$VF_AGENT_DATA/e2e/app.log" | tail -1))" ||
   { pred FAIL select_model "$r"; exit 1; }
-# The Models page and System check show this backend ("cpu" here: compute is forced to Cpu above).
+# Settings, Speech model and This computer show this backend ("cpu" here: compute is forced to Cpu above).
 eng=$(call engine_info)
 backend=$(echo "$eng" | jq_py 'o=d.get("ok") or {}; print(o.get("backend","") if o.get("model")=="'"$MODEL_ID"'" else "")' 2>/dev/null)
 [ -n "$backend" ] && pred PASS engine_info "backend=$backend" || pred FAIL engine_info "$eng"

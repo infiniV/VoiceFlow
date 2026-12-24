@@ -8,7 +8,7 @@ const golden = import.meta.glob<CapabilityReport_Serialize>("../../../../crates/
 const reports = Object.entries(golden).map(([path, report]) => ({ desktop: path.replace(/^.*\/|\.json$/g, ""), report }));
 
 /** Words that mean nothing to somebody who does not program. A command, a file name or a program to install may need one. */
-const JARGON = /layer.?shell|virtual.?keyboard|data-control|uinput|inject|compositor|xwayland|xembed|StatusNotifier|\bportal\b|\bAPI\b|\bbind(s|ing)?\b|\bbackend\b|chord|hotkey|loopback|keystroke|capabilit/i;
+const JARGON = /layer.?shell|virtual.?keyboard|data-control|uinput|inject|compositor|xwayland|\bxembed|StatusNotifier|\bportal\b|\bAPI\b|\bbind(s|ing)?\b|\bbackend\b|chord|hotkey|loopback|keystroke|capabilit/i;
 
 function clipboard() {
   const writeText = vi.fn().mockResolvedValue(undefined);

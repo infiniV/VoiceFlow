@@ -28,7 +28,7 @@
       "capability": "hotkey",
       "method": "Portal",
       "state": "Degraded",
-      "why": "Hyprland lets the user, not the app, bind the key: add these lines to the Hyprland config",
+      "why": "On Hyprland you connect the key yourself. Add these lines to your Hyprland settings file.",
       "fix": {
         "Snippet": {
           "label": "Add to ~/.config/hypr/bindings.lua",
@@ -40,35 +40,35 @@
       "capability": "paste",
       "method": "VirtualKeyboard",
       "state": "Ok",
-      "why": "Wayland virtual keyboard",
+      "why": "Works.",
       "fix": null
     },
     {
       "capability": "clipboard",
       "method": "DataControl",
       "state": "Ok",
-      "why": "Wayland data-control, no focus needed",
+      "why": "Works.",
       "fix": null
     },
     {
       "capability": "overlay",
       "method": "LayerShell",
       "state": "Ok",
-      "why": "Layer-shell overlay, click-through, never focused",
+      "why": "Works. It never takes clicks or typing from other apps.",
       "fix": null
     },
     {
       "capability": "tray",
       "method": "StatusNotifierItem",
       "state": "Ok",
-      "why": "Tray host present",
+      "why": "Works.",
       "fix": null
     },
     {
       "capability": "loopback",
       "method": null,
       "state": "Ok",
-      "why": "System audio can be recorded for meetings",
+      "why": "Works. Meetings can record what the computer plays.",
       "fix": null
     }
   ]

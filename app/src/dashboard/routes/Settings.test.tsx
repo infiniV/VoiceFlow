@@ -236,7 +236,7 @@ describe("a file from an old version with every field changed", () => {
     const { row, stored } = await open(OLD);
     const before = stored();
     expect(row("talk").getByRole("button", { name: "Talk: Alt+Space. Change" })).toBeInTheDocument();
-    expect(row("talk").getByText("Ctrl+Shift+F9")).toBeInTheDocument();
+    expect(row("talk").getByRole("button", { name: "Stop using Ctrl+Shift+F9" })).toBeInTheDocument();
     expect(row("languages").getByRole("button", { name: /^Key for your second language: Ctrl\+Alt/ })).toBeInTheDocument();
     expect(row("languages").getByRole("combobox", { name: "Second language" })).toHaveDisplayValue("French");
     fireEvent.click(row("sounds").getByRole("switch"));

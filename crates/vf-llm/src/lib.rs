@@ -31,7 +31,7 @@ pub fn presets() -> Vec<Provider> {
     use ProviderKind::{Anthropic as A, OpenAiCompatible as O};
     vec![
         preset("groq", O, "Groq", "https://api.groq.com/openai/v1", Some("openai/gpt-oss-20b")),
-        preset("openrouter", O, "OpenRouter", "https://openrouter.ai/api/v1", None),
+        preset("openrouter", O, "OpenRouter", "https://openrouter.ai/api/v1", Some("openai/gpt-oss-20b")),
         preset("openai", O, "OpenAI", "https://api.openai.com/v1", None),
         preset("cerebras", O, "Cerebras", "https://api.cerebras.ai/v1", Some("gpt-oss-120b")),
         preset("ollama", O, "Ollama", "http://localhost:11434/v1", None),
