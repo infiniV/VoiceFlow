@@ -99,12 +99,12 @@ fn a_correction_only_suggests_however_often_it_is_made() {
 #[test]
 fn a_yes_applies_from_the_next_dictation_also_after_the_llm() {
     let app = App::new();
-    let fin = JFK.replace("Americans", "Amerikans");
+    let fin = JFK.replace("fellow Americans", "phellow Amerikans");
     app.accept(JFK, &fin);
     assert_eq!(app.pipeline(JFK, None), fin);
     let llm_out = "And so, my fellow Americans: ask not what your country can do for you.";
-    assert_eq!(app.pipeline(JFK, Some(llm_out)), llm_out.replace("Americans", "Amerikans"));
-    assert_eq!(app.word("Amerikans").status, EntryStatus::Active);
+    assert_eq!(app.pipeline(JFK, Some(llm_out)), llm_out.replace("fellow Americans", "phellow Amerikans"));
+    assert_eq!(app.word("phellow Amerikans").status, EntryStatus::Active);
     assert!(app.0.suggestions().unwrap().is_empty());
     assert!(app.correct(JFK, &fin).is_empty(), "nothing left to ask");
 }
@@ -112,22 +112,55 @@ fn a_yes_applies_from_the_next_dictation_also_after_the_llm() {
 #[test]
 fn a_no_is_remembered_for_that_pair_only() {
     let app = App::new();
-    let asked = app.correct("the cloud model", "the Claude model");
+    let asked = app.correct("ask cooper net ease", "ask Kubernetes");
     app.0.answer_suggestion(asked[0].id, false).unwrap();
-    assert_eq!(app.word("Claude").status, EntryStatus::Rejected);
-    assert!(app.correct("the cloud model", "the Claude model").is_empty(), "refused pairs are not asked again");
+    assert_eq!(app.word("Kubernetes").status, EntryStatus::Rejected);
+    assert!(app.correct("ask cooper net ease", "ask Kubernetes").is_empty(), "refused pairs are not asked again");
 
-    let asked = app.correct("ask clawed", "ask Claude");
-    assert_eq!(pairs(&asked), [("clawed", "Claude")]);
+    let asked = app.correct("ask kubernettis", "ask Kubernetes");
+    assert_eq!(pairs(&asked), [("kubernettis", "Kubernetes")]);
     app.0.answer_suggestion(asked[0].id, true).unwrap();
-    assert_eq!(app.word("Claude").heard_as, ["clawed"]);
-    assert_eq!(app.pipeline("the cloud heard clawed", None), "the cloud heard Claude");
+    assert_eq!(app.word("Kubernetes").heard_as, ["kubernettis"]);
+    assert_eq!(app.pipeline("cooper net ease heard kubernettis", None), "cooper net ease heard Kubernetes");
+}
+
+/// Everyday words come back in every dictation, so a rule that writes or replaces one does harm.
+#[test]
+fn everyday_words_are_never_suggested() {
+    for (pasted, fin) in [
+        // From the measured runs, where learning made 52 of 293 transcripts worse.
+        ("we all agree", "we old agree"),
+        ("it is already done", "it is already and done"),
+        ("change the infinitive", "change the infinite of"),
+        ("five minute walk", "five-minute walk"),
+        ("in 5 minutes", "in 5-minute"),
+        ("The mom test", "the MOM test"),
+        ("you’ve been", "you've bean"),
+        ("the company's plan", "the companies plan"),
+        // One everyday word stays itself, whatever it was meant to be once.
+        ("Use the cloud model.", "Use the Claude model."),
+        ("my fellow Americans.", "my fellow Amerikans."),
+        ("Restart the doctor.", "Restart the dockr."),
+        ("The \"cloud\", again", "The \"Claude\", again"),
+    ] {
+        let learned = observe(&align(pasted, fin), &[], &[], EntrySource::HistoryEdit, NOW);
+        assert_eq!(learned, Learned::default(), "{pasted:?} -> {fin:?}");
+    }
+    for (pasted, fin, heard, term) in [
+        ("run cooper net ease", "run Kubernetes", "cooper net ease", "Kubernetes"),
+        ("ask jon", "ask Jonn", "jon", "Jonn"),
+        ("use cloud code here", "use Claude Code here", "cloud code", "Claude Code"),
+        ("the get hub repo", "the GitHub repo", "get hub", "GitHub"),
+    ] {
+        let learned = observe(&align(pasted, fin), &[], &[], EntrySource::HistoryEdit, NOW);
+        assert_eq!(learned.asked, [(heard.to_string(), term.to_string())], "{pasted:?} -> {fin:?}");
+    }
 }
 
 #[test]
 fn the_same_pair_twice_in_one_correction_is_asked_once() {
     let app = App::new();
-    assert_eq!(app.correct("Americans and Americans", "Amerikans and Amerikans").len(), 1);
+    assert_eq!(app.correct("cube control and cube control", "kubectl and kubectl").len(), 1);
 }
 
 #[test]
@@ -165,10 +198,10 @@ fn a_new_form_of_an_active_word_waits_for_its_own_yes() {
 #[test]
 fn editing_a_learned_spelling_back_rejects_it() {
     let app = App::new();
-    let fin = JFK.replace("Americans", "Amerikans");
+    let fin = JFK.replace("fellow Americans", "phellow Amerikans");
     app.accept(JFK, &fin);
     assert!(app.correct(&fin, JFK).is_empty());
-    assert_eq!(app.word("Amerikans").status, EntryStatus::Rejected);
+    assert_eq!(app.word("phellow Amerikans").status, EntryStatus::Rejected);
     assert_eq!(app.pipeline(JFK, None), JFK);
     assert!(app.correct(JFK, &fin).is_empty(), "rejected rules are never revived");
 }
@@ -188,7 +221,7 @@ fn editing_one_form_back_keeps_the_others() {
 fn a_yes_takes_the_heard_form_over_from_another_word() {
     let app = App::new();
     app.accept("ask jon", "ask Jonn");
-    app.accept("ask jon", "ask John");
-    assert_eq!(app.pipeline("ask jon", None), "ask John");
+    app.accept("ask jon", "ask Jonny");
+    assert_eq!(app.pipeline("ask jon", None), "ask Jonny");
     assert_eq!(app.word("Jonn").status, EntryStatus::Rejected);
 }

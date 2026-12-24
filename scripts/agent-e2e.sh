@@ -28,7 +28,7 @@ pred() { # pred <PASS|FAIL> <name> [detail]
   return 0
 }
 norm() { python3 -I -c 'import re,sys; print(" ".join(re.sub(r"[^a-z0-9 ]+"," ",sys.stdin.read().lower()).split()))'; }
-jq_py() { python3 -I -c "import json,sys; d=json.load(sys.stdin); $1"; }
+jq_py() { python3 -I -c "import json,sys; d=json.load(sys.stdin); $1" "${@:2}"; }
 CALLN=0
 call() { # call <command> [json]: prints the reply and keeps a copy in $RES
   CALLN=$((CALLN + 1))
@@ -108,21 +108,28 @@ ok=len(it)==1 and isinstance(x.get("t_tail_ms"),int) and isinstance(x.get("t_pas
 print("OK" if ok else "BAD", len(it), " ".join(f"{k}={x.get(k)}" for k in keys), "release_to_paste_ms=%s" % ((x.get("t_tail_ms") or 0)+(x.get("t_rules_ms") or 0)+(x.get("t_paste_ms") or 0)), "delivery=%s" % json.dumps(x.get("delivery")))')
 [ "${row%% *}" = OK ] && pred PASS step2.dictation_row "${row#* }" || pred FAIL step2.dictation_row "${row#* }"
 
-edit=$(echo "$hist" | jq_py '
-x=[x for x in d["ok"]["items"] if x["stt_model"]=="'$MODEL_ID'"][0]; print(json.dumps({"id": x["id"], "fin": x["pasted"].replace("Americans","Amerikans")}))' 2>/dev/null)
-[ -n "$edit" ] || edit='{}'
+edit_row() { # edit_row <said> <fixed>
+  local e
+  e=$(echo "$hist" | jq_py '
+x=[x for x in d["ok"]["items"] if x["stt_model"]=="'$MODEL_ID'"][0]; print(json.dumps({"id": x["id"], "fin": x["pasted"].replace(sys.argv[1],sys.argv[2])}))' "$1" "$2" 2>/dev/null)
+  call history_edit "${e:-{\}}"
+}
+# One everyday word is never the start of a rule, whatever it was changed to.
+everyday=$(edit_row "Americans" "Amerikans")
+[ "$(echo "$everyday" | jq_py 'print(d.get("ok"))')" = "[]" ] && pred PASS step3.everyday_word_not_suggested ||
+  pred FAIL step3.everyday_word_not_suggested "$everyday"
 # A correction only suggests: no rule may be active until the suggestion gets a yes.
-asked=$(call history_edit "$edit")
+asked=$(edit_row "fellow Americans" "phellow Amerikans")
 active=$(call learning_metrics | jq_py 'print(d["ok"]["active_rules"], d["ok"]["candidates"])')
-sid=$(echo "$asked" | jq_py 'print(*[s["id"] for s in d.get("ok",[]) if (s["heard"], s["term"]) == ("Americans", "Amerikans")])')
+sid=$(echo "$asked" | jq_py 'print(*[s["id"] for s in d.get("ok",[]) if (s["heard"], s["term"]) == ("fellow Americans", "phellow Amerikans")])')
 [ -n "$sid" ] && [ "$active" = "0 1" ] && pred PASS step3.edit_only_suggests "active and waiting rules: $active" ||
   pred FAIL step3.edit_only_suggests "active and waiting rules: $active; $asked"
 learned=$(call suggestion_answer "{\"id\":${sid:-0},\"yes\":true}")
-echo "$learned" | jq_py 'e=d["ok"]; sys.exit((e["heard_as"], e["term"], e["status"]) != (["Americans"], "Amerikans", "Active"))' &&
-  pred PASS step3.suggestion_accepted "Americans -> Amerikans" || pred FAIL step3.suggestion_accepted "$learned"
+echo "$learned" | jq_py 'e=d["ok"]; sys.exit((e["heard_as"], e["term"], e["status"]) != (["fellow Americans"], "phellow Amerikans", "Active"))' &&
+  pred PASS step3.suggestion_accepted "fellow Americans -> phellow Amerikans" || pred FAIL step3.suggestion_accepted "$learned"
 text2=$(dictate second)
 printf '%s' "$text2" >"$RES/delivered2.txt"
-printf '%s' "$text2" | grep -q "Amerikans" && pred PASS step3.second_delivery_learned "\"$text2\"" || pred FAIL step3.second_delivery_learned "got \"$text2\""
+printf '%s' "$text2" | grep -q "phellow Amerikans" && pred PASS step3.second_delivery_learned "\"$text2\"" || pred FAIL step3.second_delivery_learned "got \"$text2\""
 
 # The hotkey path: `hotkey` moves a fake key through the real watchdog, tracker, reducer and paste wait. The sink writes
 # an escape code if the paste is sent while a key is down.
