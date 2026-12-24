@@ -6,6 +6,7 @@
 
 pub mod control;
 pub mod events;
+pub mod keys;
 pub mod source;
 
 use crate::commands::{self, AppError};
@@ -113,6 +114,13 @@ pub async fn dispatch(app: AppHandle, command: &str, args: &Value) -> Result<Val
         "recording_cancel_job" => ok(commands::recording_cancel_job(a, arg(args, "id")?).await),
         "recording_export" => ok(commands::recording_export(a, arg(args, "id")?, arg(args, "format")?).await),
         "recording_import" => ok(commands::recording_import(a, arg(args, "path")?).await),
+        "hotkey" => ok(keys::inject(
+            &app,
+            arg(args, "action")?,
+            arg(args, "down")?,
+            arg::<Option<bool>>(args, "heard")?.unwrap_or(true),
+            arg(args, "audio")?,
+        )),
         "stt_worker_pids" => {
             let core = crate::core::get(&app);
             Ok(json!({ "dictation": core.stt.worker_pid().await, "meetings": core.meet_stt.worker_pid().await }))

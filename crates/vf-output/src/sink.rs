@@ -1,5 +1,5 @@
 //! `file-sink` feature (the app's `e2e` builds): the clipboard, paste chord and typing all write to one file instead
-//! of the desktop, so a headless instance runs the real delivery pipeline (spacing, modifier wait, grace, timings)
+//! of the desktop, so a headless instance runs the real delivery pipeline (spacing, modifier wait, timings)
 //! without touching the user's clipboard or sending a key.
 
 use std::io::Write;
@@ -9,7 +9,10 @@ use std::time::Instant;
 
 use vf_core::{InjectMethod, PasteChord, Result};
 
-use crate::pipeline::{ClipboardSink, Injector, Typer};
+use crate::pipeline::{ClipboardSink, Injector, ModifierProbe, Typer};
+
+/// What a terminal prints for a paste chord mixed with held modifiers.
+pub(crate) const ESCAPE: &str = "\x1b[2;8~";
 
 /// Appends `text` to `path`, creating it and its directory. One `write` per delivery, no separator added.
 fn append(path: &Path, text: &str) -> Result<()> {
@@ -43,6 +46,8 @@ impl ClipboardSink for MemClipboard {
 pub(crate) struct FileInjector {
     pub clip: Arc<MemClipboard>,
     pub path: PathBuf,
+    /// Whether a key is physically down, independent of what the app believes.
+    pub keys_down: Option<ModifierProbe>,
 }
 
 impl Injector for FileInjector {
@@ -50,6 +55,9 @@ impl Injector for FileInjector {
         InjectMethod::FileSink
     }
     fn paste(&self, _chord: PasteChord) -> Result<()> {
+        if self.keys_down.as_ref().is_some_and(|down| down()) {
+            return append(&self.path, ESCAPE);
+        }
         let text = self.clip.text.lock().unwrap_or_else(|e| e.into_inner()).clone();
         append(&self.path, &text)
     }
@@ -80,7 +88,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("vf-sink-{}-paste", std::process::id()));
         let path = dir.join("nested/delivered.txt");
         let _ = std::fs::remove_dir_all(&dir);
-        let out = Output::file_sink(&path).with_grace(std::time::Duration::ZERO);
+        let out = Output::file_sink(&path, None);
         let settings = vf_core::Output { append_space: true, ..Default::default() };
         let rt = rt();
         let d = rt.block_on(out.deliver("hello", None, &settings)).unwrap();
@@ -92,10 +100,20 @@ mod tests {
     }
 
     #[test]
+    fn a_paste_with_a_key_down_writes_an_escape_code() {
+        let path = std::env::temp_dir().join(format!("vf-sink-{}-esc.txt", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let out = Output::file_sink(&path, Some(std::sync::Arc::new(|| true)));
+        rt().block_on(out.deliver("hello", None, &vf_core::Output::default())).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), super::ESCAPE);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
     fn type_mode_types_into_the_file() {
         let path = std::env::temp_dir().join(format!("vf-sink-{}-type.txt", std::process::id()));
         let _ = std::fs::remove_file(&path);
-        let out = Output::file_sink(&path).with_grace(std::time::Duration::ZERO);
+        let out = Output::file_sink(&path, None);
         let settings = vf_core::Output { mode: OutputMode::Type, ..Default::default() };
         let d = rt().block_on(out.deliver("héllo 東京", None, &settings)).unwrap();
         assert_eq!(d, Delivery::Typed { method: InjectMethod::FileSink });
@@ -107,7 +125,7 @@ mod tests {
     fn clipboard_only_mode_writes_nothing() {
         let path = std::env::temp_dir().join(format!("vf-sink-{}-copy.txt", std::process::id()));
         let _ = std::fs::remove_file(&path);
-        let out = Output::file_sink(&path).with_grace(std::time::Duration::ZERO);
+        let out = Output::file_sink(&path, None);
         let settings = vf_core::Output { mode: OutputMode::ClipboardOnly, ..Default::default() };
         let d = rt().block_on(out.deliver("x", None, &settings)).unwrap();
         assert!(matches!(d, Delivery::Copied { .. }));

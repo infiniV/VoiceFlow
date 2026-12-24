@@ -301,16 +301,17 @@ pub enum Phase {
     Failed { message: String },
 }
 pub enum Input {
-    HoldDown, HoldUp, TogglePress, CliStart, CliStop, CliToggle, Cancel,
+    HoldDown { key: TalkKey }, HoldUp { held_ms: u64 }, TogglePress, CliStart, CliStop, CliToggle, Cancel,
     SttDone { s: SessionId, text: String /* after rules */, audio_ms: u64 },
     SttFailed { s: SessionId, error: String },
     CleanupDone { s: SessionId, text: String }, CleanupFailed { s: SessionId },
     Delivered { s: SessionId, delivery: Delivery },
     ClearError,
 }
+pub enum TalkKey { Main, Language, Command }
 pub enum Cue { Start, Stop, Cancel, Busy, Error }
 pub enum Effect {
-    BeginCapture { s: SessionId }, EndCapture { s: SessionId }, AbortCapture { s: SessionId },
+    BeginCapture { s: SessionId, key: TalkKey }, EndCapture { s: SessionId }, AbortCapture { s: SessionId },
     Cleanup { s: SessionId, text: String }, Deliver { s: SessionId, text: String },
     Persist { s: SessionId }, Emit(Phase), Cue(Cue), ClearErrorAfter { ms: u64 },
 }
@@ -322,10 +323,11 @@ pub fn step(p: &Phase, i: Input, pol: &Policy, next_session: SessionId, now_ms: 
 |---|---|---|---|
 | Idle | HoldDown | Recording{Hold} | BeginCapture, Cue(Start), Emit |
 | Idle | TogglePress, CliToggle, CliStart | Recording{Toggle} | BeginCapture, Cue(Start), Emit |
-| Recording{Hold} | HoldDown | unchanged | none (key repeat is idempotent) |
-| Recording{Hold} | HoldUp | Transcribing | EndCapture, Cue(Stop), Emit |
+| Recording{Hold} | HoldUp, held < 500 ms (`TAP_MS`) | Recording{Toggle}, same `s` | Emit (a tap latches) |
+| Recording{Hold} | HoldUp, held longer | Transcribing | EndCapture, Cue(Stop), Emit |
+| Recording (either mode) | HoldDown | Transcribing | EndCapture, Cue(Stop), Emit. Key repeat is dropped before the reducer, so this is a real second press |
 | Recording{Toggle} | TogglePress, CliToggle, CliStop | Transcribing | EndCapture, Cue(Stop), Emit |
-| Recording{Toggle} | HoldDown, HoldUp | unchanged | none |
+| Recording{Toggle} | HoldUp | unchanged | none |
 | Recording | Cancel | Idle | AbortCapture, Cue(Cancel), Emit |
 | Transcribing | SttDone, text empty or audio_ms < min | Idle | Emit (no history row, R3) |
 | Transcribing | SttDone, cleanup on | Cleaning | Cleanup, Emit |

@@ -9,16 +9,26 @@ pub const HOLD_SHORTCUT: &str = "io.github.infiniv.VoiceFlow:hold";
 /// an opaque `arg`, so the description is the only trace of the target there.
 const DESCRIPTION_PREFIX: &str = "VoiceFlow:";
 
+/// What the user's binds tell us about the key coming up.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum KeyUp {
+    #[default]
+    Never,
+    /// A Lua release bind that names modifiers: Hyprland skips it in some or all key orders.
+    Sometimes,
+    Always,
+}
+
 /// Which halves of the hold bind exist.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HoldBinds {
     pub press: bool,
-    pub release: bool,
+    pub release: KeyUp,
 }
 
 impl HoldBinds {
     pub fn any(self) -> bool {
-        self.press || self.release
+        self.press || self.release != KeyUp::Never
     }
 }
 
@@ -30,13 +40,14 @@ pub fn parse(json: &str) -> HoldBinds {
     let mut out = HoldBinds::default();
     for b in &binds {
         let s = |k: &str| b.get(k).and_then(|v| v.as_str()).unwrap_or_default();
-        let targets_us = (s("dispatcher") == "global" && s("arg").trim() == HOLD_SHORTCUT)
-            || s("description").trim_start().starts_with(DESCRIPTION_PREFIX);
-        if !targets_us {
+        if s("dispatcher") == "global" && s("arg").trim() == HOLD_SHORTCUT {
+            // hyprlang's `global` reports both edges from one bind.
+            out = HoldBinds { press: true, release: KeyUp::Always };
+        } else if !s("description").trim_start().starts_with(DESCRIPTION_PREFIX) {
             continue;
-        }
-        if b.get("release").and_then(|v| v.as_bool()).unwrap_or(false) {
-            out.release = true;
+        } else if b.get("release").and_then(|v| v.as_bool()).unwrap_or(false) {
+            let names_modifiers = b.get("modmask").and_then(|v| v.as_u64()).unwrap_or(0) != 0;
+            out.release = out.release.max(if names_modifiers { KeyUp::Sometimes } else { KeyUp::Always });
         } else {
             out.press = true;
         }
@@ -89,9 +100,13 @@ mod tests {
           {"release": false, "modmask": 4, "key": "Super_L", "description": "VoiceFlow: hold to dictate", "dispatcher": "__lua", "arg": "200"},
           {"release": true, "modmask": 4, "key": "Super_L", "description": "VoiceFlow: release", "dispatcher": "__lua", "arg": "180"}
         ]"#;
-        assert_eq!(parse(lua), HoldBinds { press: true, release: true });
+        assert_eq!(parse(lua), HoldBinds { press: true, release: KeyUp::Sometimes }, "the release names Ctrl");
+        let safe = lua.replace(r#""release": true, "modmask": 4"#, r#""release": true, "modmask": 0"#);
+        assert_eq!(parse(&safe), HoldBinds { press: true, release: KeyUp::Always });
+        let press_only = lua.replace(r#""release": true"#, r#""release": false"#);
+        assert_eq!(parse(&press_only), HoldBinds { press: true, release: KeyUp::Never });
         let classic = r#"[{"release": false, "description": "", "dispatcher": "global", "arg": "io.github.infiniv.VoiceFlow:hold"}]"#;
-        assert_eq!(parse(classic), HoldBinds { press: true, release: false });
+        assert_eq!(parse(classic), HoldBinds { press: true, release: KeyUp::Always });
         let other = r#"[{"release": false, "description": "", "dispatcher": "global", "arg": "com.other:hold"}]"#;
         assert!(!parse(other).any());
         assert!(!parse("not json").any());

@@ -102,13 +102,13 @@ fn shell_quote(p: &Path) -> String {
 
 fn description(l: &Line) -> String {
     let what = match (l.action, l.release) {
-        (Action::Hold, false) => "start dictation (hold)",
-        (Action::Hold, true) => "stop dictation (release)",
+        (Action::Hold, false) => "dictate (tap or hold)",
+        (Action::Hold, true) => "dictation key up",
         (Action::Toggle, _) => "toggle dictation",
         (Action::FixLast, _) => "fix last dictation",
         (Action::PasteLast, _) => "paste last dictation",
-        (Action::LanguageHold, false) => "start second-language dictation (hold)",
-        (Action::LanguageHold, true) => "stop second-language dictation (release)",
+        (Action::LanguageHold, false) => "dictate in your second language (tap or hold)",
+        (Action::LanguageHold, true) => "second-language key up",
         (Action::Command, false) => "start command (hold)",
         (Action::Command, true) => "stop command (release)",
     };
@@ -129,12 +129,21 @@ fn lua_str(s: &str) -> String {
 }
 
 /// Hyprland bind lines for every binding that `target` can express.
+///
+/// Hyprland counts a modifier as held while its own release is matched, so a release bind that names modifiers misses
+/// some key orders. For `global` shortcuts the release lines name one key each and ignore modifiers, which reports
+/// every order (docs/v2/redo/evidence/dictation-loop/hypr-repro/results.txt). hyprlang's `global` needs none: one
+/// `bind` reports both edges, and a `bindr` beside it reports them twice.
 pub fn hyprland_snippet(bindings: &Hotkeys, target: BindTarget, syntax: HyprSyntax) -> Option<String> {
     let mut s = String::new();
     for (line, trigs) in lines(bindings, target) {
+        let global_release = line.release && matches!(line.cmd, Cmd::Global(_));
+        if global_release && syntax == HyprSyntax::Conf {
+            continue;
+        }
         for t in trigs {
-            let mut mods: Vec<Key> = t.mods.clone();
-            if line.release {
+            let mut mods: Vec<Key> = if global_release { vec![] } else { t.mods.clone() };
+            if line.release && !global_release {
                 mods.extend(t.key_mod);
                 mods.sort();
             }
@@ -154,7 +163,13 @@ pub fn hyprland_snippet(bindings: &Hotkeys, target: BindTarget, syntax: HyprSynt
                         Cmd::Exec(c) => format!("hl.dsp.exec_cmd({})", lua_str(c)),
                         Cmd::Global(g) => format!("hl.dsp.global({})", lua_str(g)),
                     };
-                    let release = if line.release { "release = true, " } else { "" };
+                    let release = match (line.release, global_release) {
+                        (false, _) => "",
+                        (true, false) => "release = true, ",
+                        (true, true) => {
+                            "release = true, ignore_mods = true, non_consuming = true, transparent = true, "
+                        }
+                    };
                     let desc = lua_str(&description(&line));
                     let _ = writeln!(s, "hl.bind({}, {disp}, {{ {release}description = {desc} }})", lua_str(&keys));
                 }
@@ -320,7 +335,9 @@ mod tests {
         let app = "io.github.infiniv.VoiceFlow";
         let conf = hyprland_snippet(&b, BindTarget::Global(app), HyprSyntax::Conf).unwrap();
         let cmd: Vec<&str> = conf.lines().filter(|l| l.contains(":command")).collect();
-        assert_eq!(cmd.len(), 2, "{conf}");
+        assert_eq!(cmd.len(), 1, "one hyprlang global bind reports both edges: {conf}");
+        let lua = hyprland_snippet(&b, BindTarget::Global(app), HyprSyntax::Lua).unwrap();
+        assert_eq!(lua.lines().filter(|l| l.contains(":command")).count(), 2, "{lua}");
         let exec = compositor_snippet(&Compositor::Sway, &b, Path::new(EXE)).unwrap();
         let plain = compositor_snippet(&Compositor::Sway, &bindings(), Path::new(EXE)).unwrap();
         assert_eq!(exec, plain);

@@ -22,6 +22,16 @@ describe("overlay view", () => {
     expect(root.querySelector("canvas.aurora")).not.toBeNull();
   });
 
+  it("keeps the text when a tap latches, and clears it for a new take", () => {
+    const o = createOverlay(root);
+    o.phase({ Recording: { s: 1, mode: "Hold", since_ms: 0 } });
+    o.partial("first words");
+    o.phase({ Recording: { s: 1, mode: "Toggle", since_ms: 0 } });
+    expect(root.querySelector(".text")!.textContent).toBe("first words");
+    o.phase({ Recording: { s: 2, mode: "Hold", since_ms: 0 } });
+    expect(root.querySelector(".text")!.textContent).toBe("");
+  });
+
   it("goes busy on transcribing and keeps the partial text", () => {
     const o = createOverlay(root);
     o.phase({ Recording: { s: 1, mode: "Hold", since_ms: 0 } });

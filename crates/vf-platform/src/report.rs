@@ -1,7 +1,7 @@
-use crate::hypr_binds::{HOLD_SHORTCUT, HoldBinds};
+use crate::hypr_binds::{HoldBinds, KeyUp};
 use vf_core::{
     Capabilities, CapabilityReport, CheckRow, CheckState, Chord, ClipboardMethod, Compositor, Fix, HotkeyMethod,
-    InjectMethod, Key, MethodPref, NamedKey, OverlayMethod, Session, Settings,
+    Hotkeys, InjectMethod, Key, MethodPref, NamedKey, OverlayMethod, Session, Settings,
 };
 
 const UINPUT_RULE: &str = "echo 'KERNEL==\"uinput\", SUBSYSTEM==\"misc\", TAG+=\"uaccess\", \
@@ -81,24 +81,18 @@ fn hotkey_row(caps: &Capabilities, settings: &Settings, hold: Option<HoldBinds>)
             ),
             None,
         ),
-        HotkeyMethod::Portal if comp == Some(&Compositor::Hyprland) && hold.is_some_and(|h| h.press && h.release) => (
-            CheckState::Ok,
-            if modifier_only {
-                format!(
-                    "Bound in your Hyprland config. {chord} is modifier-only, and Hyprland can drop its release, so \
-                     it may act like a toggle: a chord with a normal key (like Ctrl+Space) holds reliably"
-                )
+        HotkeyMethod::Portal if comp == Some(&Compositor::Hyprland) && hold.is_some_and(|h| h.press) => {
+            if hold.is_some_and(|h| h.release == KeyUp::Always) {
+                (CheckState::Ok, "Bound in your Hyprland config: tap or hold the key".into(), None)
             } else {
-                "Bound in your Hyprland config".into()
-            },
-            None,
-        ),
-        HotkeyMethod::Portal if comp == Some(&Compositor::Hyprland) && hold.is_some_and(|h| h.press) => (
-            CheckState::Degraded,
-            "Bound in your Hyprland config without the release line, so holding acts like a toggle: add both lines"
-                .into(),
-            Some(bind_snippet(caps, &chord)),
-        ),
+                (
+                    CheckState::Degraded,
+                    "Your Hyprland binds can miss the key coming up, which delays the paste. Replace them with these"
+                        .into(),
+                    Some(bind_snippet(caps, &chord)),
+                )
+            }
+        }
         HotkeyMethod::Portal if comp == Some(&Compositor::Hyprland) => (
             CheckState::Degraded,
             "Hyprland lets the user, not the app, bind the key: add these lines to the Hyprland config".into(),
@@ -141,13 +135,11 @@ fn bind_snippet(caps: &Capabilities, chord: &Chord) -> Fix {
     let (label, text) = match (&caps.session, compositor(caps)) {
         // The portal's global shortcut needs no `voiceflow` on PATH and reports both press and release.
         (_, Some(Compositor::Hyprland)) if caps.hotkey.contains(&HotkeyMethod::Portal) => {
-            let keys = hypr_keys(chord);
+            let keys = Hotkeys { hold: Some(chord.clone()), ..Hotkeys::default() };
+            let target = vf_input::BindTarget::Global(vf_input::APP_ID);
             (
                 "Add to ~/.config/hypr/bindings.lua",
-                format!(
-                    "hl.bind(\"{keys}\", hl.dsp.global(\"{HOLD_SHORTCUT}\"), {{ description = \"VoiceFlow: hold to dictate\" }})\n\
-                     hl.bind(\"{keys}\", hl.dsp.global(\"{HOLD_SHORTCUT}\"), {{ release = true, description = \"VoiceFlow: release\" }})"
-                ),
+                vf_input::hyprland_snippet(&keys, target, vf_input::HyprSyntax::Lua).unwrap_or_default(),
             )
         }
         (_, Some(Compositor::Hyprland)) => {

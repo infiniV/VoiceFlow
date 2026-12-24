@@ -3,5 +3,5 @@ bind = SUPER, F10, exec, /usr/bin/voiceflow ptt start
 bindr = SUPER, F10, exec, /usr/bin/voiceflow ptt stop
 
 -- Hyprland 0.56 and newer: add to hyprland.lua
-hl.bind("SUPER + F10", hl.dsp.exec_cmd("/usr/bin/voiceflow ptt start"), { description = "VoiceFlow: start dictation (hold)" })
-hl.bind("SUPER + F10", hl.dsp.exec_cmd("/usr/bin/voiceflow ptt stop"), { release = true, description = "VoiceFlow: stop dictation (release)" })
+hl.bind("SUPER + F10", hl.dsp.exec_cmd("/usr/bin/voiceflow ptt start"), { description = "VoiceFlow: dictate (tap or hold)" })
+hl.bind("SUPER + F10", hl.dsp.exec_cmd("/usr/bin/voiceflow ptt stop"), { release = true, description = "VoiceFlow: dictation key up" })

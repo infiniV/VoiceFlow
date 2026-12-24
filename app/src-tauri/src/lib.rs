@@ -120,6 +120,10 @@ fn handle_cli(app: &tauri::AppHandle, cli: Cli) {
             if let Some(path) = audio_file {
                 *core::lock(&core.pending_audio) = Some(path);
             }
+            // A compositor's release bind fires on the first key up; the rest of the chord may still be down.
+            if matches!(action, cli::PttAction::Stop | cli::PttAction::Toggle) {
+                core.hands.unseen_key(std::time::Instant::now());
+            }
             core.send(match action {
                 cli::PttAction::Start => Input::CliStart,
                 cli::PttAction::Stop => Input::CliStop,
