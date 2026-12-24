@@ -46,6 +46,7 @@ const STATES = {
   "3-desktop-needs-lines": ["nomodel&desktop=lines", 2, [loading(391)]],
   "3-pick-another-key": ["nomodel&desktop=otherkey", 2, [loading(391)]],
   "3-cannot-paste": ["desktop=copy", 2, []],
+  "3-allow-pasting": ["desktop=asks", 2, []],
   "4-done": ["", 2, pasted],
   "4-done-only-copied": ["desktop=copy", 2, wrote({ NotPasted: { reason: "VoiceFlow could not press the paste keys.", press: "CtrlV", rest: false } })],
   "4-done-not-pasted": ["", 2, wrote({ NotPasted: { reason: "You had moved to another window.", press: "CtrlV", rest: false } })],
@@ -60,6 +61,8 @@ const JUDGE = `(() => {
   if (root.scrollWidth > innerWidth) bad.push("scrolls sideways: " + root.scrollWidth);
   const light = document.querySelector(".ob canvas").getBoundingClientRect();
   for (const el of document.querySelectorAll(".ob button, .ob select, .ob p, .ob h1, .ob li, .ob textarea")) {
+    // Inside a closed fold it still has a place, but nobody sees it.
+    if (!el.checkVisibility()) continue;
     const r = el.getBoundingClientRect(), what = (el.textContent || el.tagName).slice(0, 40);
     if (r.width && (r.left < 0 || r.right > innerWidth + 1)) bad.push("cut off: " + what);
     if (light.height > 1 && r.bottom > light.top + 1 && r.top < light.bottom - 1) bad.push("on the light: " + what);
