@@ -563,7 +563,7 @@ mod tests {
     fn a_file_without_a_voice_is_decoded_unless_it_is_long() {
         let dir = std::env::temp_dir().join(format!("vf-stt-whisper-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let mut text = |level: f32, seconds: usize| {
+        let text = |level: f32, seconds: usize| {
             let path = dir.join("a.wav");
             let spec = hound::WavSpec {
                 channels: 1,
