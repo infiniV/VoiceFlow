@@ -88,6 +88,7 @@ fn score(names: &Names, data: &str) -> Score {
 }
 
 /// Prints the score and every miss, then holds it to the bar of BUILD.md.
+#[allow(clippy::print_stdout, reason = "the score and the misses are what this test is read for")]
 fn nine_in_ten(set: &str, data: &str, prompts: usize) {
     let s = score(&fixture(), data);
     println!("{set}: {} of {} names right, {} wrong", s.right, s.names, s.wrong.len());
