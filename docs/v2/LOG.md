@@ -167,3 +167,15 @@ Notes on U10:
 - Statistics are off the page. Their commands remain and no page uses them.
 - Loudness per take is stored. No command reads it yet, so the light does not show a take's own shape.
 - Builders share compiled libraries through a local cache in `~/.cache/voiceflow-tools`. It never holds our own crates or a test result.
+
+| Unit | Commit | Verdict | Evidence |
+|---|---|---|---|
+| U13 Settings | merge: v2n-u13-settings | VERIFIED headless and in Chromium; WebKitGTK, real microphone and keys NOT VERIFIED (`LAPTOP-CHECKS.md`) | 13 rows, search and one talk key; Speech model and This computer inside Settings. Every field is shown, automatic or removed, and a `vf-core` test fails if one is forgotten. An old file with every field changed keeps its choices. `scripts/check.sh` exit 0, `scripts/agent-e2e.sh` PASS. The merge has the same tree. |
+
+Notes on U13:
+- Hidden choices from an older version still apply. Settings lists them, and "Let VoiceFlow decide" resets them, with Undo.
+- Learning is always on and always asks. A stored "off" is ignored.
+- Summarize sends the transcript to the Rewrite with AI service when no separate one was stored, and only when pressed.
+- Opening Settings never opens the microphone. The strip shows while Test is on.
+- An e2e run failed once because the script took the last take's end event for its own. The script is fixed and the race is in Known failure modes.
+- With the compile cache filled, the first full build took 57 s and `check.sh` 33 s. 2,213 of 2,217 compiles were reused.
