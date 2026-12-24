@@ -9,7 +9,14 @@
 #   VF_E2E_KEEP        1 = keep the temp data dir
 #   VF_E2E_RESULTS     results root, default /tmp/vf-e2e-results
 # Exit 0 only when every required predicate passes. NOT VERIFIED predicates do not fail the run.
+#
+# `e2e-linux.sh dashboard`: the daily-driver check instead. Builds without `e2e` (profile from VF_E2E_PROFILE,
+# default release-fast), launches it on a temp data dir (the v1 import gives it real history), clicks the tray's
+# "Open VoiceFlow" over dbusmenu, checks the Home page rendered and its commands (history_list, stats) answered,
+# then closes the window and checks it is destroyed.
 set -uo pipefail
+MODE=${1:-loop}
+[ "$MODE" = dashboard ] && VF_E2E_PROFILE=${VF_E2E_PROFILE:-release-fast}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 PROFILE=${VF_E2E_PROFILE:-dev}
 STEPS=${VF_E2E_STEPS:-"1 2 3 4"}
@@ -57,6 +64,7 @@ cleanup() {
 }
 
 FEATURES=e2e,custom-protocol
+[ "$MODE" = dashboard ] && FEATURES=custom-protocol
 LAYER_LIB=0
 pkg-config --modversion gtk-layer-shell-0 >/dev/null 2>&1 && { LAYER_LIB=1; FEATURES=$FEATURES,layer-shell; }
 case $PROFILE in dev) BIN=$CARGO_TARGET_DIR/debug/voiceflow ;; *) BIN=$CARGO_TARGET_DIR/$PROFILE/voiceflow ;; esac
@@ -92,6 +100,48 @@ call() {
 }
 jq_py() { python3 -I -c "import json,sys; d=json.load(sys.stdin); $1"; }
 active_addr() { hyprctl activewindow -j | jq_py 'print(d.get("address",""))'; }
+
+if [ "$MODE" = dashboard ]; then
+  VOICEFLOW_LOG=debug "$BIN" >"$RES/app.log" 2>&1 &
+  APP_PID=$!
+  for _ in $(seq 1 300); do grep -q "tray-ready" "$RES/app.log" && break; sleep 0.1; done
+  grep -q "tray-ready" "$RES/app.log" && pred PASS dash.launch "$(grep -o 'tray-ready.*' "$RES/app.log" | head -1)" ||
+    { pred FAIL dash.launch "no tray-ready"; exit 1; }
+  sleep 1
+  svc=$(busctl --user list | awk -v p="$APP_PID" '$2==p && $1 ~ /^:/ {print $1}' | while read -r s; do
+    busctl --user tree "$s" 2>/dev/null | grep -q NotificationItem && echo "$s" || true; done | head -1)
+  obj=$(busctl --user tree "$svc" 2>/dev/null | grep -o '/org/ayatana/NotificationItem/[a-z_]*' | head -1)
+  open_id=$(busctl --user call "$svc" "$obj/Menu" com.canonical.dbusmenu GetLayout iias -- 0 -1 1 label |
+    grep -o '(ia{sv}av) [0-9]* 1 "label" s "Open VoiceFlow"' | awk '{print $2}')
+  [ -n "$open_id" ] && pred PASS dash.tray_menu "$svc$obj item $open_id" || { pred FAIL dash.tray_menu "no Open item"; exit 1; }
+  busctl --user call "$svc" "$obj/Menu" com.canonical.dbusmenu Event isvu "$open_id" clicked s "" 0
+  addr=""
+  for _ in $(seq 1 100); do
+    addr=$(hyprctl clients -j | jq_py "print(next((c['address'] for c in d if c['pid']==$APP_PID), ''))")
+    [ -n "$addr" ] && break; sleep 0.1
+  done
+  [ -n "$addr" ] && pred PASS dash.window_opened "$addr" || { pred FAIL dash.window_opened; exit 1; }
+  for _ in $(seq 1 50); do grep -q "history_list:" "$RES/app.log" && grep -q "stats:" "$RES/app.log" && break; sleep 0.2; done
+  sleep 1.5
+  geom=$(hyprctl clients -j | jq_py "c=next(c for c in d if c['address']=='$addr'); print(f\"{c['at'][0]},{c['at'][1]} {c['size'][0]}x{c['size'][1]}\")")
+  grim -g "$geom" "$RES/dashboard.png" 2>/dev/null
+  verdict=$(python3 -I -c "
+from PIL import Image, ImageStat
+im = Image.open('$RES/dashboard.png').convert('L'); st = ImageStat.Stat(im)
+print('RENDERED' if st.stddev[0] > 5 else 'BLANK', f'stddev={st.stddev[0]:.1f}')" 2>&1)
+  case $verdict in RENDERED*) pred PASS dash.rendered "$verdict ($RES/dashboard.png)" ;; *) pred FAIL dash.rendered "$verdict" ;; esac
+  h=$(grep -o "history_list: .*" "$RES/app.log" | head -1); st=$(grep -o "stats: .*" "$RES/app.log" | head -1 | cut -c1-160)
+  [ -n "$h" ] && [ -n "$st" ] && pred PASS dash.home_backend_data "$h; $st" || pred FAIL dash.home_backend_data "history_list/stats not answered"
+  hyprctl dispatch "hl.dsp.window.close({ window = \"address:$addr\" })" >/dev/null
+  sleep 1.5
+  left=$(hyprctl clients -j | jq_py "print(sum(1 for c in d if c['pid']==$APP_PID))")
+  wk=$(pgrep -P "$APP_PID" -f WebKitWebProcess | wc -l)
+  [ "$left" = 0 ] && [ "$wk" = 0 ] && pred PASS dash.closed_and_destroyed "no window, no WebKitWebProcess" ||
+    pred FAIL dash.closed_and_destroyed "windows=$left webkit=$wk"
+  kill -0 "$APP_PID" && pred PASS dash.app_survives_close "tray app still running, rss_kb=$(ps -o rss= -p "$APP_PID" | tr -d ' ')" || pred FAIL dash.app_survives_close
+  [ "$FAILED" = 0 ] && say "DASHBOARD PASS" || say "DASHBOARD FAIL"
+  exit "$FAILED"
+fi
 
 t_launch=$(date +%s%N)
 "$BIN" >"$RES/app.log" 2>&1 &
