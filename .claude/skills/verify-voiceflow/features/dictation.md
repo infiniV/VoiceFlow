@@ -6,7 +6,7 @@ The user holds the hotkey (or runs `voiceflow ptt start` from a compositor bind)
 
 - `dict-hold` start and stop a session from the CLI path a compositor bind uses.
 - `dict-partials` live partial text per finished VAD segment.
-- `dict-deliver` the final text reaches the target once, with the configured spacing.
+- `dict-deliver` the final text reaches the window that was in front at release, once, with the configured spacing, or the row and the pill say that it did not.
 - `dict-row` one `dictations` row with `audio_ms`, `t_stt_ms`, `t_tail_ms`, `t_rules_ms`, `t_paste_ms` and a truthful `delivery`.
 - `dict-cancel` cancelling mid-hold delivers nothing; the row and its audio stay for a day.
 - `dict-lost` a take that failed, was empty, or was cut off by a crash is in history with its audio, and can be tried again.
@@ -31,6 +31,8 @@ Preconditions:
 - **History row.** Run `scripts/vf-agent call history_list '{"query":{"search":null,"offset":0,"limit":0}}' | tee $EV/history.json`. `total` is 1; the item has `stt_model` `cohere-2-nano-q4`, `audio_ms` a little over 11000 (the clip, then silence until the stop), `outcome` `"Delivered"`, `has_audio` true, integer `t_tail_ms` (0 is valid), integer `t_paste_ms`, `delivery` `{"Pasted":{"method":"FileSink"}}`, `raw` = `pasted`.
 - **Hotkey.** `call hotkey '{"action":"hold","down":true,"audio":"<wav>"}'` presses the dictation key and `"down":false` lets go. Under 500 ms latches the take, longer is hold-to-talk, and a second press ends either. `"heard":false` moves the key without telling the app, like a compositor that drops a release. The sink must hold the text with no escape code (`grep -c $'\x1b' delivered.txt` prints 0).
 - **Cancel.** Start another hold and cancel it. Run `M=$(scripts/vf-agent mark); scripts/vf-agent ptt start --audio-file /data/voiceflow-v2/spikes/models/jfk.wav; scripts/vf-agent wait PhaseEvent --contains Recording --since $M; scripts/vf-agent ptt cancel; scripts/vf-agent wait PhaseEvent --contains '"Idle"' --since $M`. `delivered.txt` is unchanged and `history_list` has a new row with `outcome` `"Cancelled"`, empty `pasted` and `has_audio` true. Cancel within 300 ms of the start leaves no row.
+- **Not delivered.** `call desktop` (see SKILL.md) moves the focus, hangs the window or copies something else. The row's `delivery` is then `{"NotPasted":{"reason","press","rest"}}`, `call desktop '{}'` shows the text on the clipboard, and the pill is `Copied` with `failed` true, or `Rest` when only the first part landed.
+- **Long text.** With a terminal in front (`"app":"foot"`) more than 700 characters arrive in parts: `history_edit` the newest row to a long text, `call paste_last`, and read the sizes in `pastes`.
 - **Try again.** Run `scripts/vf-agent call history_retranscribe '{"id":<id>,"model":null}'` on that row. It returns the text, and the row now holds it with `outcome` `{"Kept":{"why":"Retry"}}`. Nothing reaches the sink. A row that already has text is not changed.
 - **Pauses.** A take longer than 28 s with gaps of a second has `pauses` in its row: `word` counts words of `raw`, `at_ms` is where the voice comes back. A shorter one may be decoded in one piece and have none. `SELECT length(levels) FROM dictations` is 256.
 - **Missed speech.** `scripts/vf-agent call deafen '{"decodes":2}'` makes the next two transcripts come back empty. The next take of the clip ends as `{"Empty":{"why":"MissedSpeech"}}`; with `1`, the second decode saves it and it is delivered.
