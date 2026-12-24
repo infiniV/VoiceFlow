@@ -1,0 +1,8 @@
+binds {
+    Super+F10 { spawn "/usr/bin/voiceflow" "ptt" "toggle"; }
+}
+
+binds {
+    // Ctrl+Super: niri cannot bind a modifier-only chord
+    Super+F9 { spawn "/usr/bin/voiceflow" "ptt" "toggle"; }
+}

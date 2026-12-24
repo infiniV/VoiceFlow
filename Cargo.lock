@@ -5319,11 +5319,13 @@ version = "2.0.0"
 dependencies = [
  "anyhow",
  "ashpd",
+ "futures-util",
  "handy-keys",
  "log",
  "serde",
  "tokio",
  "vf-core",
+ "x11rb",
 ]
 
 [[package]]

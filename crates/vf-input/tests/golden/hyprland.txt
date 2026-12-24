@@ -1,0 +1,13 @@
+# Hyprland 0.55 and older: add to hyprland.conf
+bind = SUPER, Control_L, exec, /usr/bin/voiceflow ptt start
+bind = CTRL, Super_L, exec, /usr/bin/voiceflow ptt start
+bindr = CTRL SUPER, Control_L, exec, /usr/bin/voiceflow ptt stop
+bindr = CTRL SUPER, Super_L, exec, /usr/bin/voiceflow ptt stop
+bind = SUPER, F9, exec, /usr/bin/voiceflow ptt toggle
+
+-- Hyprland 0.56 and newer: add to hyprland.lua
+hl.bind("SUPER + Control_L", hl.dsp.exec_cmd("/usr/bin/voiceflow ptt start"), { description = "VoiceFlow: start dictation (hold)" })
+hl.bind("CTRL + Super_L", hl.dsp.exec_cmd("/usr/bin/voiceflow ptt start"), { description = "VoiceFlow: start dictation (hold)" })
+hl.bind("CTRL + SUPER + Control_L", hl.dsp.exec_cmd("/usr/bin/voiceflow ptt stop"), { release = true, description = "VoiceFlow: stop dictation (release)" })
+hl.bind("CTRL + SUPER + Super_L", hl.dsp.exec_cmd("/usr/bin/voiceflow ptt stop"), { release = true, description = "VoiceFlow: stop dictation (release)" })
+hl.bind("SUPER + F9", hl.dsp.exec_cmd("/usr/bin/voiceflow ptt toggle"), { description = "VoiceFlow: toggle dictation" })

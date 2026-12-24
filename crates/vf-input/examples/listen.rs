@@ -1,0 +1,64 @@
+//! `cargo run -p vf-input --example listen -- [portal|evdev|x11] [seconds]`
+//!
+//! Registers Hold = Ctrl+Super and Toggle = Super+F9 on one backend, prints what the backend
+//! bound, the Hyprland lines that route keys to it, and every event until the timeout.
+
+use std::path::Path;
+use std::time::Duration;
+use vf_core::{Capabilities, Compositor, HotkeyMethod, Hotkeys, MethodPref, Os, OverlayMethod, Session};
+use vf_input::{APP_ID, BindTarget, HyprSyntax};
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let method = match args.first().map(String::as_str).unwrap_or("portal") {
+        "portal" => HotkeyMethod::Portal,
+        "evdev" => HotkeyMethod::Evdev,
+        "x11" => HotkeyMethod::X11,
+        other => anyhow::bail!("unknown method {other}"),
+    };
+    let secs: u64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(30);
+    let bindings = Hotkeys {
+        hold: Some("Ctrl+Super".parse()?),
+        toggle: Some("Super+F9".parse()?),
+        fix_last: None,
+        paste_last: None,
+        method: MethodPref::Force(method),
+    };
+    let caps = Capabilities {
+        os: Os::Linux,
+        session: Session::Wayland { compositor: Compositor::Hyprland },
+        flatpak: false,
+        hotkey: vec![method],
+        inject: vec![],
+        clipboard: vec![],
+        overlay: OverlayMethod::None,
+        tray: false,
+        loopback: false,
+    };
+    let (tx, mut rx) = tokio::sync::mpsc::channel(32);
+    let handle = vf_input::start(&caps, &bindings.method, &bindings, tx).await?;
+    println!("method: {:?}", handle.method());
+    for (action, trigger) in handle.triggers() {
+        println!("bound: {} ({action:?}) -> {trigger:?}", action.id());
+    }
+    if method == HotkeyMethod::Portal {
+        println!("\nHyprland >= 0.56 (hyprland.lua):");
+        print!("{}", vf_input::hyprland_snippet(&bindings, BindTarget::Global(APP_ID), HyprSyntax::Lua).unwrap());
+        println!("\nHyprland <= 0.55 (hyprland.conf):");
+        print!("{}", vf_input::hyprland_snippet(&bindings, BindTarget::Global(APP_ID), HyprSyntax::Conf).unwrap());
+    }
+    println!("\ncompositor-bind fallback:");
+    let snippet = vf_input::compositor_snippet(&Compositor::Hyprland, &bindings, Path::new("/usr/bin/voiceflow"));
+    print!("{}", snippet.unwrap_or_default());
+    println!("\nlistening {secs} s");
+    let deadline = tokio::time::sleep(Duration::from_secs(secs));
+    tokio::pin!(deadline);
+    loop {
+        tokio::select! {
+            Some(ev) = rx.recv() => println!("event: {ev:?}"),
+            _ = &mut deadline => break,
+        }
+    }
+    Ok(())
+}

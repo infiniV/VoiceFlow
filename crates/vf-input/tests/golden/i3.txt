@@ -1,0 +1,5 @@
+bindsym Mod4+Control_L exec /usr/bin/voiceflow ptt start
+bindsym Control+Super_L exec /usr/bin/voiceflow ptt start
+bindsym --release Mod4+Control_L exec /usr/bin/voiceflow ptt stop
+bindsym --release Control+Super_L exec /usr/bin/voiceflow ptt stop
+bindsym Mod4+F9 exec /usr/bin/voiceflow ptt toggle
