@@ -287,3 +287,15 @@ Notes on U17:
 - `voiceflow doctor` can't see a portal permission that was given. "Erase everything" does not remove it yet; goes with U18. The KWin script stays loaded until logout.
 - X11 no longer claims a pill that nobody built.
 - After a delete, the keyboard focus was sometimes lost: it went to a row that was about to move. Found through a test that failed 1 run in 16. Fixed on `v2n-focus-fix`, with a test that fails every time without it.
+
+| Unit | Commit | Verdict | Evidence |
+|---|---|---|---|
+| U15 one speech worker | merge: v2n-u15-worker | VERIFIED headless on the CPU; the worst take within 300 ms INCONCLUSIVE; anything on a GPU NOT VERIFIED (`LAPTOP-CHECKS.md`) | Release to text beside a transcript, median of 20 takes, two runs: 634 and 628 ms before, 154 and 152 after, idle 152 and 159. Worst busy take 1545 and 2204 before, 598 and 664 after. Own memory of the app and its workers 581 to 309 MB, PSS 970 to 700 and 853 to 695. A worker killed or stopped during a take: text after 807 and 844 ms, and the transcript complete. Tables in `docs/v2/evidence/speech-worker.md`. `scripts/check.sh` exit 0, `scripts/agent-e2e.sh` 152 PASS, `shipped-features.sh` with `vulkan` exit 0. The merge has the same tree. |
+
+Notes on U15:
+- The bar in BUILD.md was 300 ms and does not say median or worst. The median meets it and the worst take does not. The worst idle takes were slower still, 2011 and 2125 ms, in the old build too (1763). Other builds ran on the machine; that this is the cause is not proven.
+- A release stops the meeting chunk that is running. It is decoded again afterwards.
+- A silent worker is noticed after about 3 s, a slow decode after 4 s plus time for its audio. Before, a take could wait 120 s.
+- U3's second decode is gone. None of 288 whispered takes needed it. M1's 160 plain windows and 16 long recordings were no longer on the machine and were not repeated.
+- The scripted tests landed together with the change, not before it.
+- A long file is held in memory as samples, about 142 MB for 37 minutes.
