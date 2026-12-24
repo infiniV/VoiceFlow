@@ -169,7 +169,7 @@ pub fn run(cli: Cli) {
             let handle = app.handle().clone();
             #[cfg(feature = "e2e")]
             e2e::start_events(&handle);
-            core::start(&handle).map_err(|e| -> Box<dyn std::error::Error> { format!("{e:#}").into() })?;
+            let core = core::start(&handle).map_err(|e| -> Box<dyn std::error::Error> { format!("{e:#}").into() })?;
             #[cfg(feature = "e2e")]
             e2e::start_control(&handle);
             if core::headless() {
@@ -182,6 +182,7 @@ pub fn run(cli: Cli) {
                 return Ok(());
             }
             tray::build(&handle)?;
+            windows::sync_overlay(&core);
             log::info!("tray-ready t_ms={} pid={}", core::since_start_ms(), std::process::id());
             if cli != Cli::Gui {
                 handle_cli(&handle, cli);

@@ -2,8 +2,6 @@
 //! focus from the paste target.
 
 use crate::core::Core;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 use vf_core::{OverlayMethod, Phase};
 
@@ -11,9 +9,6 @@ pub const DASHBOARD: &str = "dashboard";
 /// The dashboard's type is sized for a laptop panel; most desktop windows read better a step larger.
 const DASHBOARD_ZOOM: f64 = 1.15;
 pub const OVERLAY: &str = "overlay";
-const OVERLAY_IDLE: Duration = Duration::from_secs(30);
-
-static IDLE_GEN: AtomicU64 = AtomicU64::new(0);
 
 pub fn open_dashboard(app: &AppHandle, route: &str) -> tauri::Result<()> {
     if crate::core::headless() {
@@ -51,36 +46,52 @@ pub fn open_fix_last(app: &AppHandle) {
     }
 }
 
+/// The overlay window lives from startup until `ui.overlay` is turned off; phases only change what the page shows.
+/// Creating it on a press is too late: the webview misses that press's `Recording` event (bug: pill missing on the
+/// first press after the old 30 s idle teardown).
+fn overlay_wanted(core: &Core) -> bool {
+    !crate::core::headless() && core.caps.overlay != OverlayMethod::None && core.settings().ui.overlay
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum OverlayAction {
+    Create,
+    Destroy,
+    Keep,
+}
+
+fn overlay_action(wanted: bool, exists: bool) -> OverlayAction {
+    match (wanted, exists) {
+        (true, false) => OverlayAction::Create,
+        (false, true) => OverlayAction::Destroy,
+        _ => OverlayAction::Keep,
+    }
+}
+
+/// Creates or destroys the overlay to match settings and capabilities. Idempotent; call at startup, on a settings
+/// change and on every phase (a cheap check once the window exists).
+pub fn sync_overlay(core: &Core) {
+    let wanted = overlay_wanted(core);
+    let a = core.app.clone();
+    let _ =
+        core.app.run_on_main_thread(move || match overlay_action(wanted, a.get_webview_window(OVERLAY).is_some()) {
+            OverlayAction::Create => match create_overlay(&a) {
+                Ok(()) => log::info!("overlay created t_ms={}", crate::core::since_start_ms()),
+                Err(e) => log::error!("overlay: {e:#}"),
+            },
+            OverlayAction::Destroy => {
+                if let Some(w) = a.get_webview_window(OVERLAY) {
+                    log::info!("overlay turned off, destroying it");
+                    let _ = w.destroy();
+                }
+            }
+            OverlayAction::Keep => {}
+        });
+}
+
 pub fn on_phase(core: &Core, phase: &Phase) {
-    if crate::core::headless() || core.caps.overlay == OverlayMethod::None || !core.settings().ui.overlay {
-        return;
-    }
-    let app = core.app.clone();
-    let generation = IDLE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
-    if matches!(phase, Phase::Idle) {
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(OVERLAY_IDLE).await;
-            if IDLE_GEN.load(Ordering::SeqCst) == generation {
-                let a = app.clone();
-                let _ = app.run_on_main_thread(move || {
-                    if let Some(w) = a.get_webview_window(OVERLAY) {
-                        log::info!("overlay idle for 30 s, destroying it");
-                        let _ = w.destroy();
-                    }
-                });
-            }
-        });
-        return;
-    }
-    if matches!(phase, Phase::Recording { .. }) {
-        let a = app.clone();
-        let _ = app.run_on_main_thread(move || {
-            if a.get_webview_window(OVERLAY).is_none()
-                && let Err(e) = create_overlay(&a)
-            {
-                log::error!("overlay: {e:#}");
-            }
-        });
+    if !matches!(phase, Phase::Idle) {
+        sync_overlay(core);
     }
 }
 
@@ -106,6 +117,18 @@ fn create_overlay(app: &AppHandle) -> anyhow::Result<()> {
     #[cfg(target_os = "macos")]
     vf_platform::overlay::style_macos(w.ns_window()?)?;
     w.show()?;
-    log::info!("overlay created");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overlay_follows_settings_not_phases() {
+        assert_eq!(overlay_action(true, false), OverlayAction::Create);
+        assert_eq!(overlay_action(true, true), OverlayAction::Keep, "an idle overlay is kept, never torn down");
+        assert_eq!(overlay_action(false, true), OverlayAction::Destroy);
+        assert_eq!(overlay_action(false, false), OverlayAction::Keep);
+    }
 }
