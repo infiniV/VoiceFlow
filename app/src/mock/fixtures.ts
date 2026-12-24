@@ -25,10 +25,11 @@ export function settingsFixture(): Settings_Serialize {
       toggle: ["Ctrl", "Alt", { Char: "d" }],
       fix_last: ["Ctrl", "Alt", { Char: "f" }],
       paste_last: null,
+      language_hold: null,
       method: "Auto",
     },
     audio: { input: null, cues: true, pause_media: false },
-    stt: { model: "parakeet-tdt-0.6b-v3", language: "Auto", compute: "Auto", incremental: true, unload_after: "Never" },
+    stt: { model: "parakeet-tdt-0.6b-v3", language: "Auto", compute: "Auto", incremental: true, alt_language: { Code: "en" }, unload_after: "Never" },
     text: {
       fillers: true,
       spoken_punctuation: true,

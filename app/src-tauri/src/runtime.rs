@@ -83,6 +83,10 @@ fn empty_draft(model: ModelId, app: Option<AppId>) -> DictationRecord {
 
 impl Actor {
     fn handle(&mut self, input: Input) {
+        if matches!(input, Input::HoldUp) {
+            // A language press the reducer ignored (not Idle) must not arm the next session.
+            self.core.lang_override.store(false, Ordering::Relaxed);
+        }
         let app = self.session.as_ref().and_then(|s| s.app.clone());
         let pol = policy(&self.core, app.as_ref());
         let now_ms = self.epoch.elapsed().as_millis() as u64;
@@ -103,6 +107,7 @@ impl Actor {
             Effect::BeginCapture { s } => self.begin(s),
             Effect::EndCapture { s } => self.end(s),
             Effect::AbortCapture { s } => {
+                core.lang_override.store(false, Ordering::Relaxed);
                 if let Some(sess) = self.session.take() {
                     stop_capture(&core, &sess.capture);
                     if let Some(p) = sess.pump {
@@ -217,7 +222,7 @@ impl Actor {
             _ => Vec::new(),
         };
         let opts = SttOptions {
-            language: settings.stt.language.clone(),
+            language: session_language(&core.lang_override, &settings.stt),
             vocabulary: vocabulary.clone(),
             word_timestamps: false,
         };
@@ -309,6 +314,11 @@ impl Actor {
             core.send(input);
         });
     }
+}
+
+/// The language for a new session: `alt_language` once after the language key armed `flag`.
+fn session_language(flag: &AtomicBool, stt: &vf_core::Stt) -> vf_core::Language {
+    if flag.swap(false, Ordering::Relaxed) { stt.alt_language.clone() } else { stt.language.clone() }
 }
 
 fn stop_capture(core: &Core, capture: &Capture) {
@@ -440,4 +450,18 @@ fn play_cue(cue: Cue) {
     }
     #[cfg(not(target_os = "linux"))]
     let _ = cue;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vf_core::{Language, Stt};
+
+    #[test]
+    fn language_override_is_one_shot() {
+        let stt = Stt { alt_language: Language::Code("de".into()), ..Stt::default() };
+        let flag = AtomicBool::new(true);
+        assert_eq!(session_language(&flag, &stt), Language::Code("de".into()));
+        assert_eq!(session_language(&flag, &stt), Language::Auto);
+    }
 }
