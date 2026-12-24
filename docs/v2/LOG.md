@@ -223,3 +223,16 @@ Notes on U16:
 - Not tested: the message when the voice detector's own download fails, and reopening a microphone that is connected late.
 - `setup.*` in agent-e2e must be looked at again after U6 and U9, which change startup and the microphone.
 - Config lines are Copy only. U12 should make them unnecessary on Hyprland.
+
+| Unit | Commit | Verdict | Evidence |
+|---|---|---|---|
+| U6 profiles and safe data | merge: v2n-u6-profiles | VERIFIED headless; the operator's own upgrade, Windows, macOS, real keyring, tray and login start NOT VERIFIED (`LAPTOP-CHECKS.md`) | Release, dev and test builds share no file, id, key or login entry (`check-isolation.sh`, 14 PASS, now in CI). Damaged settings, rows and databases, a failed migration and a read-only folder all start, with one sentence where something was lost. History is copied before a migration, and without a copy nothing is changed. `scripts/check.sh` exit 0, `scripts/agent-e2e.sh` 105 PASS. The merge has the same tree. |
+
+Notes on U6:
+- An ordinary checkout build is now VoiceFlow Dev, with an empty history of its own. `VOICEFLOW_CHANNEL=release` builds the one that opens the user's history.
+- When the history can't be used, new dictations go into a side database and join it once it opens again.
+- Copying from the older VoiceFlow copies its recordings too, so they need their disk space twice.
+- "Erase everything" also deletes the copies made before migrations.
+- Newer Cargo put the GPU libraries in the wrong folder, so the documented build did not start. Fixed, and `shipped-features.sh` checks it.
+- Setup does not offer the copy from the older VoiceFlow yet. Settings does. Goes with U18.
+- `scripts/setup-shots.mjs` was not run after the merge with U16. `@tauri-apps/plugin-autostart` in `package.json` is unused (U23).

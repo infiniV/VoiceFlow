@@ -1,9 +1,9 @@
 use crate::Store;
-use crate::codec::{dec, enc, path_text, u64_col};
+use crate::codec::{dec_or, enc, u64_col};
 use anyhow::ensure;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::path::PathBuf;
-use vf_core::{MeetingSegment, Recording, RecordingId, Result};
+use vf_core::{JobState, MeetingSegment, Recording, RecordingId, RecordingState, Result, Speaker};
 
 const COLS: &str = "id, title, audio_path, duration_ms, channels, sources, state, transcript_state, summary_state, \
                     summary, notes, created_at, updated_at, imported_from_v1";
@@ -15,10 +15,13 @@ fn row_to_recording(r: &Row<'_>) -> rusqlite::Result<Recording> {
         audio_path: PathBuf::from(r.get::<_, String>(2)?),
         duration_ms: u64_col(r, 3)?,
         channels: r.get(4)?,
-        sources: dec(r, 5)?,
-        state: dec(r, 6)?,
-        transcript: dec(r, 7)?,
-        summary: dec(r, 8)?,
+        sources: dec_or(r, 5, Vec::<serde_json::Value>::new())?
+            .into_iter()
+            .filter_map(|s| serde_json::from_value(s).ok())
+            .collect(),
+        state: dec_or(r, 6, RecordingState::Finished)?,
+        transcript: dec_or(r, 7, JobState::Idle)?,
+        summary: dec_or(r, 8, JobState::Idle)?,
         summary_text: r.get(9)?,
         notes: r.get(10)?,
         created_at: r.get(11)?,
@@ -47,7 +50,7 @@ impl Store {
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 r.title,
-                path_text(&r.audio_path),
+                self.stored_path(&r.audio_path),
                 r.duration_ms as i64,
                 r.channels,
                 enc(&r.sources)?,
@@ -72,7 +75,7 @@ impl Store {
              updated_at = ?12, imported_from_v1 = ?13 WHERE id = ?14",
             params![
                 r.title,
-                path_text(&r.audio_path),
+                self.stored_path(&r.audio_path),
                 r.duration_ms as i64,
                 r.channels,
                 enc(&r.sources)?,
@@ -93,7 +96,8 @@ impl Store {
 
     pub fn recording(&self, id: RecordingId) -> Result<Option<Recording>> {
         let sql = format!("SELECT {COLS} FROM recordings WHERE id = ?1");
-        Ok(self.db().query_row(&sql, [id.0], row_to_recording).optional()?)
+        let row = self.db().query_row(&sql, [id.0], row_to_recording).optional()?;
+        Ok(row.map(|r| self.placed(r)))
     }
 
     /// Newest first.
@@ -101,12 +105,22 @@ impl Store {
         let conn = self.db();
         let mut stmt =
             conn.prepare_cached(&format!("SELECT {COLS} FROM recordings ORDER BY created_at DESC, id DESC"))?;
-        let rows = stmt.query_map([], row_to_recording)?.collect::<rusqlite::Result<_>>()?;
-        Ok(rows)
+        let rows = stmt.query_map([], row_to_recording)?.map(|r| r.map(|r| self.placed(r)));
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Deletes the row and its segments. The audio file is left to the caller (it may be v1's).
+    /// The path in the row is relative to the data folder when the file is in it, so a moved or copied folder keeps
+    /// working.
+    fn placed(&self, mut r: Recording) -> Recording {
+        r.audio_path = self.audio_file(&r.audio_path.to_string_lossy());
+        r
+    }
+
+    /// Deletes the row, its segments and its audio file, if that is ours.
     pub fn delete_recording(&self, id: RecordingId) -> Result<()> {
+        if let Some(r) = self.recording(id)? {
+            self.remove_audio(&r.audio_path.to_string_lossy())?;
+        }
         self.db().execute("DELETE FROM recordings WHERE id = ?1", [id.0])?;
         Ok(())
     }
@@ -133,7 +147,7 @@ impl Store {
                 Ok(MeetingSegment {
                     start_ms: u64_col(r, 0)?,
                     end_ms: u64_col(r, 1)?,
-                    speaker: dec(r, 2)?,
+                    speaker: dec_or(r, 2, Speaker::Unknown)?,
                     text: r.get(3)?,
                 })
             })?

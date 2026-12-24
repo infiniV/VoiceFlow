@@ -1,5 +1,6 @@
 use crate::{AppId, Chord, DeviceKey, HotkeyMethod, ModelId, ProviderId};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// Catalog ids `validate` accepts. Imported model files use the `custom:` prefix.
 pub const KNOWN_MODELS: &[&str] = &[
@@ -368,10 +369,48 @@ pub struct FieldError {
 impl Settings {
     /// Reads a stored document, including ones older versions wrote.
     pub fn from_json(json: &str) -> serde_json::Result<Settings> {
-        let mut doc: serde_json::Value = serde_json::from_str(json)?;
+        let mut doc: Value = serde_json::from_str(json)?;
         carry_selected_prompt(&mut doc);
         take_new_defaults(&mut doc);
         serde_json::from_value(doc)
+    }
+
+    /// Reads a stored document, whatever is in it. A value that is damaged or unknown gets its default, and its path
+    /// (`ui.theme`) is in the second part; the others stay. An empty path is the whole document.
+    pub fn read(json: &str) -> (Settings, Vec<String>) {
+        let mut lost = Vec::new();
+        let Ok(mut doc @ Value::Object(_)) = serde_json::from_str::<Value>(json) else {
+            return (Settings::default(), vec![String::new()]);
+        };
+        let mut s = Settings::from_json(json).unwrap_or_else(|_| {
+            carry_selected_prompt(&mut doc);
+            take_new_defaults(&mut doc);
+            let mut good = default_doc();
+            settle(&mut good, "", &doc, &mut lost);
+            serde_json::from_value(good).unwrap_or_default()
+        });
+        // Each round resets at least one field, and there are not many it can complain about.
+        for _ in 0..8 {
+            let errors = match s.clone().validate() {
+                Ok(s) => return (s, lost),
+                Err(errors) => errors,
+            };
+            let mut doc = serde_json::to_value(&s).unwrap_or_default();
+            for e in errors {
+                let at = pointer(&e.field);
+                // A key that is taken goes away; the first one keeps it.
+                let taken = lost.contains(&e.field) || e.message.contains("already bound");
+                let usual = if taken { Value::Null } else { default_doc().pointer(&at).cloned().unwrap_or_default() };
+                if let Some(slot) = doc.pointer_mut(&at) {
+                    *slot = usual;
+                }
+                if !lost.contains(&e.field) {
+                    lost.push(e.field);
+                }
+            }
+            s = serde_json::from_value(doc).unwrap_or_default();
+        }
+        (Settings::default(), vec![String::new()])
     }
 
     /// Normalizes chords and rejects duplicate chords across bindings (R13) and unknown model ids.
@@ -415,9 +454,67 @@ impl Settings {
     }
 }
 
+fn default_doc() -> Value {
+    serde_json::to_value(Settings::default()).unwrap_or_default()
+}
+
+fn pointer(path: &str) -> String {
+    if path.is_empty() { String::new() } else { format!("/{}", path.replace('.', "/")) }
+}
+
+/// Puts `value` into the good document `doc` at `path`: whole if it can be read there, else part by part.
+fn settle(doc: &mut Value, path: &str, value: &Value, lost: &mut Vec<String>) {
+    let at = pointer(path);
+    let Some(usual) = doc.pointer(&at).cloned() else { return };
+    let mut fits = |v: Value| {
+        if let Some(slot) = doc.pointer_mut(&at) {
+            *slot = v;
+        }
+        let ok = Settings::deserialize(&*doc).is_ok();
+        if !ok && let Some(slot) = doc.pointer_mut(&at) {
+            *slot = usual.clone();
+        }
+        ok
+    };
+    if fits(value.clone()) {
+        return;
+    }
+    let before = lost.len();
+    match (&usual, value) {
+        (Value::Object(known), Value::Object(found)) => {
+            for (key, v) in found.iter().filter(|(k, _)| known.contains_key(*k)) {
+                let path = if path.is_empty() { key.clone() } else { format!("{path}.{key}") };
+                settle(doc, &path, v, lost);
+            }
+        }
+        (Value::Array(_), Value::Array(items)) if items.iter().any(Value::is_object) => {
+            // An item keeps the parts that can be read; one that can't do without the others is left out.
+            let mut good = Vec::new();
+            for item in items {
+                let keys: Vec<&String> = item.as_object().into_iter().flat_map(|o| o.keys()).take(8).collect();
+                let mut without: Vec<u32> = (0..1 << keys.len()).collect();
+                without.sort_by_key(|m| m.count_ones());
+                good.extend(without.into_iter().find_map(|mask| {
+                    let mut item = item.clone();
+                    for (_, key) in keys.iter().enumerate().filter(|(i, _)| mask & (1 << i) != 0) {
+                        item[key.as_str()] = Value::Null;
+                    }
+                    fits(vec![item.clone()].into()).then_some(item)
+                }));
+            }
+            fits(good.into());
+            lost.push(path.into());
+        }
+        _ => {}
+    }
+    if lost.len() == before {
+        lost.push(path.into());
+    }
+}
+
 /// Version 1 stored every field, so its old defaults look like choices. Audio off and never unloading were defaults.
-fn take_new_defaults(doc: &mut serde_json::Value) {
-    if doc.get("version").and_then(|v| v.as_u64()).unwrap_or(1) >= u64::from(SETTINGS_VERSION) {
+fn take_new_defaults(doc: &mut Value) {
+    if !doc.is_object() || doc.get("version").and_then(|v| v.as_u64()).unwrap_or(1) >= u64::from(SETTINGS_VERSION) {
         return;
     }
     if let Some(history) = doc.get_mut("history").and_then(|h| h.as_object_mut()) {
@@ -432,7 +529,7 @@ fn take_new_defaults(doc: &mut serde_json::Value) {
 }
 
 /// The prompt library became one instruction: the prompt that was selected.
-fn carry_selected_prompt(doc: &mut serde_json::Value) {
+fn carry_selected_prompt(doc: &mut Value) {
     let Some(cleanup) = doc.pointer_mut("/text/cleanup").and_then(|c| c.as_object_mut()) else { return };
     if cleanup.contains_key("instruction") {
         return;
@@ -511,6 +608,90 @@ mod tests {
         }
     }
 
+    /// `every_field_changed` as a stored document that `validate` accepts.
+    fn doc() -> (Settings, Value) {
+        let s = every_field_changed();
+        (s.clone(), serde_json::to_value(s).unwrap())
+    }
+
+    #[test]
+    fn a_bad_value_costs_only_itself() {
+        let (all, good) = doc();
+        assert_eq!(Settings::read(&good.to_string()), (all.clone(), vec![]));
+        let d = Settings::default();
+        type Case = (&'static str, Value, fn(&mut Settings, &Settings));
+        let cases: [Case; 10] = [
+            ("ui.theme", "Neon".into(), |s, d| s.ui.theme = d.ui.theme),
+            ("ui.reduced_motion", "yes".into(), |s, d| s.ui.reduced_motion = d.ui.reduced_motion),
+            ("stt.language", 7.into(), |s, d| s.stt.language = d.stt.language.clone()),
+            ("stt.alt_language", serde_json::json!({"Tongue": "de"}), |s, d| {
+                s.stt.alt_language = d.stt.alt_language.clone()
+            }),
+            ("stt.model", "gone-model".into(), |s, d| s.stt.model = d.stt.model.clone()),
+            ("hotkeys.hold", vec!["Hyper"].into(), |s, d| s.hotkeys.hold = d.hotkeys.hold.clone()),
+            ("hotkeys.method", serde_json::json!({"Force": "Telepathy"}), |s, d| {
+                s.hotkeys.method = d.hotkeys.method.clone()
+            }),
+            ("history.retention", Value::Null, |s, d| s.history.retention = d.history.retention),
+            ("meetings", "none".into(), |s, d| s.meetings = d.meetings.clone()),
+            ("text.cleanup.enabled", serde_json::json!([1]), |s, d| s.text.cleanup.enabled = d.text.cleanup.enabled),
+        ];
+        let (mut both, mut both_want) = (good.clone(), all.clone());
+        for (path, bad, reset) in &cases {
+            let mut doc = good.clone();
+            *doc.pointer_mut(&pointer(path)).unwrap() = bad.clone();
+            *both.pointer_mut(&pointer(path)).unwrap() = bad.clone();
+            let mut want = all.clone();
+            reset(&mut want, &d);
+            reset(&mut both_want, &d);
+            assert_eq!(Settings::read(&doc.to_string()), (want, vec![path.to_string()]), "{path}");
+        }
+        let (got, lost) = Settings::read(&both.to_string());
+        assert_eq!(got, both_want);
+        assert_eq!(lost.len(), cases.len(), "{lost:?}");
+    }
+
+    #[test]
+    fn settings_a_newer_version_added_are_no_reason_to_lose_the_others() {
+        let (all, mut doc) = doc();
+        doc["future"] = serde_json::json!({ "a": 1 });
+        doc["ui"]["sparkle"] = 9.into();
+        assert_eq!(Settings::read(&doc.to_string()), (all, vec![]));
+    }
+
+    #[test]
+    fn an_app_keeps_the_parts_that_can_be_read() {
+        let (all, mut doc) = doc();
+        let mine = doc["output"]["per_app"][0].clone();
+        let mut odd = mine.clone();
+        (odd["chord"], odd["style"]) = ("CtrlY".into(), 4.into());
+        doc["output"]["per_app"] = vec![odd, serde_json::json!({ "app": 5 }), mine].into();
+        let (got, lost) = Settings::read(&doc.to_string());
+        let whole = all.output.per_app[0].clone();
+        assert_eq!(got.output.per_app, [AppOverride { chord: None, style: None, ..whole.clone() }, whole]);
+        assert_eq!((got.output.mode, lost), (all.output.mode, vec!["output.per_app".to_string()]));
+    }
+
+    #[test]
+    fn a_key_used_twice_stays_with_the_first() {
+        let (_, mut doc) = doc();
+        doc["hotkeys"]["toggle"] = doc["hotkeys"]["hold"].clone();
+        let (got, lost) = Settings::read(&doc.to_string());
+        assert_eq!((got.hotkeys.toggle, lost), (None, vec!["hotkeys.toggle".to_string()]));
+        assert_eq!(got.hotkeys.hold, every_field_changed().hotkeys.hold);
+    }
+
+    #[test]
+    fn a_document_that_is_no_document_gives_the_defaults() {
+        for json in ["", "{ not json", "null", "[1]"] {
+            assert_eq!(Settings::read(json), (Settings::default(), vec![String::new()]), "{json}");
+        }
+        // Too old to have a version, and damaged too.
+        let (s, lost) = Settings::read(r#"{"history": {"keep_audio": false}, "ui": {"theme": 1, "overlay": false}}"#);
+        assert!(s.history.keep_audio && !s.ui.overlay);
+        assert_eq!(lost, ["ui.theme"]);
+    }
+
     #[test]
     fn json_round_trips_every_field() {
         let s = every_field_changed();
@@ -532,11 +713,11 @@ mod tests {
     /// there (which the struct literal alone would accept) fails here and its round trip is really tested.
     #[test]
     fn every_field_changed_changes_every_leaf() {
-        fn same_leaves(a: &serde_json::Value, b: &serde_json::Value, path: String, out: &mut Vec<String>) {
+        fn same_leaves(a: &Value, b: &Value, path: String, out: &mut Vec<String>) {
             match (a, b) {
-                (serde_json::Value::Object(a), serde_json::Value::Object(b)) => {
+                (Value::Object(a), Value::Object(b)) => {
                     for (k, v) in a {
-                        same_leaves(v, b.get(k).unwrap_or(&serde_json::Value::Null), format!("{path}.{k}"), out);
+                        same_leaves(v, b.get(k).unwrap_or(&Value::Null), format!("{path}.{k}"), out);
                     }
                 }
                 _ if a == b => out.push(path),
@@ -689,10 +870,10 @@ mod tests {
     /// fails, and so does a hidden field whose "let VoiceFlow decide" value is not the default.
     #[test]
     fn the_settings_page_accounts_for_every_field() {
-        fn leaves(v: &serde_json::Value, path: &str, out: &mut Vec<(String, serde_json::Value)>) {
+        fn leaves(v: &Value, path: &str, out: &mut Vec<(String, Value)>) {
             match v {
                 // `{"Code": "en"}` is one value: a variant, not a group of fields.
-                serde_json::Value::Object(fields) if !fields.keys().any(|k| k.starts_with(char::is_uppercase)) => {
+                Value::Object(fields) if !fields.keys().any(|k| k.starts_with(char::is_uppercase)) => {
                     for (k, v) in fields {
                         leaves(v, &if path.is_empty() { k.clone() } else { format!("{path}.{k}") }, out);
                     }

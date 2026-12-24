@@ -108,7 +108,7 @@ fn description(l: &Line) -> String {
         (Action::LanguageHold, false) => "dictate in your second language (tap or hold)",
         (Action::LanguageHold, true) => "second-language key up",
     };
-    format!("VoiceFlow: {what}")
+    format!("{}: {what}", vf_core::Profile::current().name)
 }
 
 fn hypr_mod(k: Key) -> &'static str {
@@ -267,6 +267,8 @@ mod tests {
         if std::env::var_os("UPDATE_GOLDEN").is_some() {
             std::fs::write(&path, actual).unwrap();
         }
+        // The goldens hold what an installed VoiceFlow says; tests run as a dev or test build.
+        let actual = actual.replace(&format!("{}:", vf_core::Profile::current().name), "VoiceFlow:");
         let expected = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         assert_eq!(actual, expected, "{name} differs; rerun with UPDATE_GOLDEN=1 after checking the diff");
     }

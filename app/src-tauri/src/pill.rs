@@ -8,8 +8,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri_specta::Event;
 use vf_core::{
-    AppId, CaptureSource, Chord, Delivery, DictationRecord, Empty, Hotkeys, Kept, Mode, Outcome, Output, PasteChord,
-    Phase, SessionId,
+    AppId, Chord, Delivery, DictationRecord, Empty, Hotkeys, Kept, Mode, Outcome, Output, PasteChord, Phase, SessionId,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
@@ -47,6 +46,10 @@ pub enum Pill {
     },
     NothingHeard,
     NoMic,
+    /// The system's microphone is a headset's, and this one is used instead.
+    OtherMic {
+        using: String,
+    },
 }
 
 const QUIET_AFTER: Duration = Duration::from_secs(60);
@@ -161,7 +164,9 @@ fn lasts(pill: &Pill) -> Option<Duration> {
         Pill::Sent => 900,
         Pill::NothingHeard => 2_000,
         Pill::Silent { .. } | Pill::NoMic => 6_000,
-        Pill::Copied { .. } | Pill::Rest { .. } | Pill::NoText { .. } | Pill::Kept { .. } => 8_000,
+        Pill::Copied { .. } | Pill::Rest { .. } | Pill::NoText { .. } | Pill::Kept { .. } | Pill::OtherMic { .. } => {
+            8_000
+        }
     }))
 }
 
@@ -255,7 +260,7 @@ pub fn heard(core: &Core, s: SessionId, voice: bool) {
 }
 
 pub fn ended(core: &Core, s: SessionId, outcome: &Outcome, row: &DictationRecord, out: &Output, reached: Reached) {
-    let mic = || lock(&core.mic).as_ref().map(|m| m.info().name.clone());
+    let mic = || core.mics.name();
     // A take that has text opens for a correction instead.
     let fix = core.settings().hotkeys.fix_last.filter(|_| row.pasted.is_empty());
     let card = card(outcome, &row.delivery, row.app.as_ref(), out, reached, fix, mic);
@@ -265,6 +270,18 @@ pub fn ended(core: &Core, s: SessionId, outcome: &Outcome, row: &DictationRecord
 /// A take from before the app stopped is in history now.
 pub fn recovered(core: &Core) {
     update(core, |state| state.card = Some(Pill::Kept { why: Kept::Restart }));
+}
+
+/// False when something else is on screen: try again later.
+pub fn skipped_headset(core: &Core, using: String) -> bool {
+    let mut shown = false;
+    update(core, |state| {
+        shown = matches!((&state.doing, &state.card), (Doing::Nothing, None));
+        if shown {
+            state.card = Some(Pill::OtherMic { using });
+        }
+    });
+    shown
 }
 
 /// The user pasted the last text again, which answers a card that says it is only copied.

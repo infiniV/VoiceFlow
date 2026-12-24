@@ -19,6 +19,12 @@ export const commands = {
 	 */
 	engineInfo: (options?: InvokeOptions) => __TAURI_INVOKE<EngineInfo | null>("engine_info", undefined, options),
 	getPaths: (options?: InvokeOptions) => __TAURI_INVOKE<Paths>("get_paths", undefined, options),
+	/** What the app has to tell the user about their files since it started, one sentence each. */
+	notices: (options?: InvokeOptions) => __TAURI_INVOKE<string[]>("notices", undefined, options),
+	/** Is there a history of VoiceFlow 1 on this computer that has not been copied yet? */
+	v1Waiting: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("v1_waiting", undefined, options),
+	/** Copies the history of VoiceFlow 1, only when the user asks. Nothing in its folder changes. */
+	importV1: (options?: InvokeOptions) => __TAURI_INVOKE<V1Import>("import_v1", undefined, options),
 	resetAll: (confirm: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("reset_all", { confirm }, options),
 	dictationStart: (options?: InvokeOptions) => __TAURI_INVOKE<null>("dictation_start", undefined, options),
 	dictationStop: (options?: InvokeOptions) => __TAURI_INVOKE<null>("dictation_stop", undefined, options),
@@ -896,27 +902,31 @@ export type Pill_Deserialize = "Hidden" |
 	latched: boolean,
 	quiet: boolean,
 	finish: Chord,
-} }) & { Copied?: never; Kept?: never; NoText?: never; Rest?: never; Silent?: never } | "Writing" | "Sent" | 
+} }) & { Copied?: never; Kept?: never; NoText?: never; OtherMic?: never; Rest?: never; Silent?: never } | "Writing" | "Sent" | 
 /**  The text is on the clipboard. `failed`: it should have been pasted. */
 ({ Copied: {
 	press: PasteChord,
 	failed: boolean,
-} }) & { Kept?: never; NoText?: never; Recording?: never; Rest?: never; Silent?: never } | 
+} }) & { Kept?: never; NoText?: never; OtherMic?: never; Recording?: never; Rest?: never; Silent?: never } | 
 /**  The first parts of a long text were pasted, and the rest is on the clipboard. */
 ({ Rest: {
 	press: PasteChord,
-} }) & { Copied?: never; Kept?: never; NoText?: never; Recording?: never; Silent?: never } | 
+} }) & { Copied?: never; Kept?: never; NoText?: never; OtherMic?: never; Recording?: never; Silent?: never } | 
 /**  `retry`: the key that tries again. */
 ({ NoText: {
 	kept: boolean,
 	retry?: Chord | null,
-} }) & { Copied?: never; Kept?: never; Recording?: never; Rest?: never; Silent?: never } | 
+} }) & { Copied?: never; Kept?: never; OtherMic?: never; Recording?: never; Rest?: never; Silent?: never } | 
 /**  The take ended by itself, so its text went to history only. */
 ({ Kept: {
 	why: Kept,
-} }) & { Copied?: never; NoText?: never; Recording?: never; Rest?: never; Silent?: never } | ({ Silent: {
+} }) & { Copied?: never; NoText?: never; OtherMic?: never; Recording?: never; Rest?: never; Silent?: never } | ({ Silent: {
 	mic?: string | null,
-} }) & { Copied?: never; Kept?: never; NoText?: never; Recording?: never; Rest?: never } | "NothingHeard" | "NoMic";
+} }) & { Copied?: never; Kept?: never; NoText?: never; OtherMic?: never; Recording?: never; Rest?: never } | "NothingHeard" | "NoMic" | 
+/**  The system's microphone is a headset's, and this one is used instead. */
+({ OtherMic: {
+	using: string,
+} }) & { Copied?: never; Kept?: never; NoText?: never; Recording?: never; Rest?: never; Silent?: never };
 
 export type Pill_Serialize = "Hidden" | 
 /**  `latched`: a tap started it, so pressing `finish` ends it. `quiet`: no voice for a minute. */
@@ -925,27 +935,31 @@ export type Pill_Serialize = "Hidden" |
 	latched: boolean,
 	quiet: boolean,
 	finish: Chord,
-} }) & { Copied?: never; Kept?: never; NoText?: never; Rest?: never; Silent?: never } | "Writing" | "Sent" | 
+} }) & { Copied?: never; Kept?: never; NoText?: never; OtherMic?: never; Rest?: never; Silent?: never } | "Writing" | "Sent" | 
 /**  The text is on the clipboard. `failed`: it should have been pasted. */
 ({ Copied: {
 	press: PasteChord,
 	failed: boolean,
-} }) & { Kept?: never; NoText?: never; Recording?: never; Rest?: never; Silent?: never } | 
+} }) & { Kept?: never; NoText?: never; OtherMic?: never; Recording?: never; Rest?: never; Silent?: never } | 
 /**  The first parts of a long text were pasted, and the rest is on the clipboard. */
 ({ Rest: {
 	press: PasteChord,
-} }) & { Copied?: never; Kept?: never; NoText?: never; Recording?: never; Silent?: never } | 
+} }) & { Copied?: never; Kept?: never; NoText?: never; OtherMic?: never; Recording?: never; Silent?: never } | 
 /**  `retry`: the key that tries again. */
 ({ NoText: {
 	kept: boolean,
 	retry: Chord | null,
-} }) & { Copied?: never; Kept?: never; Recording?: never; Rest?: never; Silent?: never } | 
+} }) & { Copied?: never; Kept?: never; OtherMic?: never; Recording?: never; Rest?: never; Silent?: never } | 
 /**  The take ended by itself, so its text went to history only. */
 ({ Kept: {
 	why: Kept,
-} }) & { Copied?: never; NoText?: never; Recording?: never; Rest?: never; Silent?: never } | ({ Silent: {
+} }) & { Copied?: never; NoText?: never; OtherMic?: never; Recording?: never; Rest?: never; Silent?: never } | ({ Silent: {
 	mic: string | null,
-} }) & { Copied?: never; Kept?: never; NoText?: never; Recording?: never; Rest?: never } | "NothingHeard" | "NoMic";
+} }) & { Copied?: never; Kept?: never; NoText?: never; OtherMic?: never; Recording?: never; Rest?: never } | "NothingHeard" | "NoMic" | 
+/**  The system's microphone is a headset's, and this one is used instead. */
+({ OtherMic: {
+	using: string,
+} }) & { Copied?: never; Kept?: never; NoText?: never; Recording?: never; Rest?: never; Silent?: never };
 
 export type Provider = Provider_Serialize | Provider_Deserialize;
 
@@ -1201,6 +1215,11 @@ export type Ui_Serialize = {
 /**  How long the dictation STT worker may sit idle before it exits to return its memory. */
 export type UnloadAfter = "Never" | "Min5" | "Min15" | "Hour1";
 
+export type V1Import = {
+	dictations: number,
+	meetings: number,
+};
+
 /* Tauri Specta runtime */
 type EventEmit<T> = [T] extends [null] ? () => Promise<void> : (payload: T) => Promise<void>;
 
@@ -1236,6 +1255,9 @@ export type MockCommandHandlers = {
     getCapabilities: () => CapabilityReport_Serialize | Promise<CapabilityReport_Serialize>,
     engineInfo: () => EngineInfo | null | Promise<EngineInfo | null>,
     getPaths: () => Paths | Promise<Paths>,
+    notices: () => string[] | Promise<string[]>,
+    v1Waiting: () => boolean | Promise<boolean>,
+    importV1: () => V1Import | Promise<V1Import>,
     resetAll: (args: { confirm: string }) => null | Promise<null>,
     dictationStart: () => null | Promise<null>,
     dictationStop: () => null | Promise<null>,
@@ -1376,6 +1398,9 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): MockC
             case "get_capabilities": calls.push({ command: "getCapabilities", args }); return mockCommandHandler(mockHandlers.getCapabilities, "get_capabilities", args);
             case "engine_info": calls.push({ command: "engineInfo", args }); return mockCommandHandler(mockHandlers.engineInfo, "engine_info", args);
             case "get_paths": calls.push({ command: "getPaths", args }); return mockCommandHandler(mockHandlers.getPaths, "get_paths", args);
+            case "notices": calls.push({ command: "notices", args }); return mockCommandHandler(mockHandlers.notices, "notices", args);
+            case "v1_waiting": calls.push({ command: "v1Waiting", args }); return mockCommandHandler(mockHandlers.v1Waiting, "v1_waiting", args);
+            case "import_v1": calls.push({ command: "importV1", args }); return mockCommandHandler(mockHandlers.importV1, "import_v1", args);
             case "reset_all": calls.push({ command: "resetAll", args }); return mockCommandHandler(mockHandlers.resetAll, "reset_all", args);
             case "dictation_start": calls.push({ command: "dictationStart", args }); return mockCommandHandler(mockHandlers.dictationStart, "dictation_start", args);
             case "dictation_stop": calls.push({ command: "dictationStop", args }); return mockCommandHandler(mockHandlers.dictationStop, "dictation_stop", args);

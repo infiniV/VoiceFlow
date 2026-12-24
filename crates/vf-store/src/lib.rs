@@ -3,6 +3,7 @@ mod dictations;
 mod import;
 mod learning;
 mod meetings;
+mod open;
 mod schema;
 
 use anyhow::{Context, ensure};
@@ -13,7 +14,10 @@ use std::time::Duration;
 use vf_core::{ProviderId, Result, Settings};
 
 pub use dictations::NewTake;
+pub use open::{Trouble, open_for_app};
 pub use schema::VERSION as SCHEMA_VERSION;
+
+const PRAGMAS: &str = "PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;";
 
 /// One WAL database. `Send + Sync`; every method is short and blocking.
 pub struct Store {
@@ -37,28 +41,33 @@ pub struct ImportReport {
 }
 
 impl Store {
-    /// Opens or creates the database and runs pending migrations.
+    /// Opens or creates the database and brings it up to date, or fails. The app starts with [`open_for_app`].
     pub fn open(path: &Path) -> Result<Store> {
-        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-            std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-        }
-        let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
-        let mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
-        ensure!(mode.eq_ignore_ascii_case("wal"), "could not enable WAL on {} (got {mode})", path.display());
-        let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
-        let root = dir.canonicalize().with_context(|| format!("resolving {}", dir.display()))?;
-        Self::init(conn, Some(root))
+        let (mut conn, root) = Store::connect(path)?;
+        schema::migrate(&mut conn, Some(path))?;
+        Ok(Store::with(conn, Some(root)))
     }
 
     pub fn open_in_memory() -> Result<Store> {
-        Self::init(Connection::open_in_memory()?, None)
+        let mut conn = Connection::open_in_memory()?;
+        conn.execute_batch(PRAGMAS)?;
+        schema::migrate(&mut conn, None)?;
+        Ok(Store::with(conn, None))
     }
 
-    fn init(mut conn: Connection, root: Option<PathBuf>) -> Result<Store> {
+    fn connect(path: &Path) -> Result<(Connection, PathBuf)> {
+        let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+        let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
         conn.busy_timeout(Duration::from_secs(5))?;
-        conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;")?;
-        schema::migrate(&mut conn)?;
-        Ok(Store { conn: Mutex::new(conn), root })
+        let mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
+        ensure!(mode.eq_ignore_ascii_case("wal"), "could not enable WAL on {} (got {mode})", path.display());
+        conn.execute_batch(PRAGMAS)?;
+        Ok((conn, dir.canonicalize().with_context(|| format!("resolving {}", dir.display()))?))
+    }
+
+    fn with(conn: Connection, root: Option<PathBuf>) -> Store {
+        Store { conn: Mutex::new(conn), root }
     }
 
     fn db(&self) -> MutexGuard<'_, Connection> {
@@ -77,14 +86,21 @@ impl Store {
         Ok(())
     }
 
-    /// The stored document, or `Settings::default()` when there is none.
-    pub fn settings(&self) -> Result<Settings> {
-        let json: Option<String> =
-            self.db().query_row("SELECT json FROM settings WHERE id = 1", [], |r| r.get(0)).optional()?;
-        match json {
-            Some(json) => Settings::from_json(&json).context("parsing stored settings"),
-            None => Ok(Settings::default()),
+    /// The stored settings, or the defaults. A value that can't be read costs only itself: it gets its default and is
+    /// named in the second part (see [`Settings::read`]). The document as it was is kept beside the database.
+    pub fn load_settings(&self) -> Result<(Settings, Vec<String>)> {
+        let Some(json) = stored_settings(&self.db())? else { return Ok(Default::default()) };
+        let (settings, lost) = Settings::read(&json);
+        if lost.is_empty() {
+            return Ok((settings, lost));
         }
+        log::error!("settings that can't be read: {lost:?}");
+        if let Some(root) = &self.root {
+            let kept = root.join(format!("{}{}.json", open::OLD_SETTINGS, open::stamp()));
+            std::fs::write(&kept, &json).with_context(|| format!("writing {}", kept.display()))?;
+        }
+        self.save_settings(&settings)?;
+        Ok((settings, lost))
     }
 
     pub fn save_settings(&self, s: &Settings) -> Result<()> {
@@ -92,16 +108,19 @@ impl Store {
     }
 }
 
-/// The settings document in the database at `path`, opened read-only without migrating. `None` when the file or
-/// the document does not exist.
+/// The settings in the database at `path`, opened read-only without migrating. `None` when the file or the document
+/// does not exist. Values that can't be read are the defaults.
 pub fn read_settings(path: &Path) -> Result<Option<Settings>> {
     if !path.exists() {
         return Ok(None);
     }
     let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
         .with_context(|| format!("opening {} read-only", path.display()))?;
-    let json: Option<String> = conn.query_row("SELECT json FROM settings WHERE id = 1", [], |r| r.get(0)).optional()?;
-    json.map(|j| Settings::from_json(&j).context("parsing stored settings")).transpose()
+    Ok(stored_settings(&conn)?.map(|json| Settings::read(&json).0))
+}
+
+fn stored_settings(conn: &Connection) -> Result<Option<String>> {
+    Ok(conn.query_row("SELECT json FROM settings WHERE id = 1", [], |r| r.get(0)).optional()?)
 }
 
 fn save_settings(conn: &Connection, s: &Settings) -> Result<()> {
@@ -125,7 +144,7 @@ mod tests {
         let store = Store::open(&path).unwrap();
         assert_eq!(read_settings(&path).unwrap(), None);
         let mut s = Settings::default();
-        s.stt.model = vf_core::ModelId("whisper-base-q8".into());
+        s.stt.model = vf_core::ModelId("whisper-turbo-q4".into());
         store.save_settings(&s).unwrap();
         assert_eq!(read_settings(&path).unwrap(), Some(s));
     }

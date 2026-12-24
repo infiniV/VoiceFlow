@@ -78,7 +78,10 @@ fn snapshot(db: &Path) -> Snapshot {
 
 fn fixture(tmp: &Path) -> PathBuf {
     let root = tmp.join(".VoiceFlow");
-    std::fs::create_dir_all(root.join("recordings")).unwrap();
+    for (folder, file) in [("recordings", "1_Standup.wav"), ("audio", "history_53.wav")] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+        std::fs::write(root.join(folder).join(file), format!("sound of {file}")).unwrap();
+    }
     let db = root.join("VoiceFlow.db");
     let conn = rusqlite::Connection::open(&db).unwrap();
     conn.execute_batch(V1_SCHEMA).unwrap();
@@ -90,7 +93,7 @@ fn fixture(tmp: &Path) -> PathBuf {
 fn import_maps_every_table_and_never_writes_the_source() {
     let tmp = tempfile::tempdir().unwrap();
     let v1 = fixture(tmp.path());
-    let root = v1.parent().unwrap().to_path_buf();
+    let ours = tmp.path().canonicalize().unwrap().join("v2");
     let before = snapshot(&v1);
     std::thread::sleep(std::time::Duration::from_millis(20));
 
@@ -120,7 +123,7 @@ fn import_maps_every_table_and_never_writes_the_source() {
         ]
     );
 
-    let s = store.settings().unwrap();
+    let s = store.load_settings().unwrap().0;
     assert_eq!(report.v1_settings.as_ref(), Some(&s));
     assert!(s.general.onboarding_done);
     assert_eq!(s.history.retention, Retention::Days90);
@@ -151,7 +154,7 @@ fn import_maps_every_table_and_never_writes_the_source() {
     assert_eq!((d.created_at.as_str(), d.audio_ms, d.fin.as_ref()), ("2026-06-11T17:38:46.794950", 2100, None));
     assert_eq!(d.stt_model.0, "v1:tiny");
     assert_eq!(d.delivery, Delivery::Copied { reason: "imported from v1".into() });
-    assert_eq!(store.dictation_audio(d.id.unwrap()).unwrap(), Some(root.join("audio/history_53.wav")));
+    assert_eq!(store.dictation_audio(d.id.unwrap()).unwrap(), Some(ours.join("audio/v1-history_53.wav")));
     assert_eq!(store.stats("2026-06-11").unwrap().words, 10, "v1 word counts are kept");
     assert_eq!(
         store.list_dictations(&HistoryQuery { search: Some("quick fox".into()), ..Default::default() }).unwrap().total,
@@ -164,7 +167,7 @@ fn import_maps_every_table_and_never_writes_the_source() {
         Recording {
             id: RecordingId(1),
             title: Some("Standup".into()),
-            audio_path: root.join("recordings/1_Standup.wav"),
+            audio_path: ours.join("recordings/v1-1_Standup.wav"),
             duration_ms: 600_000,
             channels: 2,
             sources: vec![DeviceKind::Mic, DeviceKind::Loopback],
@@ -178,6 +181,9 @@ fn import_maps_every_table_and_never_writes_the_source() {
             imported_from_v1: true,
         }
     );
+    for d in ["audio/v1-history_53.wav", "recordings/v1-1_Standup.wav"] {
+        assert!(std::fs::read_to_string(ours.join(d)).unwrap().starts_with("sound of"), "{d}");
+    }
     let r2 = store.recording(RecordingId(2)).unwrap().unwrap();
     assert_eq!((r2.state, r2.channels, r2.duration_ms), (RecordingState::Paused, 1, 0));
     assert_eq!((r2.transcript, r2.summary), (JobState::Idle, JobState::Idle));
@@ -238,7 +244,7 @@ fn import_into_a_used_store_keeps_its_settings_providers_and_ids() {
     let report = store.import_v1(&v1).unwrap();
     assert!(!report.settings);
     assert_eq!(report.v1_settings.unwrap().ui.theme, Theme::Dark);
-    assert_eq!(store.settings().unwrap(), mine);
+    assert_eq!(store.load_settings().unwrap().0, mine);
     assert_eq!(store.providers().unwrap(), vec![groq]);
 
     assert_eq!(store.recording(RecordingId(1)).unwrap().unwrap().title.as_deref(), Some("v2 first"));
@@ -247,6 +253,57 @@ fn import_into_a_used_store_keeps_its_settings_providers_and_ids() {
     let texts: Vec<String> = store.segments(moved.id).unwrap().into_iter().map(|s| s.text).collect();
     assert_eq!(texts, ["first", "second", "third"]);
     assert!(store.segments(RecordingId(1)).unwrap().is_empty());
+}
+
+/// All of v1's folder: every file and folder with its size, time and bytes.
+fn everything(dir: &Path) -> BTreeMap<PathBuf, (Vec<u8>, SystemTime)> {
+    let mut out = BTreeMap::new();
+    for e in std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
+        let time = std::fs::metadata(&e).unwrap().modified().unwrap();
+        if e.is_dir() {
+            out.extend(everything(&e));
+            out.insert(e, (Vec::new(), time));
+        } else {
+            out.insert(e.clone(), (std::fs::read(&e).unwrap(), time));
+        }
+    }
+    out
+}
+
+#[test]
+fn deleting_what_was_imported_leaves_v1_whole() {
+    let tmp = tempfile::tempdir().unwrap();
+    let v1 = fixture(tmp.path());
+    let before = everything(v1.parent().unwrap());
+    let store = Store::open(&tmp.path().join("v2/voiceflow.db")).unwrap();
+    store.import_v1(&v1).unwrap();
+    store.delete_recording(RecordingId(1)).unwrap();
+    assert!(!tmp.path().join("v2/recordings/v1-1_Standup.wav").exists());
+    store.erase().unwrap();
+    assert!(!tmp.path().join("v2/audio/v1-history_53.wav").exists());
+    assert_eq!(store.list_dictations(&HistoryQuery::default()).unwrap().total, 0);
+    assert!(everything(v1.parent().unwrap()) == before, "v1 changed");
+}
+
+#[test]
+fn an_import_that_fails_leaves_no_copies_and_can_be_tried_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let v1 = fixture(tmp.path());
+    let before = everything(v1.parent().unwrap());
+    let ours = tmp.path().join("v2");
+    let store = Store::open(&ours.join("voiceflow.db")).unwrap();
+    let other = rusqlite::Connection::open(ours.join("voiceflow.db")).unwrap();
+    other
+        .execute_batch("CREATE TRIGGER full BEFORE INSERT ON recordings BEGIN SELECT RAISE(ABORT, 'full'); END")
+        .unwrap();
+    assert!(store.import_v1(&v1).is_err());
+    assert_eq!(store.list_dictations(&HistoryQuery::default()).unwrap().total, 0);
+    for folder in ["audio", "recordings"] {
+        assert_eq!(std::fs::read_dir(ours.join(folder)).unwrap().count(), 0, "{folder}");
+    }
+    other.execute_batch("DROP TRIGGER full").unwrap();
+    assert_eq!(store.import_v1(&v1).unwrap().recordings, 3);
+    assert!(everything(v1.parent().unwrap()) == before, "v1 changed");
 }
 
 #[test]

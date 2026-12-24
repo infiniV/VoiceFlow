@@ -12,6 +12,10 @@ use vf_core::{Empty, Event, PcmChunk, SAMPLE_RATE, SessionId};
 
 /// An open microphone delivers many times a second, silence included. This long without a chunk and it is gone.
 const NO_CHUNKS: Duration = Duration::from_secs(3);
+/// The machine gives up on a microphone that is opening after 5 s.
+const OPENING: Duration = Duration::from_secs(6);
+/// A muted microphone sends only digital zeros. After this much of them the take counts as recording all the same.
+const ONLY_ZEROS: usize = SAMPLE_RATE as usize;
 
 const FRAME: usize = 512;
 const FRAME_MS: u64 = FRAME as u64 * 1000 / SAMPLE_RATE as u64;
@@ -37,6 +41,8 @@ pub struct Heard {
     voiced_ms: u64,
     /// Loudness of every frame.
     frames: Vec<f32>,
+    /// Finds a first word that a closed microphone would have clipped.
+    pub voice: vf_audio::first_word::Voice,
 }
 
 impl Default for Heard {
@@ -48,6 +54,7 @@ impl Default for Heard {
             peak: 0.0,
             voiced_ms: 0,
             frames: Vec::new(),
+            voice: Default::default(),
         }
     }
 }
@@ -56,6 +63,7 @@ impl Heard {
     /// True when a voice may be in `pcm`.
     pub fn feed(&mut self, pcm: &[f32]) -> bool {
         self.samples += pcm.len() as u64;
+        self.voice.feed(pcm);
         self.partial.extend_from_slice(pcm);
         let before = self.voiced_ms;
         let whole = self.partial.len() / FRAME * FRAME;
@@ -130,10 +138,12 @@ pub async fn wait_closed(mut closed: watch::Receiver<bool>) {
 }
 
 /// Writes every chunk to the take's file before anything else sees it, then passes it to the speech worker. The file
-/// never waits for a model to load.
+/// never waits for a model to load. `mic` is what the audio comes from, if it is a microphone: until it is live the take
+/// only counts as starting, and the first real audio is what says [`Event::MicOpened`].
 pub fn record(
     core: Arc<Core>,
     s: SessionId,
+    mic: Option<vf_audio::Capture>,
     mut wav: vf_audio::WavWriter,
     mut rx: mpsc::Receiver<PcmChunk>,
     to_stt: mpsc::UnboundedSender<Vec<f32>>,
@@ -145,9 +155,12 @@ pub fn record(
         let rt = tokio::runtime::Handle::current();
         let mut meter = vf_audio::LevelMeter::new(30);
         let mut writes = true;
+        let mut opened = mic.is_none_or(|m| m.live);
+        let mut zeros = 0;
         let mut voice_at: Option<Instant> = None;
         loop {
-            let chunk = rt.block_on(async { tokio::time::timeout(NO_CHUNKS, rx.recv()).await });
+            let chunk =
+                rt.block_on(async { tokio::time::timeout(if opened { NO_CHUNKS } else { OPENING }, rx.recv()).await });
             let lost = match chunk {
                 Ok(Some(chunk)) => {
                     if writes && let Err(e) = wav.write(&chunk.samples).and_then(|()| wav.flush()) {
@@ -156,6 +169,13 @@ pub fn record(
                         core.send(Event::JournalFailed(s, format!("{e:#}")));
                     }
                     let voice = lock(&heard).feed(&chunk.samples);
+                    if !opened {
+                        zeros += chunk.samples.len();
+                        opened = zeros >= ONLY_ZEROS || chunk.samples.iter().any(|v| *v != 0.0);
+                        if opened {
+                            core.send(Event::MicOpened(s));
+                        }
+                    }
                     crate::pill::heard(&core, s, voice);
                     if voice && voice_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
                         voice_at = Some(Instant::now());
@@ -168,15 +188,15 @@ pub fn record(
                     continue;
                 }
                 _ if sealed.load(Ordering::Acquire) => break,
-                Ok(None) => "something else took the microphone",
-                Err(_) => {
-                    // The next take opens it afresh.
-                    *lock(&core.mic) = None;
-                    "the microphone stopped sending audio"
-                }
+                Ok(None) => core.mics.error().unwrap_or_else(|| "the microphone went away".into()),
+                Err(_) => "the microphone stopped sending audio".into(),
             };
             log::warn!("take {}: {lost}", s.0);
-            core.send(Event::MicFailed(s, lost.into()));
+            if let Some(m) = mic {
+                // The next take opens it afresh.
+                core.mics.lost(m.id);
+            }
+            core.send(Event::MicFailed(s, lost));
             break;
         }
         drop(to_stt);

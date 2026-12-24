@@ -10,7 +10,7 @@ Sources for each decision are in `research/01` to `research/07`.
 voiceflow (main process, Tauri 2.13, Rust)
   ├─ runtime actor        steps the take machine, runs its Effects, the only writer of dictation state
   ├─ input                hotkey backends -> HotkeyEvent channel
-  ├─ audio                mic always-open stream with 500 ms pre-roll; meeting mic + loopback
+  ├─ audio                mic stream with 500 ms pre-roll, open until closing is proven safe; meeting mic + loopback
   ├─ output               clipboard + paste ladder
   ├─ store                SQLite (WAL), one connection per thread via r2d2-like pool or Mutex
   ├─ windows              dashboard (created on open, destroyed on close)
@@ -67,9 +67,22 @@ repo/                                  git worktree, branch v2 (from main)
 
 Dependency rule: every `vf-*` crate depends on `vf-core` and on no other `vf-*` crate. Only `app/src-tauri` depends on several. This lets ten W1 workers build in parallel without waiting on each other.
 
-App identifier: `io.github.infiniv.VoiceFlow` (also the `.desktop` id, which portals key on).
+Places and names come from `vf_core::Profile::current()`; nothing else spells them out (`scripts/lint-repo.mjs`).
 
-Data directory: `dirs::data_local_dir()/VoiceFlow` (Linux `~/.local/share/VoiceFlow`, macOS `~/Library/Application Support/VoiceFlow`, Windows `%LOCALAPPDATA%\VoiceFlow`), overridable with `VOICEFLOW_DATA_DIR`. Tests always set it to a temp dir. Children: `voiceflow.db`, `models/`, `recordings/`, `audio/`, `exports/`, `logs/`.
+| | Release (`VOICEFLOW_CHANNEL=release` at build time) | Dev (any other build) | Test (`VOICEFLOW_DATA_DIR` set) |
+|---|---|---|---|
+| Name | VoiceFlow | VoiceFlow Dev | VoiceFlow Test |
+| App identifier, portal id, single instance | `io.github.infiniv.VoiceFlow` | `io.github.infiniv.VoiceFlow.Dev` | `io.github.infiniv.VoiceFlow.e2e_<hash of the folder>` |
+| Data directory | `dirs::data_local_dir()/VoiceFlow` | `dirs::data_local_dir()/VoiceFlow-dev` | the folder given |
+| Keys | keyring service `VoiceFlow` | keyring service `VoiceFlow-dev` | `secrets.json` in the folder |
+| Start at login | yes, when asked | never | never |
+| v1 import offered | when `~/.VoiceFlow` has a database | only with `VOICEFLOW_V1_DB` | only with `VOICEFLOW_V1_DB` |
+
+A dev or test build whose folder is, holds or lies in the release folder or `~/.VoiceFlow` stops with one sentence (exit 2).
+
+`dirs::data_local_dir()` is `~/.local/share` on Linux, `~/Library/Application Support` on macOS, `%LOCALAPPDATA%` on Windows. Children of the data directory: `voiceflow.db`, `models/`, `recordings/`, `audio/`, `exports/`, `logs/`, `backups/` (the database before a migration, the newest two). Files are deleted only through `vf_core::remove_inside`, which refuses anything outside the data directory, `..` and links.
+
+Opening the database (`vf_store::open_for_app`) never stops the start. Newer, not migrated or closed to us: the file stays as it is, the app works in `voiceflow-side.db`, and that is merged when the file opens again. Damaged: kept as `voiceflow-damaged-<time>.db`, and what can be read goes into a new one. Read-only folder: in memory. The user gets one sentence each time (`app/src-tauri/src/notices.rs`).
 
 ## 3. vf-core types
 
@@ -220,7 +233,7 @@ pub trait CaptureSource: Send {
 }
 ```
 
-The mic source stays open for the whole app session and keeps a 500 ms ring. `start` replays the ring first, so the first word is never lost (R1). Level is computed in vf-audio and sent at no more than 30 Hz.
+An open mic source keeps a 500 ms ring. `start` replays the ring first, so the first word is never lost (R1). `vf_audio::Mics` decides when it is open: always, until 50 takes in a row on that device show that closing would clip no first word. Then it closes 60 to 90 s after a take and opens at key down; one clipped word opens it for good again, and the count starts over. How a clip is found: top of `crates/vf-audio/src/first_word.rs`. The counts are JSON in the store's `meta` row `mic_first_words`. Level is computed in vf-audio and sent at no more than 30 Hz.
 
 ### 3.7 Text generation
 
@@ -356,7 +369,7 @@ Events (typed `tauri_specta::Event`):
 | `CapabilitiesEvent` | `CapabilityReport` | on re-probe |
 | `LearnedEvent` | `DictionaryEntry` | per accepted suggestion |
 
-Audio playback in the UI uses Tauri's asset protocol (`convertFileSrc`) scoped to the data dir and, for imported v1 rows, `~/.VoiceFlow/recordings`.
+Audio playback in the UI uses Tauri's asset protocol (`convertFileSrc`) scoped at start to `audio/` and `recordings/` of the profile's data dir.
 
 ## 6. SQLite schema (vf-store, `PRAGMA user_version = 1`, WAL)
 
@@ -398,4 +411,4 @@ CREATE TABLE recording_segments (
   start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL, speaker TEXT NOT NULL, text TEXT NOT NULL);
 ```
 
-v1 import (research 01 §3c): runs once when `~/.VoiceFlow/VoiceFlow.db` exists and `meta.migrated_from_v1` does not. It opens v1 read-only, copies history into `dictations` (`raw = after_rules = pasted = text`), copies recordings and segments with `imported_from_v1 = 1`, keeps their audio where it is (2.7 GB on this machine, never copied), maps settings per the table in research 01 §3c, and moves keyring entries `VoiceFlow / llm:<preset>` to `provider:<id>`. It never writes to `~/.VoiceFlow`.
+v1 import (research 01 §3c): runs only when the user presses "Copy from the older VoiceFlow" in Settings, never by itself, and once (`meta.migrated_from_v1`). It opens v1 read-only, copies history into `dictations` (`raw = after_rules = pasted = text`), copies recordings and segments with `imported_from_v1 = 1`, copies their audio into our own folders (this needs the space a second time), maps settings per the table in research 01 §3c, and copies keyring entries `VoiceFlow / llm:<preset>` to `provider:<id>`. It never writes to `~/.VoiceFlow`. If it fails half way, what it copied is removed again.

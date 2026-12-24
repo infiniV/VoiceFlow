@@ -1,5 +1,5 @@
 use crate::Store;
-use crate::codec::{dec, enc};
+use crate::codec::{dec, enc, known};
 use anyhow::{Context, bail, ensure};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::collections::HashSet;
@@ -157,7 +157,7 @@ fn entry(conn: &Connection, id: EntryId) -> Result<DictionaryEntry> {
 
 fn entry_rules(conn: &Connection, id: EntryId) -> Result<Vec<ReplacementRule>> {
     let mut stmt = conn.prepare_cached(&format!("SELECT {RULE_COLS} FROM rules WHERE entry_id = ?1 ORDER BY id"))?;
-    let rows = stmt.query_map([id.0], row_to_rule)?.collect::<rusqlite::Result<_>>()?;
+    let rows = known(stmt.query_map([id.0], row_to_rule)?)?;
     Ok(rows)
 }
 
@@ -200,15 +200,13 @@ fn follow(rule: &mut ReplacementRule, e: &DictionaryEntry) {
 fn supersede(conn: &Connection, rule: &ReplacementRule) -> Result<()> {
     let heard = rule.pattern.to_lowercase();
     let mut stmt = conn.prepare_cached(&format!("SELECT {RULE_COLS} FROM rules WHERE id <> ?1 AND status <> ?2"))?;
-    let live: Vec<ReplacementRule> = stmt
-        .query_map(params![rule.id, enc(&EntryStatus::Rejected)?], row_to_rule)?
-        .collect::<rusqlite::Result<_>>()?;
+    let live = known(stmt.query_map(params![rule.id, enc(&EntryStatus::Rejected)?], row_to_rule)?)?;
     for r in live.iter().filter(|r| {
         r.pattern.to_lowercase() == heard && r.apps == rule.apps && r.entry != rule.entry && r.mode == rule.mode
     }) {
         conn.execute("DELETE FROM rules WHERE id = ?1", [r.id])?;
         let Some(id) = r.entry else { continue };
-        let mut e = entry(conn, id)?;
+        let Ok(mut e) = entry(conn, id) else { continue };
         e.heard_as.retain(|h| h.to_lowercase() != heard);
         let learned = matches!(e.source, EntrySource::HistoryEdit | EntrySource::FixLast);
         if learned && entry_rules(conn, id)?.iter().all(|r| r.status == EntryStatus::Rejected) {
@@ -223,7 +221,7 @@ impl Store {
     pub fn dictionary(&self) -> Result<Vec<DictionaryEntry>> {
         let conn = self.db();
         let mut stmt = conn.prepare_cached(&format!("SELECT {ENTRY_COLS} FROM dictionary ORDER BY id"))?;
-        let rows = stmt.query_map([], row_to_entry)?.collect::<rusqlite::Result<_>>()?;
+        let rows = known(stmt.query_map([], row_to_entry)?)?;
         Ok(rows)
     }
 
@@ -399,7 +397,7 @@ impl Store {
     pub fn rules(&self) -> Result<Vec<ReplacementRule>> {
         let conn = self.db();
         let mut stmt = conn.prepare_cached(&format!("SELECT {RULE_COLS} FROM rules ORDER BY priority DESC, id"))?;
-        let rows = stmt.query_map([], row_to_rule)?.collect::<rusqlite::Result<_>>()?;
+        let rows = known(stmt.query_map([], row_to_rule)?)?;
         Ok(rows)
     }
 
@@ -449,7 +447,7 @@ impl Store {
             "SELECT dictation_id, via, pasted, fin, ops, edit_distance_words, edit_rate, stage, created_at \
              FROM corrections ORDER BY id DESC LIMIT ?1",
         )?;
-        let rows = stmt.query_map([limit], row_to_correction)?.collect::<rusqlite::Result<_>>()?;
+        let rows = known(stmt.query_map([limit], row_to_correction)?)?;
         Ok(rows)
     }
 
@@ -457,7 +455,7 @@ impl Store {
         let conn = self.db();
         let mut stmt =
             conn.prepare_cached("SELECT id, kind, name, base_url, default_model FROM providers ORDER BY id")?;
-        let rows = stmt.query_map([], row_to_provider)?.collect::<rusqlite::Result<_>>()?;
+        let rows = known(stmt.query_map([], row_to_provider)?)?;
         Ok(rows)
     }
 

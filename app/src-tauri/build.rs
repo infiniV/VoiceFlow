@@ -15,7 +15,9 @@ fn ship_transcribe_libs() {
     let Some(runtime) = env::var_os("DEP_TRANSCRIBE_CPP_RUNTIME_DIR") else { return };
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
-    let exe_dir = out.ancestors().nth(3).expect("target/<profile>/build/<pkg>/out").to_path_buf();
+    // Cargo has had both <profile>/build/<pkg>/out and <profile>/build/<pkg>/<hash>/out.
+    let build = out.ancestors().find(|p| p.ends_with("build")).expect("OUT_DIR is under <profile>/build");
+    let exe_dir = build.parent().expect("<profile>").to_path_buf();
     let dests = [manifest.join("transcribe-libs"), exe_dir];
     let mut dirs = vec![PathBuf::from(runtime)];
     dirs.extend(env::var_os("DEP_TRANSCRIBE_CPP_MODULE_DIR").map(PathBuf::from));

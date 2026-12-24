@@ -9,6 +9,7 @@ pub mod desktop;
 pub mod events;
 pub mod faults;
 pub mod keys;
+pub mod mic;
 pub mod source;
 
 use crate::commands::{self, AppError};
@@ -41,20 +42,6 @@ impl E2eDir {
     }
 }
 
-/// The single-instance D-Bus id: the app id when `VOICEFLOW_DATA_DIR` is unset, else the app id plus a hash of the
-/// data dir, so a test instance never answers (or steals) the real app's `io.github.infiniv.VoiceFlow.SingleInstance`.
-pub fn dbus_id(data_dir_override: Option<&Path>) -> String {
-    match data_dir_override {
-        None => vf_input::APP_ID.to_string(),
-        Some(dir) => format!("{}.e2e_{:016x}", vf_input::APP_ID, fnv1a(dir.to_string_lossy().as_bytes())),
-    }
-}
-
-/// Stable across runs and Rust versions (unlike `DefaultHasher`), so a client computes the same id as the server.
-fn fnv1a(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
-}
-
 fn arg<T: DeserializeOwned>(args: &Value, name: &str) -> Result<T, AppError> {
     serde_json::from_value(args.get(name).cloned().unwrap_or(Value::Null))
         .map_err(|e| AppError::new("bad_args", format!("{name}: {e}")))
@@ -75,12 +62,16 @@ pub async fn dispatch(app: AppHandle, command: &str, args: &Value) -> Result<Val
         "get_capabilities" => ok(commands::get_capabilities(a).await),
         "engine_info" => ok(commands::engine_info(a).await),
         "get_paths" => ok(commands::get_paths(a).await),
+        "notices" => ok(commands::notices(a).await),
+        "v1_waiting" => ok(commands::v1_waiting(a).await),
+        "import_v1" => ok(commands::import_v1(a).await),
         "reset_all" => ok(commands::reset_all(a, arg(args, "confirm")?).await),
         "dictation_start" => ok(commands::dictation_start(a).await),
         "dictation_stop" => ok(commands::dictation_stop(a).await),
         "dictation_cancel" => ok(commands::dictation_cancel(a).await),
         "pill_state" => ok(commands::pill_state(a).await),
         "paste_last" => ok(commands::paste_last(a).await),
+        "mic_test" => ok(commands::mic_test(a, arg(args, "on")?).await),
         "list_devices" => ok(commands::list_devices().await),
         "list_models" => ok(commands::list_models(a).await),
         "download_model" => ok(commands::download_model(a, arg(args, "id")?).await),
@@ -139,6 +130,15 @@ pub async fn dispatch(app: AppHandle, command: &str, args: &Value) -> Result<Val
             faults::hear(arg(args, "text")?);
             Ok(Value::Null)
         }
+        "fake_mic" => {
+            let delay_ms = arg::<Option<u64>>(args, "delay_ms")?.unwrap_or(0);
+            let told = arg::<Option<bool>>(args, "told")?.unwrap_or(true);
+            ok(mic::plug(&crate::core::get(&app), arg(args, "path")?, delay_ms, told))
+        }
+        "mic_state" => {
+            let mics = &crate::core::get(&app).mics;
+            Ok(json!({ "open": mics.is_open(), "proofs": mics.proofs() }))
+        }
         "stt_worker_pids" => {
             let core = crate::core::get(&app);
             Ok(json!({ "dictation": core.stt.worker_pid().await, "meetings": core.meet_stt.worker_pid().await }))
@@ -183,14 +183,18 @@ pub fn write_atomic(path: &Path, body: &str) -> std::io::Result<()> {
 }
 
 pub fn instance_info() -> Value {
-    let data = crate::core::data_dir();
-    let dir = E2eDir::of(&data);
+    let profile = vf_core::Profile::current();
+    let (data, app_id) = (&profile.data_dir, &profile.app_id);
+    let dir = E2eDir::of(data);
     json!({
         "pid": std::process::id(),
         "version": env!("CARGO_PKG_VERSION"),
         "headless": crate::core::headless(),
         "data_dir": data,
-        "dbus_id": dbus_id(std::env::var_os("VOICEFLOW_DATA_DIR").filter(|v| !v.is_empty()).map(PathBuf::from).as_deref()),
+        "profile": format!("{:?}", profile.kind),
+        "app_id": app_id,
+        "dbus_id": format!("{app_id}.SingleInstance"),
+        "keyring": profile.keyring().unwrap_or_default(),
         "socket": dir.socket(),
         "events": dir.events(),
         "sink": dir.sink(),
@@ -223,20 +227,6 @@ pub fn start_control(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn dbus_id_is_keyed_by_the_data_dir() {
-        assert_eq!(dbus_id(None), "io.github.infiniv.VoiceFlow");
-        let a = dbus_id(Some(Path::new("/tmp/vf-a")));
-        let b = dbus_id(Some(Path::new("/tmp/vf-b")));
-        assert_ne!(a, b);
-        assert_eq!(a, dbus_id(Some(Path::new("/tmp/vf-a"))), "stable for the client and the server");
-        // A D-Bus name element may not start with a digit and only holds [A-Za-z0-9_].
-        let last = a.rsplit('.').next().unwrap();
-        assert!(last.starts_with("e2e_") && last.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'), "{a}");
-        assert_eq!(fnv1a(b""), 0xcbf2_9ce4_8422_2325);
-        assert_eq!(fnv1a(b"a"), 0xaf63_dc4c_8601_ec8c);
-    }
 
     #[test]
     fn layout_is_under_the_data_dir() {

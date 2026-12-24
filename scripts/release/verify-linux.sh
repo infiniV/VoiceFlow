@@ -67,6 +67,9 @@ common() { # common KIND ROOT MAX_MB FILE LIBDIR
   mb=$(($(stat -c %s "$file") / 1000000))
   check "$kind: $mb MB" "$kind: $mb MB > $max" test "$mb" -le "$max"
 
+  check "$kind: built for the release profile" "$kind: holds a dev build, not one for the release profile" \
+    scripts/release/is-release.sh "$root/usr/bin/voiceflow"
+
   # objdump also meets scripts in bin/ and exits 1 for those; an empty answer still fails below.
   glibc=$(elfs "$root" | { xargs -0 -r objdump -T 2>/dev/null || true; } | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)
   check "$kind: needs $glibc" "$kind: needs $glibc, newer than $MAX_GLIBC" \
