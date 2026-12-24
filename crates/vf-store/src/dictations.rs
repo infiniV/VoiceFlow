@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use vf_core::{AppId, DictationId, DictationRecord, HistoryQuery, ModelId, Page, Result, Retention, Stats};
 
 const COLS: &str = "id, created_at, app_id, raw, after_rules, after_llm, pasted, fin, edit_rate, audio_ms, stt_model, \
-                    llm_model, t_stt_ms, t_tail_ms, t_rules_ms, t_llm_ms, t_paste_ms, delivery";
+                    llm_model, t_stt_ms, t_tail_ms, t_rules_ms, t_llm_ms, t_paste_ms, delivery, saved";
 
 fn row_to_dictation(r: &Row<'_>) -> rusqlite::Result<DictationRecord> {
     Ok(DictationRecord {
@@ -28,6 +28,7 @@ fn row_to_dictation(r: &Row<'_>) -> rusqlite::Result<DictationRecord> {
         t_llm_ms: opt_u64_col(r, 15)?,
         t_paste_ms: u64_col(r, 16)?,
         delivery: dec(r, 17)?,
+        saved: r.get(18)?,
     })
 }
 
@@ -44,6 +45,11 @@ fn limit_of(q: &HistoryQuery) -> i64 {
     if q.limit == 0 { -1 } else { i64::from(q.limit) }
 }
 
+fn retention_cutoff(conn: &Connection, now: &str, days: u32) -> Result<f64> {
+    let cutoff: Option<f64> = conn.query_row("SELECT julianday(?1) - ?2", params![now, days], |r| r.get(0))?;
+    cutoff.ok_or_else(|| anyhow::anyhow!("unparseable timestamp '{now}'"))
+}
+
 fn remove_audio(paths: &[PathBuf]) {
     for p in paths {
         match std::fs::remove_file(p) {
@@ -57,8 +63,8 @@ fn remove_audio(paths: &[PathBuf]) {
 pub(crate) fn insert_dictation(conn: &Connection, d: &DictationRecord, audio_path: Option<&Path>) -> Result<i64> {
     conn.execute(
         "INSERT INTO dictations (created_at, app_id, raw, after_rules, after_llm, pasted, fin, edit_rate, words, chars, \
-         audio_path, audio_ms, stt_model, llm_model, t_stt_ms, t_tail_ms, t_rules_ms, t_llm_ms, t_paste_ms, delivery) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
+         audio_path, audio_ms, stt_model, llm_model, t_stt_ms, t_tail_ms, t_rules_ms, t_llm_ms, t_paste_ms, delivery, saved) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
         params![
             d.created_at,
             d.app.as_ref().map(|a| a.0.as_str()),
@@ -80,6 +86,7 @@ pub(crate) fn insert_dictation(conn: &Connection, d: &DictationRecord, audio_pat
             d.t_llm_ms.map(|v| v as i64),
             d.t_paste_ms as i64,
             enc(&d.delivery)?,
+            d.saved,
         ],
     )?;
     Ok(conn.last_insert_rowid())
@@ -160,21 +167,40 @@ impl Store {
         Ok(())
     }
 
-    /// Deletes rows older than the retention window relative to `now` (RFC 3339) and their audio files, and returns
-    /// those audio paths.
+    /// Deletes unsaved rows older than the retention window relative to `now` (RFC 3339) and their audio files,
+    /// and returns those audio paths. Saved (starred) rows are never pruned.
     pub fn apply_retention(&self, retention: Retention, now: &str) -> Result<Vec<PathBuf>> {
         let Some(days) = retention.days() else { return Ok(Vec::new()) };
         let paths: Vec<PathBuf> = {
             let conn = self.db();
-            let cutoff: Option<f64> = conn.query_row("SELECT julianday(?1) - ?2", params![now, days], |r| r.get(0))?;
-            let Some(cutoff) = cutoff else { anyhow::bail!("unparseable timestamp '{now}'") };
-            let mut stmt =
-                conn.prepare("DELETE FROM dictations WHERE julianday(created_at) < ?1 RETURNING audio_path")?;
+            let cutoff = retention_cutoff(&conn, now, days)?;
+            let mut stmt = conn.prepare(
+                "DELETE FROM dictations WHERE julianday(created_at) < ?1 AND saved = 0 RETURNING audio_path",
+            )?;
             let rows = stmt.query_map([cutoff], |r| r.get::<_, Option<String>>(0))?;
             rows.filter_map(|r| r.transpose()).map(|r| r.map(PathBuf::from)).collect::<rusqlite::Result<_>>()?
         };
         remove_audio(&paths);
         Ok(paths)
+    }
+
+    /// How many rows `apply_retention(retention, now)` would delete.
+    pub fn retention_preview(&self, retention: Retention, now: &str) -> Result<u32> {
+        let Some(days) = retention.days() else { return Ok(0) };
+        let conn = self.db();
+        let cutoff = retention_cutoff(&conn, now, days)?;
+        let n: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM dictations WHERE julianday(created_at) < ?1 AND saved = 0",
+            [cutoff],
+            |r| r.get(0),
+        )?;
+        Ok(n as u32)
+    }
+
+    pub fn set_saved(&self, id: DictationId, saved: bool) -> Result<()> {
+        let n = self.db().execute("UPDATE dictations SET saved = ?1 WHERE id = ?2", params![saved, id.0])?;
+        ensure!(n == 1, "no dictation {}", id.0);
+        Ok(())
     }
 
     /// `today` is a date (`YYYY-MM-DD`) or a timestamp whose first ten characters are one; it is compared with the

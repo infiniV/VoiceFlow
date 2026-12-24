@@ -22,6 +22,7 @@ fn dictation(created_at: &str, pasted: &str) -> DictationRecord {
         t_llm_ms: Some(300),
         t_paste_ms: 18,
         delivery: Delivery::Pasted { method: InjectMethod::VirtualKeyboard },
+        saved: false,
     }
 }
 
@@ -38,7 +39,7 @@ fn store_is_send_and_sync() {
 }
 
 #[test]
-fn open_creates_wal_schema_v1_and_reopens() {
+fn open_creates_wal_schema_and_reopens() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("nested/voiceflow.db");
     {
@@ -54,7 +55,7 @@ fn open_creates_wal_schema_v1_and_reopens() {
     let v: i64 = raw.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
     let mode: String = raw.query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
     assert_eq!((v, mode.as_str()), (vf_store::SCHEMA_VERSION, "wal"));
-    assert_eq!(vf_store::SCHEMA_VERSION, 1);
+    assert_eq!(vf_store::SCHEMA_VERSION, 2);
 }
 
 #[test]
@@ -212,6 +213,75 @@ fn retention_deletes_old_rows_and_their_audio() {
     assert_eq!(s.list_dictations(&HistoryQuery::default()).unwrap().total, 1);
     assert_eq!(s.list_dictations(&HistoryQuery { search: Some("a10".into()), ..Default::default() }).unwrap().total, 0);
     assert!(s.apply_retention(Retention::Days7, "not a date").is_err());
+}
+
+#[test]
+fn set_saved_round_trips() {
+    let s = Store::open_in_memory().unwrap();
+    let id = s.insert_dictation(&dictation("2026-12-01T00:00:00Z", "keep me"), None).unwrap();
+    assert!(!s.dictation(id).unwrap().unwrap().saved);
+    s.set_saved(id, true).unwrap();
+    assert!(s.dictation(id).unwrap().unwrap().saved);
+    assert!(s.list_dictations(&HistoryQuery::default()).unwrap().items[0].saved);
+    s.set_saved(id, false).unwrap();
+    assert!(!s.dictation(id).unwrap().unwrap().saved);
+    assert!(s.set_saved(DictationId(999), true).is_err());
+    let starred = DictationRecord { saved: true, ..dictation("2026-12-02T00:00:00Z", "born saved") };
+    let id2 = s.insert_dictation(&starred, None).unwrap();
+    assert!(s.dictation(id2).unwrap().unwrap().saved);
+}
+
+#[test]
+fn retention_skips_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Store::open(&dir.path().join("voiceflow.db")).unwrap();
+    let now = "2026-12-24T12:00:00Z";
+    let old_saved_audio = touch(dir.path(), "old-saved.wav");
+    let old_saved =
+        s.insert_dictation(&dictation("2026-09-01T12:00:00Z", "old saved"), Some(&old_saved_audio)).unwrap();
+    s.set_saved(old_saved, true).unwrap();
+    let old_audio = touch(dir.path(), "old.wav");
+    s.insert_dictation(&dictation("2026-09-02T12:00:00Z", "old"), Some(&old_audio)).unwrap();
+    s.insert_dictation(&dictation("2026-12-23T12:00:00Z", "new"), None).unwrap();
+
+    let gone = s.apply_retention(Retention::Days7, now).unwrap();
+    assert_eq!(gone, vec![old_audio.clone()]);
+    assert!(!old_audio.exists() && old_saved_audio.exists());
+    let left: Vec<String> =
+        s.list_dictations(&HistoryQuery::default()).unwrap().items.into_iter().map(|d| d.pasted).collect();
+    assert_eq!(left, vec!["new", "old saved"]);
+}
+
+#[test]
+fn retention_preview_counts_match_apply() {
+    let now = "2026-12-24T12:00:00Z";
+    let rows = [
+        ("2026-09-01T12:00:00Z", false),
+        ("2026-09-15T12:00:00Z", true),
+        ("2026-11-10T12:00:00Z", false),
+        ("2026-12-10T12:00:00Z", false),
+        ("2026-12-20T12:00:00Z", true),
+        ("2026-12-23T12:00:00Z", false),
+    ];
+    for r in [Retention::Forever, Retention::Days90, Retention::Days30, Retention::Days7] {
+        let s = Store::open_in_memory().unwrap();
+        for (i, (at, saved)) in rows.iter().enumerate() {
+            let id = s.insert_dictation(&dictation(at, &format!("row {i}")), None).unwrap();
+            s.set_saved(id, *saved).unwrap();
+        }
+        let before = s.list_dictations(&HistoryQuery::default()).unwrap().total;
+        let n = s.retention_preview(r, now).unwrap();
+        s.apply_retention(r, now).unwrap();
+        let after = s.list_dictations(&HistoryQuery::default()).unwrap().total;
+        assert_eq!(u64::from(n), before - after, "{r:?}");
+    }
+    let s = Store::open_in_memory().unwrap();
+    for (at, _) in rows {
+        s.insert_dictation(&dictation(at, "x"), None).unwrap();
+    }
+    assert_eq!(s.retention_preview(Retention::Days30, now).unwrap(), 3);
+    assert_eq!(s.retention_preview(Retention::Forever, now).unwrap(), 0);
+    assert!(s.retention_preview(Retention::Days7, "not a date").is_err());
 }
 
 #[test]

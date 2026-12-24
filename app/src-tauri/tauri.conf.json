@@ -17,8 +17,8 @@
       "assetProtocol": {
         "enable": true,
         "scope": [
-          "$APPLOCALDATA/**",
-          "$HOME/.local/share/VoiceFlow/**",
+          "$LOCALDATA/VoiceFlow/recordings/**",
+          "$LOCALDATA/VoiceFlow/audio/**",
           "$HOME/.VoiceFlow/recordings/**"
         ]
       }

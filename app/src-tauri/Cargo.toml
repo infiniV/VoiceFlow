@@ -48,3 +48,7 @@ tauri-plugin-dialog = "2.9.0"
 tauri-plugin-log = "2.10.2"
 dirs = "6"
 time = { version = "0.3", features = ["formatting", "macros"] }
+
+[dev-dependencies]
+hound = "3.5.1"
+tempfile = "3"

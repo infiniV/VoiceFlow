@@ -59,6 +59,13 @@ export const commands = {
 	recordingCancelJob: (id: RecordingId, options?: InvokeOptions) => __TAURI_INVOKE<null>("recording_cancel_job", { id }, options),
 	recordingExport: (id: RecordingId, format: ExportFormat, options?: InvokeOptions) => __TAURI_INVOKE<string>("recording_export", { id, format }, options),
 	recordingImport: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<Recording_Serialize>("recording_import", { path }, options),
+	historySetSaved: (id: DictationId, saved: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("history_set_saved", { id, saved }, options),
+	/** How many dictations `retention` would delete now (starred rows are never counted). */
+	historyRetentionPreview: (retention: Retention, options?: InvokeOptions) => __TAURI_INVOKE<number>("history_retention_preview", { retention }, options),
+	/** Transcribes the dictation's saved audio again and returns the new after-rules text without saving it. */
+	historyRetranscribe: (id: DictationId, model: ModelId | null, options?: InvokeOptions) => __TAURI_INVOKE<string>("history_retranscribe", { id, model }, options),
+	/** The dictation's saved WAV, if it still exists on disk. */
+	historyAudio: (id: DictationId, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("history_audio", { id }, options),
 	openDashboard: (route: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_dashboard", { route }, options),
 	quit: (options?: InvokeOptions) => __TAURI_INVOKE<null>("quit", undefined, options),
 };
@@ -286,6 +293,8 @@ export type DictationRecord_Deserialize = {
 	t_llm_ms?: number | null,
 	t_paste_ms: number,
 	delivery: Delivery,
+	/**  Starred in history; the retention sweep keeps it. */
+	saved?: boolean,
 };
 
 export type DictationRecord_Serialize = {
@@ -307,6 +316,8 @@ export type DictationRecord_Serialize = {
 	t_llm_ms: number | null,
 	t_paste_ms: number,
 	delivery: Delivery,
+	/**  Starred in history; the retention sweep keeps it. */
+	saved: boolean,
 };
 
 export type DictionaryEntry = DictionaryEntry_Serialize | DictionaryEntry_Deserialize;
@@ -941,6 +952,10 @@ export type MockCommandHandlers = {
     recordingCancelJob: (args: { id: RecordingId }) => null | Promise<null>,
     recordingExport: (args: { id: RecordingId; format: ExportFormat }) => string | Promise<string>,
     recordingImport: (args: { path: string }) => Recording_Serialize | Promise<Recording_Serialize>,
+    historySetSaved: (args: { id: DictationId; saved: boolean }) => null | Promise<null>,
+    historyRetentionPreview: (args: { retention: Retention }) => number | Promise<number>,
+    historyRetranscribe: (args: { id: DictationId; model: ModelId | null }) => string | Promise<string>,
+    historyAudio: (args: { id: DictationId }) => string | null | Promise<string | null>,
     openDashboard: (args: { route: string }) => null | Promise<null>,
     quit: () => null | Promise<null>,
 };
@@ -1072,6 +1087,10 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): MockC
             case "recording_cancel_job": calls.push({ command: "recordingCancelJob", args }); return mockCommandHandler(mockHandlers.recordingCancelJob, "recording_cancel_job", args);
             case "recording_export": calls.push({ command: "recordingExport", args }); return mockCommandHandler(mockHandlers.recordingExport, "recording_export", args);
             case "recording_import": calls.push({ command: "recordingImport", args }); return mockCommandHandler(mockHandlers.recordingImport, "recording_import", args);
+            case "history_set_saved": calls.push({ command: "historySetSaved", args }); return mockCommandHandler(mockHandlers.historySetSaved, "history_set_saved", args);
+            case "history_retention_preview": calls.push({ command: "historyRetentionPreview", args }); return mockCommandHandler(mockHandlers.historyRetentionPreview, "history_retention_preview", args);
+            case "history_retranscribe": calls.push({ command: "historyRetranscribe", args }); return mockCommandHandler(mockHandlers.historyRetranscribe, "history_retranscribe", args);
+            case "history_audio": calls.push({ command: "historyAudio", args }); return mockCommandHandler(mockHandlers.historyAudio, "history_audio", args);
             case "open_dashboard": calls.push({ command: "openDashboard", args }); return mockCommandHandler(mockHandlers.openDashboard, "open_dashboard", args);
             case "quit": calls.push({ command: "quit", args }); return mockCommandHandler(mockHandlers.quit, "quit", args);
             default:

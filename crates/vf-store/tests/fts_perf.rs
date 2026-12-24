@@ -62,6 +62,7 @@ fn record(i: usize, pasted: String) -> DictationRecord {
         t_llm_ms: None,
         t_paste_ms: 20,
         delivery: Delivery::Pasted { method: InjectMethod::VirtualKeyboard },
+        saved: false,
     }
 }
 
