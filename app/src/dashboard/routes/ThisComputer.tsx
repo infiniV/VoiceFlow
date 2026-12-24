@@ -2,12 +2,13 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { version } from "../../../package.json";
 import { commands, events } from "@/lib/bindings";
-import type { CapabilityReport_Serialize, EngineInfo, Fix, Session_Serialize } from "@/lib/bindings";
+import type { CapabilityReport_Serialize, EngineInfo, Session_Serialize } from "@/lib/bindings";
 import { engineLabel } from "@/lib/format";
-import { copyText, errorMessage } from "@/lib/platform";
-import { Action, Button, useToast } from "@/dashboard/components/ui";
-import { Snippet } from "@/dashboard/components/Snippet";
+import { Fix } from "@/dashboard/components/Fix";
+import { useCopy } from "@/dashboard/components/Snippet";
+import { Action, Button } from "@/dashboard/components/ui";
 import { useEvent, useLoad } from "@/dashboard/hooks";
+import { micInUse } from "@/dashboard/routes/settings/Microphone";
 import { useSettings } from "@/dashboard/settings";
 
 /** The names of the rows `report` in vf-platform sends. */
@@ -37,7 +38,6 @@ function details({ caps, rows }: CapabilityReport_Serialize, engine: EngineInfo 
 }
 
 export function ThisComputerPage() {
-  const toast = useToast();
   const { settings } = useSettings();
   const report = useLoad(() => commands.getCapabilities());
   const paths = useLoad(() => commands.getPaths());
@@ -45,17 +45,10 @@ export function ThisComputerPage() {
   const devices = useLoad(() => commands.listDevices());
   useEvent(events.capabilitiesEvent, (r) => report.setData(r));
 
-  const copy = async (text: string) => {
-    try {
-      await copyText(text);
-      toast.push("Copied");
-    } catch (e) {
-      toast.push(errorMessage(e), { tone: "error" });
-    }
-  };
+  const copy = useCopy();
 
   const chosen = settings?.audio.input;
-  const mic = devices.data && (chosen ? devices.data.find((d) => d.key === chosen) : (devices.data.find((d) => d.is_default) ?? devices.data[0]));
+  const mic = settings && devices.data && micInUse(settings, devices.data);
   const data = report.data;
 
   return (
@@ -72,7 +65,7 @@ export function ThisComputerPage() {
           <ul className="rows">
             {data.rows.map((r) => (
               <Check key={r.capability} id={r.capability} title={TITLES[r.capability] ?? r.capability} says={r.why} bad={r.state === "Missing" || (r.state === "Degraded" && r.fix !== null)}>
-                {r.fix && <FixView fix={r.fix} copy={copy} />}
+                {r.fix && <Fix fix={r.fix} />}
               </Check>
             ))}
             {settings && devices.data && (
@@ -115,29 +108,4 @@ function Check({ id, title, says, bad = false, children }: { id: string; title: 
       </div>
     </li>
   );
-}
-
-function FixView({ fix, copy }: { fix: Fix; copy: (t: string) => Promise<void> }) {
-  const text = fix.Snippet?.text ?? fix.Command?.cmd;
-  if (text) {
-    const label = (fix.Snippet ?? fix.Command)!.label;
-    return (
-      <>
-        <p className="small mb-2">
-          {label}
-          {fix.Command?.needs_root && " It asks for your administrator password."}
-        </p>
-        <Snippet text={text} label={label} onCopy={(t) => void copy(t)} />
-      </>
-    );
-  }
-  if (fix.Link) {
-    return (
-      <a href={fix.Link.url} target="_blank" rel="noreferrer" className="small">
-        {fix.Link.label}
-      </a>
-    );
-  }
-  // The app cannot open the system's own settings, so it says where to look.
-  return <p className="small">{fix.OpenSettings?.label}</p>;
 }

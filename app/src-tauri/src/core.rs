@@ -286,6 +286,7 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
             if let Err(e) = crate::meetings::resume(&core, &repaired) {
                 log::error!("resuming transcripts: {e:#}");
             }
+            take::recover::write_waiting(&core).await;
         });
     }
     if headless() {

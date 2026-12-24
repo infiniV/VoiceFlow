@@ -32,6 +32,7 @@ Each gate exists because an agent made the mistake once.
 | damaged data (Linux) | a bad settings value or row, a newer or damaged database, a failed or killed migration, a read-only folder that stops the start or loses the rest | `scripts/e2e-data.sh`, run by `agent-e2e.sh` |
 | release profile | a package or installer built without `VOICEFLOW_CHANNEL=release` | `scripts/release/is-release.sh` |
 | pill check (Linux, needs a Chromium) | two pill states that look alike in greyscale, wrong or cut-off words, text under 4.5:1, a page loaded during a take that misses it, motion while hidden or with reduced motion, more than 30 frames a second | `scripts/pill-check.mjs` |
+| setup pictures (by hand, needs a Chromium) | in any state of setup, light, dark or small: a missing light, sideways scrolling, a cut or wrapped button, words on the light | `scripts/setup-shots.mjs <dir>` |
 | contrast test | text under 4.5:1 or a control edge under 3:1, light or dark, also over the aurora | `app/src/styles/contrast.test.ts` |
 | bindings drift | hand-edited or stale `bindings.ts`, including commands the `e2e` feature would add | `scripts/check.sh` |
 | package rules | a deb, rpm or AppImage with an undeclared library, a missing licence, a stray file, or too big; versions that disagree | `scripts/release/verify-linux.sh`, `preflight.sh`; `scripts/release/test_release.py` breaks stand-ins to prove both |

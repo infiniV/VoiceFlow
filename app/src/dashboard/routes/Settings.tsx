@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Link, useLocation } from "react-router";
 import { commands } from "@/lib/bindings";
-import type { Chord, EngineInfo, OverlayPosition, Retention, Settings_Deserialize, Settings_Serialize, Theme } from "@/lib/bindings";
+import type { EngineInfo, OverlayPosition, Retention, Settings_Deserialize, Settings_Serialize, Theme } from "@/lib/bindings";
 import { bytes, chordLabel, plural } from "@/lib/format";
 import { getPath, setPath } from "@/lib/merge";
 import { errorMessage } from "@/lib/platform";
@@ -15,11 +15,12 @@ import type { Row, RowId } from "@/dashboard/routes/settingsFields";
 import { Apps } from "@/dashboard/routes/settings/Apps";
 import { Erase } from "@/dashboard/routes/settings/Erase";
 import { Languages } from "@/dashboard/routes/settings/Languages";
+import { Microphone, micIsGone } from "@/dashboard/routes/settings/Microphone";
 import { MicTest } from "@/dashboard/routes/settings/MicTest";
+import { useKeys } from "@/dashboard/routes/settings/keys";
+import type { KeyField } from "@/dashboard/routes/settings/keys";
 import { Rewrite } from "@/dashboard/routes/settings/Rewrite";
 
-type KeyField = "hold" | "toggle" | "fix_last" | "paste_last" | "language_hold";
-const KEYS: Record<KeyField, string> = { hold: "“Talk”", toggle: "“Talk”", fix_last: "“Fix the last one”", paste_last: "“Paste the last one again”", language_hold: "your second language" };
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 const RETENTION: [Retention, string, number][] = [
@@ -89,14 +90,8 @@ function Page({ settings: s, save }: { settings: Settings_Serialize; save: (p: S
   const here = (r: Row) => (r.id === "older" ? older.length > 0 : r.id !== "v1" || v1.data === true);
   const shown = (r: Row) => here(r) && (!searching || matches(r.id, query));
 
-  /** Saves a key, unless another row has it. The hands-free key gives way to the talk key: they do the same. */
-  const setKey = async (field: KeyField, chord: Chord | null, also: Settings_Deserialize["hotkeys"] = {}) => {
-    const holder = chord && (Object.keys(KEYS) as KeyField[]).find((k) => k !== field && !(k in also) && same(s.hotkeys[k], chord));
-    if (holder) return toast.push(`${chordLabel(chord)} is already the key for ${KEYS[holder]}.`, { tone: "error" });
-    if (await save({ hotkeys: { ...also, [field]: chord } })) void report.reload();
-  };
   const { hold, toggle } = s.hotkeys;
-  const setTalk = (chord: Chord | null) => void setKey("hold", chord, !hold || same(chord, toggle) ? { toggle: null } : {});
+  const { setKey, setTalk } = useKeys(s, save, report.reload);
   const step = report.data?.rows.find((r) => r.capability === "hotkey" && r.state !== "Ok" && r.fix);
 
   const setRetention = async (value: Retention) => {
@@ -131,8 +126,7 @@ function Page({ settings: s, save }: { settings: Settings_Serialize; save: (p: S
   };
 
   const model = models.data?.find((m) => m.spec.id === s.stt.model);
-  const usual = devices.data?.find((d) => d.is_default);
-  const gone = s.audio.input && devices.data && !devices.data.some((d) => d.key === s.audio.input);
+  const gone = micIsGone(s, devices.data);
 
   const row = (id: RowId) => {
     const def = rows.find((r) => r.id === id)!;
@@ -176,15 +170,7 @@ function Page({ settings: s, save }: { settings: Settings_Serialize; save: (p: S
       plain(
         "microphone",
         <>
-          <Select aria-label="Microphone" value={s.audio.input ?? ""} onChange={(e) => void save({ audio: { input: e.target.value || null } })}>
-            <option value="">Same as the system{usual && ` (${usual.name})`}</option>
-            {gone && <option value={s.audio.input!}>Not connected</option>}
-            {devices.data?.map((d) => (
-              <option key={d.key} value={d.key}>
-                {d.name}
-              </option>
-            ))}
-          </Select>
+          <Microphone settings={s} devices={devices.data} onPick={(input) => void save({ audio: { input } })} />
           <Button aria-pressed={testing} onClick={() => setTesting(!testing)}>
             {testing ? "Stop" : "Test"}
           </Button>

@@ -201,11 +201,20 @@ pub async fn list_devices() -> Res<Vec<DeviceInfo>> {
 #[tauri::command]
 pub async fn mic_test(app: AppHandle, on: bool) -> Res<()> {
     let core = core::get(&app);
+    if on && lock(&core.mic).is_none() {
+        // It may have been connected since the start.
+        let c = core.clone();
+        tauri::async_runtime::spawn_blocking(move || core::reopen_mic(&c)).await.map_err(|e| anyhow::anyhow!("{e}"))?;
+    }
     let mut testing = lock(&core.mic_test);
     if on == *testing {
         return Ok(());
     }
     let mut mic = lock(&core.mic);
+    if !on && mic.is_none() {
+        *testing = false;
+        return Ok(());
+    }
     let mic = mic.as_mut().ok_or_else(|| AppError::new("no_mic", "no microphone is open"))?;
     if on {
         start_level_meter(&core, mic)?;
@@ -271,8 +280,14 @@ pub async fn download_model(app: AppHandle, id: ModelId) -> Res<()> {
     let core = core::get(&app);
     let spec = core.model(&id).ok_or_else(|| not_found("model"))?;
     tauri::async_runtime::spawn(async move {
-        if let Err(e) = download(core.clone(), spec).await {
+        if let Err(e) = download(core.clone(), spec.clone()).await {
             log::error!("download {}: {e:#}", id.0);
+            // The voice detector comes first. When that one fails, the model the user asked for has failed too, unless
+            // this was a second press while the first is still under way.
+            let busy = |s: &vf_core::ModelSpec| matches!(core.downloader.status(s), ModelStatus::Downloading { .. });
+            if !busy(&vf_stt::catalog::vad()) && !busy(&spec) {
+                ModelEvent { id, status: ModelStatus::Failed { error: format!("{e:#}") } }.emit(&core.app).ok();
+            }
             return;
         }
         let s = core.settings();
@@ -281,6 +296,7 @@ pub async fn download_model(app: AppHandle, id: ModelId) -> Res<()> {
         {
             log::error!("loading {}: {e:#}", id.0);
         }
+        crate::take::recover::write_waiting(&core).await;
     });
     Ok(())
 }

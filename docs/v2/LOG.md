@@ -213,3 +213,13 @@ Notes on U7:
 - The 700 limit rests on one user's report that Claude Code folds pastes over 800 characters. The 150 ms between parts is an estimate. Both have laptop checks.
 - GNOME and KDE report no focused window, so a changed window goes unnoticed there. U17.
 - With the pill off, only history shows that a paste failed.
+
+| Unit | Commit | Verdict | Evidence |
+|---|---|---|---|
+| U16 onboarding | merge: v2n-u16-onboarding | VERIFIED headless and on the mock backend; first run by hand, WebKitGTK, real microphone, real paste and a cut network NOT VERIFIED (`LAPTOP-CHECKS.md`) | Three steps that end in a real dictation while the model downloads. Only the user's own voice through the key passes step 3, or a skip that says what is unchecked. A recording made before the model arrives is kept and written later; three end-to-end steps fail without that code. `scripts/check.sh` exit 0, `scripts/agent-e2e.sh` 76 PASS, `scripts/setup-shots.mjs` 56 of 56 by hand. The merge has the same tree. |
+
+Notes on U16:
+- Text that was only copied passes the gate, because the key, the microphone and the model worked. The page says pasting was not checked.
+- Not tested: the message when the voice detector's own download fails, and reopening a microphone that is connected late.
+- `setup.*` in agent-e2e must be looked at again after U6 and U9, which change startup and the microphone.
+- Config lines are Copy only. U12 should make them unnecessary on Hyprland.

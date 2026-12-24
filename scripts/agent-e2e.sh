@@ -4,6 +4,7 @@
 # press), lose takes in every way (noise, cancel, missed speech, a kill) and find them in history, record a file-backed meeting (mic = silence,
 # loopback = JFK) and transcribe it, delete its folder and fill its disk while it records, and kill the app twice in the
 # middle of a transcript. Before that, scripts/e2e-data.sh starts the app on damaged data folders.
+# Last, a second instance where setup is not done and the speech model comes late.
 #
 # Env: VF_AGENT_SKIP_BUILD=1 reuse the binary; VF_AGENT_KEEP=1 keep the data dir; VF_AGENT_RESULTS results root
 # (default /tmp/vf-agent-results); plus scripts/vf-agent's (CARGO_TARGET_DIR, VF_AGENT_PROFILE, models).
@@ -39,8 +40,20 @@ call() { # call <command> [json]: prints the reply and keeps a copy in $RES
   "$A" call "$@" | tee "$RES/call-$CALLN-$1.json"
 }
 
+SETUP_DATA=""
+end_setup() { # stops the second instance and keeps its evidence
+  [ -n "$SETUP_DATA" ] || return 0
+  mkdir -p "$RES/setup"
+  cp -f "$SETUP_DATA"/e2e/{app.log,events.jsonl,delivered.txt} "$RES/setup/" 2>/dev/null
+  local out
+  if out=$("$A" stop "$SETUP_DATA" 2>&1); then pred PASS setup.teardown "$out"; else pred FAIL setup.teardown "$out"; fi
+  [ "${VF_AGENT_KEEP:-0}" = 1 ] && say "INFO kept data dir $SETUP_DATA" || rm -rf "$SETUP_DATA"
+  SETUP_DATA=""
+}
+
 finish() {
   [ -n "${LLM_PID:-}" ] && kill "$LLM_PID" 2>/dev/null
+  end_setup
   if [ -n "$VF_AGENT_DATA" ]; then
     cp -f "$VF_AGENT_DATA"/e2e/{app.log,events.jsonl,delivered.txt,instance.json} "$RES/" 2>/dev/null
     local stopped
@@ -556,3 +569,66 @@ m=$("$A" mark); call recording_transcribe "{\"id\":$full,\"model\":null}" >/dev/
   pred PASS step6.starts_again_when_asked || pred FAIL step6.starts_again_when_asked "$(recording "$full")"
 
 grep -E "ERROR|panicked" "$VF_AGENT_DATA/e2e/app.log" | head -5 | sed 's/^/INFO app.log: /' | tee -a "$SUMMARY"
+
+# Setup, step 3, on a data dir where setup is not done: the key works before the speech model is there, that take is
+# kept, and it is written down when the model arrives. Then a dictation through the key gives its text. This does not cover
+# the page (vitest and scripts/setup-shots.mjs do), a real download, a real microphone or a real paste (LAPTOP-CHECKS.md).
+MAIN_DATA=$VF_AGENT_DATA
+MODELS_FROM=$MAIN_DATA/models
+out=$(VF_AGENT_MODELS=0 "$A" start 2>&1)
+SETUP_DATA=$(echo "$out" | sed -n 's/^DATA=//p')
+if [ -z "$SETUP_DATA" ]; then
+  pred FAIL setup.launch "$out"
+else
+  VF_AGENT_DATA=$SETUP_DATA
+  SINK=$SETUP_DATA/e2e/delivered.txt
+  # set_settings and not select_model, which would download from the network.
+  s=$(call get_settings)
+  call set_settings "$(echo "$s" | jq_py "s=d['ok']; s['stt'].update(model='$MODEL_ID', compute='Cpu'); print(json.dumps({'settings': s}))")" >/dev/null
+  here=$(call list_models | jq_py 'print(*[r["status"] for r in d["ok"] if r["selected"]])')
+  [ "$(echo "$s" | jq_py 'print(d["ok"]["general"]["onboarding_done"])')" = False ] && [ "$here" = Missing ] &&
+    pred PASS setup.not_done_and_no_model || pred FAIL setup.not_done_and_no_model "model $here"
+
+  waiting_take() { # one hold of the talk key without a speech model; prints its row
+    local m; m=$("$A" mark)
+    key true "\"audio\":\"$1\""
+    "$A" wait AudioFileEnd --contains Dictation --since "$m" --timeout 20 >/dev/null
+    key false
+    "$A" wait TakeEvent --since "$m" --timeout 30 >/dev/null || { echo '{}'; return; }
+    newest
+  }
+  by_id() { call history_list '{"query":{"search":null,"offset":0,"limit":0}}' | jq_py "print(json.dumps(next((x for x in d['ok']['items'] if x['id'] == $1), {})))"; }
+  TAP=$MAIN_DATA/tap.wav
+  python3 -I -c "
+import array,random,sys,wave
+random.seed(3); w=wave.open(sys.argv[1],'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+w.writeframes(array.array('h', (random.randint(-60,60) for _ in range(12800))).tobytes()); w.close()" "$TAP"
+  n=$(sink_size)
+  spoken=$(waiting_take "$CLIP"); low=$(waiting_take "$QUIET"); tap=$(waiting_take "$TAP")
+  row_is setup.kept_while_the_model_is_missing "$spoken" "is not downloaded" 3300 "$n"
+  row_is setup.quiet_one_is_kept_too "$low" "is not downloaded" 3300 "$n"
+  row_is setup.empty_tap_is_kept_too "$tap" "is not downloaded" 700 "$n"
+
+  # The model arrives. Both files are there before the call, so nothing is fetched.
+  cp -P "$MODELS_FROM"/*.gguf "$SETUP_DATA/models/"
+  if [ "$(call list_models | jq_py 'print(*[r["status"] for r in d["ok"] if r["selected"]])')" = Ready ]; then
+    m=$("$A" mark)
+    call download_model "{\"id\":\"$MODEL_ID\"}" >/dev/null
+    # Oldest first, so the tap comes last.
+    "$A" wait TakeEvent --contains "\"id\":$(field "$tap" id)," --since "$m" --timeout 60 >/dev/null || say "INFO no TakeEvent after the model arrived"
+    written() { # written <name> <row before>: its text is in history now, and nowhere else
+      local row; row=$(by_id "$(field "$2" id)")
+      [[ $(field "$row" pasted) == *"fellow Ameri"[ck]ans* ]] && row_is "$1" "$row" Retry 3300 "$n" || pred FAIL "$1" "$row"
+    }
+    written setup.written_when_the_model_arrives "$spoken"
+    # The speech worker's own rules hold here too: a voice the gate misses is written, and no words are made up.
+    written setup.quiet_one_is_written "$low"
+    row=$(by_id "$(field "$tap" id)")
+    [ -z "$(field "$row" raw)" ] && row_is setup.empty_tap_stays_empty "$row" Empty 700 "$n" || pred FAIL setup.empty_tap_stays_empty "$row"
+    hotkey_take setup.key_voice_text hold 0
+  else
+    pred FAIL setup.written_when_the_model_arrives "the linked model is not Ready"
+  fi
+  end_setup
+  VF_AGENT_DATA=$MAIN_DATA
+fi

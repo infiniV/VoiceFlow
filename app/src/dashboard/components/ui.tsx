@@ -6,7 +6,7 @@ import { keyLabel } from "@/lib/format";
 const cx = (...names: (string | false | undefined)[]) => names.filter(Boolean).join(" ");
 
 /** One `main` button per screen; the rest stay plain. For links that look like buttons, use `className="btn"`. */
-export function Button({ variant, big, className, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "main" | "danger"; big?: boolean }) {
+export function Button({ variant, big, className, ...rest }: ComponentProps<"button"> & { variant?: "main" | "danger"; big?: boolean }) {
   return <button type="button" className={cx("btn", variant, big && "big", className)} {...rest} />;
 }
 
