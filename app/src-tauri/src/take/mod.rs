@@ -20,8 +20,8 @@ use std::sync::Arc;
 use std::time::Instant;
 use tauri_specta::Event as _;
 use vf_core::{
-    AppId, Decode, Delivery, DictationRecord, Empty, Event, Kept, ModelId, Outcome, Paths, SAMPLE_RATE, SessionId,
-    SttResult,
+    AppId, Decode, Delivery, DictationRecord, Empty, Event, Kept, ModelId, Outcome, Paths, SAMPLE_RATE, SentTo,
+    SessionId, SttResult,
 };
 
 /// What the actor hears: machine events as they are, and finished work that also carries data for the row.
@@ -89,6 +89,7 @@ fn blank_row(created_at: String, app: Option<AppId>, model: ModelId) -> Dictatio
         ended_at: None,
         has_audio: true,
         pauses: Vec::new(),
+        sent_to: SentTo::Nobody,
     }
 }
 

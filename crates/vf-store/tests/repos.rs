@@ -27,6 +27,7 @@ fn dictation(created_at: &str, pasted: &str) -> DictationRecord {
         ended_at: None,
         has_audio: false,
         pauses: vec![Pause { word: 1, at_ms: 700 }],
+        sent_to: SentTo::Service("Groq".into()),
     }
 }
 
@@ -59,7 +60,7 @@ fn open_creates_wal_schema_and_reopens() {
     let v: i64 = raw.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
     let mode: String = raw.query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
     assert_eq!((v, mode.as_str()), (vf_store::SCHEMA_VERSION, "wal"));
-    assert_eq!(vf_store::SCHEMA_VERSION, 5);
+    assert_eq!(vf_store::SCHEMA_VERSION, 6);
 }
 
 #[test]

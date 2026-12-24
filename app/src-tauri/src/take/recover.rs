@@ -7,7 +7,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use vf_core::{
-    DictationRecord, Empty, HistoryQuery, Kept, MIN_TAKE_MS, ModelId, ModelStatus, Outcome, SAMPLE_RATE, remove_inside,
+    DictationRecord, Empty, HistoryQuery, Kept, MIN_TAKE_MS, ModelId, ModelStatus, Outcome, SAMPLE_RATE, SentTo,
+    remove_inside,
 };
 use vf_store::NewTake;
 
@@ -59,6 +60,7 @@ fn unfinished_file(core: &Core, path: &Path) -> anyhow::Result<Option<DictationR
         None => {
             let s = core.settings();
             let mut rec = blank_row(now_iso(), None, s.stt.model.clone());
+            rec.sent_to = SentTo::Unknown;
             let audio = audio_path(&core.paths, &uid);
             let take = NewTake { uid: &uid, audio: &audio, language: &s.stt.language, record: &rec };
             rec.id = Some(core.store.begin_take(&take)?);

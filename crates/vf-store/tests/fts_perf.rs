@@ -67,6 +67,7 @@ fn record(i: usize, pasted: String) -> DictationRecord {
         ended_at: None,
         has_audio: false,
         pauses: Vec::new(),
+        sent_to: SentTo::Nobody,
     }
 }
 

@@ -5,6 +5,9 @@ use vf_core::*;
 use vf_store::{Store, Trouble, open_for_app};
 
 const NOW: &str = "2026-12-24T12:00:00Z";
+/// Takes back what version 4 and later add, as far as adding it again would fail.
+const UNDO_4: &str = "ALTER TABLE dictations DROP COLUMN pauses; ALTER TABLE dictations DROP COLUMN levels; \
+                      ALTER TABLE dictations DROP COLUMN sent_to";
 
 fn take(text: &str) -> DictationRecord {
     serde_json::from_value(serde_json::json!({
@@ -168,7 +171,7 @@ fn a_failed_migration_changes_nothing_and_is_tried_again() {
     s.insert_dictation(&take("three"), None).unwrap();
     drop(s);
     assert_eq!(std::fs::read(&path).unwrap(), before);
-    sql(&path, "ALTER TABLE dictations DROP COLUMN pauses; ALTER TABLE dictations DROP COLUMN levels");
+    sql(&path, UNDO_4);
     let (s, trouble) = open_for_app(&path).unwrap();
     assert_eq!((texts(&s).len(), trouble), (3, None));
     let old = Connection::open(dir.path().join("backups/voiceflow-schema3.db")).unwrap();
@@ -179,10 +182,7 @@ fn a_failed_migration_changes_nothing_and_is_tried_again() {
 #[test]
 fn without_a_copy_there_is_no_migration() {
     let (dir, path) = seed();
-    sql(
-        &path,
-        "ALTER TABLE dictations DROP COLUMN pauses; ALTER TABLE dictations DROP COLUMN levels; PRAGMA user_version = 3",
-    );
+    sql(&path, &format!("{UNDO_4}; PRAGMA user_version = 3"));
     std::fs::write(dir.path().join("backups"), "a file where the folder should be").unwrap();
     let before = std::fs::read(&path).unwrap();
     let (s, trouble) = open_for_app(&path).unwrap();

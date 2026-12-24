@@ -919,6 +919,7 @@ mod tests {
                     ended_at: None,
                     has_audio: false,
                     pauses: Vec::new(),
+                    sent_to: Default::default(),
                 },
                 None,
             )

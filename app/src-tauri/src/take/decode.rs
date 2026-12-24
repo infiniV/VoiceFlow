@@ -9,8 +9,8 @@ use std::time::Instant;
 use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinHandle;
 use vf_core::{
-    AppId, Channel, ComputePref, DictationId, DictationRecord, Kept, Language, ModelId, Outcome, Pause, RulePhase,
-    SessionId, Settings, SpeechEngine, SttOptions, SttResult, TimedText,
+    AppId, Channel, ComputePref, DictationId, DictationRecord, Kept, Language, ModelId, Outcome, Pause, Provider,
+    RulePhase, SessionId, Settings, SpeechEngine, SttOptions, SttResult, TimedText,
 };
 use vf_stt::Supervisor;
 
@@ -140,18 +140,36 @@ pub struct Polished {
     pub took_ms: u64,
 }
 
+/// Cleanup that failed before anything was sent.
+#[derive(Debug)]
+pub struct NotSent(anyhow::Error);
+
+impl std::fmt::Display for NotSent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:#}", self.0)
+    }
+}
+
+impl std::error::Error for NotSent {}
+
+/// The service that rewrites dictations, or why there is none now.
+pub fn service(core: &Core, settings: &Settings) -> Result<Provider, NotSent> {
+    vf_net::allowed().map_err(|e| NotSent(e.into()))?;
+    let id = settings.text.cleanup.provider.as_ref().ok_or_else(|| NotSent(anyhow::anyhow!("no cleanup provider")))?;
+    core.provider(id).ok_or_else(|| NotSent(anyhow::anyhow!("unknown provider {}", id.0)))
+}
+
 /// AI cleanup, then the rules again so it cannot undo a learned spelling.
 pub async fn polish(
     core: &Core,
     settings: &Settings,
+    provider: &Provider,
     app: Option<&AppId>,
     vocabulary: Vec<String>,
     text: &str,
 ) -> anyhow::Result<Polished> {
     let c = &settings.text.cleanup;
-    let id = c.provider.as_ref().ok_or_else(|| anyhow::anyhow!("no cleanup provider"))?;
-    let provider = core.provider(id).ok_or_else(|| anyhow::anyhow!("unknown provider {}", id.0))?;
-    let llm = vf_llm::generator(&provider, &c.model)?;
+    let llm = vf_llm::generator(provider, &c.model).map_err(NotSent)?;
     let over = app.and_then(|a| settings.output.per_app.iter().find(|o| o.app.0.eq_ignore_ascii_case(&a.0)));
     let style = over.and_then(|o| o.style).unwrap_or(c.style);
     let ctx = vf_llm::CleanupCtx { style, app: app.cloned(), vocabulary, instruction: c.instruction.clone() };

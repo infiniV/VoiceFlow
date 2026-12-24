@@ -5,12 +5,12 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::path::{Path, PathBuf};
 use vf_core::{
     AppId, Delivery, DictationId, DictationRecord, HistoryQuery, Language, ModelId, Outcome, Page, Result, Retention,
-    Stats, remove_inside,
+    SentTo, Stats, remove_inside,
 };
 
 const COLS: &str = "id, created_at, app_id, raw, after_rules, after_llm, pasted, fin, edit_rate, audio_ms, stt_model, \
                     llm_model, t_stt_ms, t_tail_ms, t_rules_ms, t_llm_ms, t_paste_ms, delivery, saved, \
-                    outcome, ended_at, audio_path IS NOT NULL, pauses";
+                    outcome, ended_at, audio_path IS NOT NULL, pauses, sent_to";
 
 /// What retention may delete, given the cutoff day.
 const PRUNABLE: &str = "julianday(created_at) < ?1 AND saved = 0 AND outcome IS NOT NULL";
@@ -56,6 +56,7 @@ fn row_to_dictation(r: &Row<'_>) -> rusqlite::Result<DictationRecord> {
         has_audio: r.get(21)?,
         // Times nobody can read are no reason to hide the text.
         pauses: r.get::<_, Option<String>>(22)?.and_then(|p| serde_json::from_str(&p).ok()).unwrap_or_default(),
+        sent_to: r.get::<_, Option<String>>(23)?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
     })
 }
 
@@ -77,12 +78,16 @@ fn retention_cutoff(conn: &Connection, now: &str, days: u32) -> Result<f64> {
     cutoff.ok_or_else(|| anyhow::anyhow!("unparseable timestamp '{now}'"))
 }
 
+fn sent_to(d: &DictationRecord) -> rusqlite::Result<Option<String>> {
+    (d.sent_to != SentTo::Unknown).then(|| enc(&d.sent_to)).transpose()
+}
+
 pub(crate) fn insert_dictation(conn: &Connection, d: &DictationRecord, audio_path: Option<&Path>) -> Result<i64> {
     conn.execute(
         "INSERT INTO dictations (created_at, app_id, raw, after_rules, after_llm, pasted, fin, edit_rate, words, chars, \
          audio_path, audio_ms, stt_model, llm_model, t_stt_ms, t_tail_ms, t_rules_ms, t_llm_ms, t_paste_ms, delivery, saved, \
-         outcome, ended_at, pauses) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
+         outcome, ended_at, pauses, sent_to) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
         params![
             d.created_at,
             d.app.as_ref().map(|a| a.0.as_str()),
@@ -108,6 +113,7 @@ pub(crate) fn insert_dictation(conn: &Connection, d: &DictationRecord, audio_pat
             d.outcome.as_ref().map(enc).transpose()?,
             d.ended_at,
             enc(&d.pauses)?,
+            sent_to(d)?,
         ],
     )?;
     Ok(conn.last_insert_rowid())
@@ -156,6 +162,12 @@ impl Store {
         Ok(DictationId(id))
     }
 
+    /// Call it before the text is sent anywhere.
+    pub fn set_sent_to(&self, id: DictationId, to: &SentTo) -> Result<()> {
+        self.db().execute("UPDATE dictations SET sent_to = ?1 WHERE id = ?2", params![enc(to)?, id.0])?;
+        Ok(())
+    }
+
     /// Writes how the take `d.id` ended and what it said. The star is left as the user set it meanwhile.
     pub fn finish_take(&self, d: &DictationRecord) -> Result<()> {
         let id = d.id.ok_or_else(|| anyhow::anyhow!("a take needs its id to finish"))?;
@@ -163,7 +175,7 @@ impl Store {
         let n = self.db().execute(
             "UPDATE dictations SET raw = ?2, after_rules = ?3, after_llm = ?4, pasted = ?5, words = ?6, chars = ?7, \
              audio_ms = ?8, stt_model = ?9, llm_model = ?10, t_stt_ms = ?11, t_tail_ms = ?12, t_rules_ms = ?13, \
-             t_llm_ms = ?14, t_paste_ms = ?15, delivery = ?16, outcome = ?17, ended_at = ?18, pauses = ?19 \
+             t_llm_ms = ?14, t_paste_ms = ?15, delivery = ?16, outcome = ?17, ended_at = ?18, pauses = ?19, sent_to = ?20 \
              WHERE id = ?1",
             params![
                 id.0,
@@ -185,6 +197,7 @@ impl Store {
                 enc(&d.outcome)?,
                 d.ended_at,
                 enc(&d.pauses)?,
+                sent_to(d)?,
             ],
         )?;
         ensure!(n == 1, "no dictation {}", id.0);
