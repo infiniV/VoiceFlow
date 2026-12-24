@@ -5860,6 +5860,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "tempfile",
  "vf-core",
 ]
 
