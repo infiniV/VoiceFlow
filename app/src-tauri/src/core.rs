@@ -148,7 +148,17 @@ impl Core {
 
     pub fn report(&self) -> vf_core::CapabilityReport {
         let settings = self.settings();
-        let mut report = vf_platform::report(&self.caps, &settings);
+        // Lazily, here rather than in probe(): one read-only `hyprctl binds -j` (capped at 500 ms) tells whether the
+        // user added the portal hold bind, which no portal call reports.
+        let hold = match &self.caps.session {
+            vf_core::Session::Wayland { compositor: vf_core::Compositor::Hyprland }
+                if self.caps.hotkey.contains(&vf_core::HotkeyMethod::Portal) =>
+            {
+                vf_platform::hypr_binds::query()
+            }
+            _ => None,
+        };
+        let mut report = vf_platform::report_with_binds(&self.caps, &settings, hold);
         if let Some(why) = lock(&self.hotkey_error).clone() {
             let fix = match &self.caps.session {
                 vf_core::Session::Wayland { compositor } => std::env::current_exe().ok().and_then(|exe| {

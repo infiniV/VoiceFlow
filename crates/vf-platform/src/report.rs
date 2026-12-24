@@ -1,3 +1,4 @@
+use crate::hypr_binds::{HOLD_SHORTCUT, HoldBinds};
 use vf_core::{
     Capabilities, CapabilityReport, CheckRow, CheckState, Chord, ClipboardMethod, Compositor, Fix, HotkeyMethod,
     InjectMethod, Key, MethodPref, NamedKey, OverlayMethod, Session, Settings,
@@ -9,8 +10,13 @@ OPTIONS+=\"static_node=uinput\"' | sudo tee /etc/udev/rules.d/70-voiceflow-uinpu
 
 /// One row per capability, with a concrete `Fix` for each missing one.
 pub fn report(caps: &Capabilities, settings: &Settings) -> CapabilityReport {
+    report_with_binds(caps, settings, None)
+}
+
+/// `report`, given what `hypr_binds::query` found in the user's Hyprland binds (None: not asked or not Hyprland).
+pub fn report_with_binds(caps: &Capabilities, settings: &Settings, hold: Option<HoldBinds>) -> CapabilityReport {
     let rows = vec![
-        hotkey_row(caps, settings),
+        hotkey_row(caps, settings, hold),
         paste_row(caps),
         clipboard_row(caps),
         overlay_row(caps, settings),
@@ -41,7 +47,7 @@ fn compositor(caps: &Capabilities) -> Option<&Compositor> {
     }
 }
 
-fn hotkey_row(caps: &Capabilities, settings: &Settings) -> CheckRow {
+fn hotkey_row(caps: &Capabilities, settings: &Settings, hold: Option<HoldBinds>) -> CheckRow {
     let chord = settings.hotkeys.hold.clone().unwrap_or_else(|| Chord(vec![Key::F(9)]));
     let method = match settings.hotkeys.method {
         MethodPref::Force(m) if !caps.hotkey.contains(&m) => {
@@ -74,6 +80,24 @@ fn hotkey_row(caps: &Capabilities, settings: &Settings) -> CheckRow {
                 "Hold-to-talk unavailable on GNOME with {chord}; using tap to start/stop (use a single key like F9 for hold)"
             ),
             None,
+        ),
+        HotkeyMethod::Portal if comp == Some(&Compositor::Hyprland) && hold.is_some_and(|h| h.press && h.release) => (
+            CheckState::Ok,
+            if modifier_only {
+                format!(
+                    "Bound in your Hyprland config. {chord} is modifier-only, and Hyprland can drop its release, so \
+                     it may act like a toggle: a chord with a normal key (like Ctrl+Space) holds reliably"
+                )
+            } else {
+                "Bound in your Hyprland config".into()
+            },
+            None,
+        ),
+        HotkeyMethod::Portal if comp == Some(&Compositor::Hyprland) && hold.is_some_and(|h| h.press) => (
+            CheckState::Degraded,
+            "Bound in your Hyprland config without the release line, so holding acts like a toggle: add both lines"
+                .into(),
+            Some(bind_snippet(caps, &chord)),
         ),
         HotkeyMethod::Portal if comp == Some(&Compositor::Hyprland) => (
             CheckState::Degraded,
@@ -111,9 +135,6 @@ fn missing_hotkey_fix(caps: &Capabilities) -> Option<Fix> {
 fn accessibility_fix() -> Fix {
     Fix::OpenSettings { label: "Allow VoiceFlow under Accessibility".into(), pane: "Privacy_Accessibility".into() }
 }
-
-/// The GlobalShortcuts id VoiceFlow registers for the hold key (app id + action id).
-const HOLD_SHORTCUT: &str = "io.github.infiniv.VoiceFlow:hold";
 
 /// Compositor config lines that drive `voiceflow ptt`: hold where the compositor reports release, toggle elsewhere.
 fn bind_snippet(caps: &Capabilities, chord: &Chord) -> Fix {
