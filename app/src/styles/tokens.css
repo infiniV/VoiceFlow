@@ -14,6 +14,22 @@
   --alert: #a02519;
   --select: #bcd6ff;
 
+  /* The pill is a piece of night on every desktop, so these have no dark version. scripts/pill-check.mjs measures the
+     ink on the drawn pill, glow included. */
+  --pill-top: #0b0a24;
+  --pill-low: #17143f;
+  --pill-ink: #eef5f7;
+  --pill-edge: #ffffff2e;
+  --pill-key: #ffffff8c;
+  --pill-line: #a9b6ff;
+  --pill-line-dim: #a9b6ff40;
+  --pill-tip: #7c8bffcc;
+  --pill-sent: #35e6b4;
+  --pill-sent-dim: #35c6e659;
+  --pill-warn: #ff8a70e0;
+  --pill-warn-dim: #ff8a7040;
+  --pill-shadow: 0 1px 2px #0005, 0 6px 18px #0004;
+
   --sky: linear-gradient(var(--sky-top), var(--sky-mid) 50%, var(--sky-low));
   --font: "Jost", "Futura", system-ui, sans-serif;
   --code: ui-monospace, "DejaVu Sans Mono", monospace;

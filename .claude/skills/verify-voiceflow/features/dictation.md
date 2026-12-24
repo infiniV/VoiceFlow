@@ -36,6 +36,8 @@ Preconditions:
 - **Crash.** Start a take, wait 8 s, `kill -9` the `app=` PID in `$VF_AGENT_DATA/e2e/pids`, then `scripts/vf-agent stop` and `scripts/vf-agent start $VF_AGENT_DATA`. `scripts/vf-agent wait TakeEvent --contains Restart --since <mark before the start> --timeout 90` prints a line, and the row has the text of those 8 s.
 - **Proof.** Run `scripts/vf-agent collect $EV`. The directory holds the events, the sink, the history JSON and `app.log` with `dictation 1 saved: audio_ms=… t_paste_ms=…`.
 
+- **Pill.** `call pill_state` during a take answers `{"Recording":{"elapsed_ms":…}}`. After it, `grep PillEvent $VF_AGENT_DATA/e2e/events.jsonl` shows `Recording`, `Writing`, `Sent`, `Hidden`. Its pictures: `scripts/pill-check.mjs --shots <dir>`.
+
 ## Gotchas
 
 - Take the mark before `ptt start`; `wait` without `--since` matches the previous session's `Idle`.

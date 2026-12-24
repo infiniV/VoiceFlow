@@ -78,6 +78,7 @@ pub async fn dispatch(app: AppHandle, command: &str, args: &Value) -> Result<Val
         "dictation_start" => ok(commands::dictation_start(a).await),
         "dictation_stop" => ok(commands::dictation_stop(a).await),
         "dictation_cancel" => ok(commands::dictation_cancel(a).await),
+        "pill_state" => ok(commands::pill_state(a).await),
         "paste_last" => ok(commands::paste_last(a).await),
         "list_devices" => ok(commands::list_devices().await),
         "list_models" => ok(commands::list_models(a).await),

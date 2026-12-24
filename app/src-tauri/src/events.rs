@@ -13,6 +13,13 @@ pub struct LevelEvent {
     pub rms: f32,
 }
 
+/// What the pill shows, whenever that changes. `still`: the user asked for reduced motion.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type, tauri_specta::Event)]
+pub struct PillEvent {
+    pub pill: crate::pill::Pill,
+    pub still: bool,
+}
+
 /// One per finished VAD segment.
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type, tauri_specta::Event)]
 pub struct PartialEvent {

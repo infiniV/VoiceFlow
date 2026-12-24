@@ -1,5 +1,5 @@
 use crate::core::{self, ActiveMeeting, Core, lock, now_iso};
-use crate::events::{LearnedEvent, LevelEvent, ModelEvent};
+use crate::events::{LearnedEvent, LevelEvent, ModelEvent, PillEvent};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -143,11 +143,18 @@ pub async fn dictation_cancel(app: AppHandle) -> Res<()> {
     Ok(())
 }
 
+/// What the pill shows now. The overlay page asks when it loads, because it has missed every event before that.
+#[tauri::command]
+pub async fn pill_state(app: AppHandle) -> Res<PillEvent> {
+    Ok(crate::pill::now(&core::get(&app)))
+}
+
 pub async fn paste_last_impl(core: &Core) -> Res<()> {
     let last = core.store.last_dictation()?.ok_or_else(|| not_found("last dictation"))?;
     let text = last.fin.unwrap_or(last.pasted);
     let app = core::focused_app();
-    core.output.deliver(&text, app.as_ref(), &core.settings().output).await?;
+    let delivery = core.output.deliver(&text, app.as_ref(), &core.settings().output).await?;
+    crate::pill::pasted_again(core, &delivery, app.as_ref());
     Ok(())
 }
 

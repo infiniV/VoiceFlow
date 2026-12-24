@@ -69,6 +69,12 @@ export function chordLabel(chord: Chord | null | undefined): string {
   return chord && chord.length ? chord.map(keyLabel).join("+") : "Not set";
 }
 
+/** Loudness (RMS) as 0 to 1, for a level bar. */
+export function levelToAmp(rms: number | null): number {
+  if (rms == null || !Number.isFinite(rms) || rms <= 0) return 0;
+  return Math.min(1, Math.sqrt(rms) * 1.6);
+}
+
 export function percent(done: number, total: number): number {
   return total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
 }

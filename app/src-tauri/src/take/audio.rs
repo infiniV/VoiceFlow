@@ -109,6 +109,7 @@ pub fn record(
                         core.send(Event::JournalFailed(s, format!("{e:#}")));
                     }
                     let voice = lock(&heard).feed(&chunk.samples);
+                    crate::pill::heard(&core, s, voice);
                     if voice && voice_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
                         voice_at = Some(Instant::now());
                         core.send(Event::Voice(s));

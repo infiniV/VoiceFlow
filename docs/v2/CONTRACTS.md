@@ -320,7 +320,7 @@ The shapes named here but not in §3 (`Paths`, `ModelRow`, `HistoryQuery`, `Page
 |---|---|
 | settings | `get_settings`, `set_settings(Settings) -> Settings` (validated, normalized) |
 | system | `get_capabilities -> CapabilityReport`, `get_paths -> Paths`, `reset_all(confirm: String)` |
-| dictation | `dictation_start`, `dictation_stop`, `dictation_cancel`, `paste_last` |
+| dictation | `dictation_start`, `dictation_stop`, `dictation_cancel`, `pill_state -> PillEvent`, `paste_last` |
 | audio | `list_devices -> Vec<DeviceInfo>`, `mic_test(on: bool)` |
 | models | `list_models -> Vec<ModelRow>`, `download_model(id)`, `cancel_download(id)`, `delete_model(id)`, `select_model(id)`, `import_model_file(path)` |
 | history | `history_list(HistoryQuery) -> Page<DictationRecord>`, `history_edit(id, fin) -> Vec<Suggestion>`, `history_delete(id)`, `history_audio(id) -> Option<PathBuf>`, `history_retranscribe(id, model: Option<ModelId>) -> String` (saved only when the take has no text), `stats -> Stats`, `learning_metrics -> LearningMetrics` |
@@ -335,6 +335,7 @@ Events (typed `tauri_specta::Event`):
 |---|---|---|
 | `PhaseEvent` | `Phase` | on change |
 | `LevelEvent` | `{ rms: f32 }` | ≤ 30 Hz, only while recording |
+| `PillEvent` | `{ pill: Pill, still: bool }` (`app/src-tauri/src/pill.rs`) | on change; a page that loads asks `pill_state` |
 | `PartialEvent` | `{ s: SessionId, text: String }` | per finished VAD segment |
 | `DeliveredEvent` | `{ text: String, delivery: Delivery }` | per dictation |
 | `TakeEvent` | `{ id: Option<DictationId>, outcome: Outcome, notice: Option<String> }` | per take, once its row is written |
