@@ -29,7 +29,14 @@ export const commands = {
 	v1Waiting: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("v1_waiting", undefined, options),
 	/** Copies the history of VoiceFlow 1, only when the user asks. Nothing in its folder changes. */
 	importV1: (options?: InvokeOptions) => __TAURI_INVOKE<V1Import>("import_v1", undefined, options),
-	resetAll: (confirm: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("reset_all", { confirm }, options),
+	/** Erases everything VoiceFlow keeps, the speech models only with `models`. `busy` while something is recorded. */
+	resetAll: (confirm: string, models: boolean, options?: InvokeOptions) => __TAURI_INVOKE<Erased>("reset_all", { confirm, models }, options),
+	/** The whole problem report, for the user to read. Nothing the user said is in it. */
+	reportText: (options?: InvokeOptions) => __TAURI_INVOKE<string>("report_text", undefined, options),
+	/** Writes the report the user was shown last to a file of their choice. */
+	reportSave: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("report_save", { path }, options),
+	/** Did VoiceFlow crash the last time it ran? */
+	crashedBefore: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("crashed_before", undefined, options),
 	dictationStart: (options?: InvokeOptions) => __TAURI_INVOKE<null>("dictation_start", undefined, options),
 	dictationStop: (options?: InvokeOptions) => __TAURI_INVOKE<null>("dictation_stop", undefined, options),
 	dictationCancel: (options?: InvokeOptions) => __TAURI_INVOKE<null>("dictation_cancel", undefined, options),
@@ -397,6 +404,7 @@ export type DictationRecord_Deserialize = {
 	has_audio?: boolean,
 	/**  Where the speaker paused, for paragraphs. Empty for rows from before schema 4. */
 	pauses?: Pause[],
+	sent_to?: SentTo,
 };
 
 export type DictationRecord_Serialize = {
@@ -428,6 +436,7 @@ export type DictationRecord_Serialize = {
 	has_audio: boolean,
 	/**  Where the speaker paused, for paragraphs. Empty for rows from before schema 4. */
 	pauses: Pause[],
+	sent_to: SentTo,
 };
 
 export type DictionaryEntry = DictionaryEntry_Serialize | DictionaryEntry_Deserialize;
@@ -487,6 +496,11 @@ export type EntrySource = "Manual" | "HistoryEdit" | "FixLast" | "Import";
 
 export type EntryStatus = "Candidate" | "Active" | "Rejected";
 
+export type Erased = {
+	/**  What is still there and why, one sentence each. Empty: everything is gone. */
+	left: string[],
+};
+
 export type ExportFormat = "Txt" | "Md" | "Srt" | "Json";
 
 export type Fix = ({ Snippet: {
@@ -514,12 +528,16 @@ export type General_Deserialize = {
 	onboarding_done?: boolean,
 	launch_at_login?: boolean,
 	learning?: boolean,
+	/**  VoiceFlow uses no network at all. Everything that needs it says so. */
+	offline?: boolean,
 };
 
 export type General_Serialize = {
 	onboarding_done: boolean,
 	launch_at_login: boolean,
 	learning: boolean,
+	/**  VoiceFlow uses no network at all. Everything that needs it says so. */
+	offline: boolean,
 };
 
 export type History = History_Serialize | History_Deserialize;
@@ -1071,6 +1089,18 @@ export type Recording_Serialize = {
 
 export type Retention = "Days7" | "Days30" | "Days90" | "Forever";
 
+/**
+ *  Where the text of a take went, besides the app the user spoke to. It is stored before the request goes out, so it is
+ *  true also when no answer came or VoiceFlow closed meanwhile. The audio never goes anywhere.
+ */
+export type SentTo = 
+/**  Nobody wrote it down: a row from before schema 6. */
+"Unknown" | 
+/**  It stayed on this computer. */
+"Nobody" | 
+/**  The service's name, as in Settings. */
+{ Service: string };
+
 export type Session = Session_Serialize | Session_Deserialize;
 
 export type SessionId = number;
@@ -1278,7 +1308,10 @@ export type MockCommandHandlers = {
     notices: () => string[] | Promise<string[]>,
     v1Waiting: () => boolean | Promise<boolean>,
     importV1: () => V1Import | Promise<V1Import>,
-    resetAll: (args: { confirm: string }) => null | Promise<null>,
+    resetAll: (args: { confirm: string; models: boolean }) => Erased | Promise<Erased>,
+    reportText: () => string | Promise<string>,
+    reportSave: (args: { path: string }) => null | Promise<null>,
+    crashedBefore: () => boolean | Promise<boolean>,
     dictationStart: () => null | Promise<null>,
     dictationStop: () => null | Promise<null>,
     dictationCancel: () => null | Promise<null>,
@@ -1424,6 +1457,9 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): MockC
             case "v1_waiting": calls.push({ command: "v1Waiting", args }); return mockCommandHandler(mockHandlers.v1Waiting, "v1_waiting", args);
             case "import_v1": calls.push({ command: "importV1", args }); return mockCommandHandler(mockHandlers.importV1, "import_v1", args);
             case "reset_all": calls.push({ command: "resetAll", args }); return mockCommandHandler(mockHandlers.resetAll, "reset_all", args);
+            case "report_text": calls.push({ command: "reportText", args }); return mockCommandHandler(mockHandlers.reportText, "report_text", args);
+            case "report_save": calls.push({ command: "reportSave", args }); return mockCommandHandler(mockHandlers.reportSave, "report_save", args);
+            case "crashed_before": calls.push({ command: "crashedBefore", args }); return mockCommandHandler(mockHandlers.crashedBefore, "crashed_before", args);
             case "dictation_start": calls.push({ command: "dictationStart", args }); return mockCommandHandler(mockHandlers.dictationStart, "dictation_start", args);
             case "dictation_stop": calls.push({ command: "dictationStop", args }); return mockCommandHandler(mockHandlers.dictationStop, "dictation_stop", args);
             case "dictation_cancel": calls.push({ command: "dictationCancel", args }); return mockCommandHandler(mockHandlers.dictationCancel, "dictation_cancel", args);

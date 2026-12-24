@@ -2,7 +2,7 @@ import { useState } from "react";
 import { commands } from "@/lib/bindings";
 import { dayLabel, plural, timeOfDay, words } from "@/lib/format";
 import type { Playing } from "@/dashboard/player";
-import { excerpt, isLong, isRunning, marks, mmss, paragraphs, recordingNote, textOf, whatHappened, wordDiff } from "@/dashboard/takes";
+import { excerpt, isLong, isRunning, marks, mmss, paragraphs, recordingNote, textOf, whatHappened, whereItWent, wordDiff } from "@/dashboard/takes";
 import type { Take } from "@/dashboard/takes";
 import { Action, Button, Select, TextArea } from "@/dashboard/components/ui";
 import { useLoad } from "@/dashboard/hooks";
@@ -44,6 +44,7 @@ export function TakeView({ take, lead = false, query = "", draft, saving, playin
   const has = text.trim() !== "";
   const happened = whatHappened(take);
   const running = isRunning(take);
+  const went = running ? null : whereItWent(take);
   const count = words(text);
   const about = [take.app, mmss(take.audio_ms), lead && has && plural(count, "word"), take.fin != null && "fixed", take.saved && "starred"].filter(Boolean).join(", ");
 
@@ -107,6 +108,7 @@ export function TakeView({ take, lead = false, query = "", draft, saving, playin
             {take.app ? ", in " : ", "}
             {about}
           </p>
+          {went && <p className="small soft">{went}.</p>}
           {why}
         </div>
         {editor || (has && said)}
@@ -159,6 +161,7 @@ export function TakeView({ take, lead = false, query = "", draft, saving, playin
                 )}
                 {again}
                 {quiet}
+                {went && <span className="small soft">{went}</span>}
               </span>
             )}
           </div>

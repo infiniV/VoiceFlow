@@ -217,7 +217,7 @@ impl MicSource {
         let named = device.and_then(|k| {
             let found = find(&host, &k.0, |d| d.supports_input());
             if found.is_none() {
-                log::warn!("mic {k:?} not found, using the default input");
+                log::warn!("the chosen mic is not there, using the default input");
             }
             found
         });
@@ -243,7 +243,7 @@ impl MicSource {
         let config = dev.default_input_config()?;
         let mut mic = MicSource::with_router(info, config.sample_rate(), config.channels())?;
         mic._stream = Some(build_stream(dev, &config, mic.router.clone())?);
-        log::info!("mic open: {} ({:?} on {})", mic.info.name, config, host.id().name());
+        log::info!("mic open: {:?} on {}", config, host.id().name());
         Ok(mic)
     }
 
@@ -337,7 +337,7 @@ impl LoopbackSource {
         let (dev, config, requested) = loopback_device(&host, device)?;
         let (levels, _) = broadcast::channel(1);
         let info = describe(&dev, DeviceKind::Loopback, requested);
-        log::info!("loopback open: {} ({:?} on {})", info.name, config, host.id().name());
+        log::info!("loopback open: {:?} on {}", config, host.id().name());
         let router = Arc::new(Mutex::new(Router::new(0, config.sample_rate(), config.channels(), levels)?));
         Ok(LoopbackSource { info, device: dev, config, router, stream: None })
     }

@@ -10,6 +10,7 @@ rust-version = "1.88"
 
 [workspace.dependencies]
 vf-core = { path = "crates/vf-core" }
+vf-net = { path = "crates/vf-net" }
 anyhow = "1"
 async-trait = "0.1.92"
 serde = { version = "1", features = ["derive"] }

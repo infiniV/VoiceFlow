@@ -13,6 +13,7 @@ import { Try } from "@/dashboard/routes/onboarding/Try";
 import { forgetStep, saveStep, savedStep } from "@/dashboard/routes/onboarding/step";
 import type { Step } from "@/dashboard/routes/onboarding/step";
 import { useSettings } from "@/dashboard/settings";
+import { useV1 } from "@/dashboard/v1";
 
 export function OnboardingPage() {
   const { settings } = useSettings();
@@ -85,7 +86,7 @@ function Setup({ settings, dir }: { settings: Settings_Serialize; dir: string })
         )}
       </main>
       <Light scene="onboarding" className={`light fill ${["", "voice", ""][step]}`} />
-      <DownloadBar download={download} />
+      <DownloadBar download={download} goOnline={() => save({ general: { offline: false } })} />
     </div>
   );
 }
@@ -112,6 +113,30 @@ function Welcome({ download: { model }, onNext }: { download: Download; onNext: 
           </span>
         )}
       </div>
+      <OlderHistory />
     </>
+  );
+}
+
+/** Offers what the older VoiceFlow wrote. Nothing is copied without the press. */
+function OlderHistory() {
+  const v1 = useV1();
+  const [answer, setAnswer] = useState<{ ok: boolean; says: string } | null>(null);
+  if (!v1.waiting && !answer) return null;
+  return (
+    <div className="acts small">
+      {answer ? (
+        <p role={answer.ok ? "status" : "alert"} className={answer.ok ? undefined : "alert"}>
+          {answer.says}
+        </p>
+      ) : (
+        <p>The older VoiceFlow left dictations on this computer.</p>
+      )}
+      {v1.waiting && (
+        <Button disabled={v1.copying} onClick={() => void v1.copy().then(setAnswer)}>
+          {v1.copying ? "Copying…" : "Copy them here"}
+        </Button>
+      )}
+    </div>
   );
 }

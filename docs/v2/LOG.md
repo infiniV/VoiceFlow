@@ -299,3 +299,17 @@ Notes on U15:
 - U3's second decode is gone. None of 288 whispered takes needed it. M1's 160 plain windows and 16 long recordings were no longer on the machine and were not repeated.
 - The scripted tests landed together with the change, not before it.
 - A long file is held in memory as samples, about 142 MB for 37 minutes.
+
+| Unit | Commit | Verdict | Evidence |
+|---|---|---|---|
+| U18 privacy and reports | merge: v2n-u18-privacy | VERIFIED headless; the run without a network VERIFIED with a stand-in that blocks internet sockets; a real network namespace, the real key store, real GNOME and KDE and a crash on a real desktop NOT VERIFIED (`LAPTOP-CHECKS.md`) | Stay offline: 0 connections at a test server and 0 internet addresses in strace, and both count when the switch is off. Moved during a take: one Delivered result each time. A marker word that was dictated, stored, sent back in a service's error and put in a panic is in no log, crash file or report. Erase during a running transcript leaves no file and no word, and a linked file outside survives. `scripts/check.sh` exit 0, `scripts/agent-e2e.sh` 187 PASS, 68 setup pictures. The merge has the same tree. |
+
+Notes on U18:
+- Stay offline also stops services on this computer, such as Ollama, because they could pass the text on.
+- Every take says where its text went. Takes from before this version claim nothing.
+- Erase goes by the names this app gives its files. It refuses during a take or a meeting recording, keeps the speech models unless asked, and names what it could not remove. The lead read this code before the merge.
+- GNOME and KDE may keep their own record of the permission to paste. Erase removes only ours.
+- A crash could leave `<id>.pieces-new` with transcript text after its meeting was deleted. Fixed.
+- The app never reads window titles, so the marker word was not tried in one.
+- Two checks have no clean proof that they fail without the change: `switched_off_while_recording`, and the steps that failed only because an earlier one did.
+- Setup now offers the copy from the older VoiceFlow (U6) and explains a key the desktop can't be asked for first (U12).

@@ -3,7 +3,7 @@ use rusqlite::Connection;
 use std::path::Path;
 use vf_core::Result;
 
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5];
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6];
 
 pub const VERSION: i64 = MIGRATIONS.len() as i64;
 
@@ -92,6 +92,10 @@ FROM dictionary
 WHERE kind = '"Snippet"' AND trim(coalesce(expansion, ''), char(9, 10, 13, 32)) <> '' AND trim(term) <> ''
   AND NOT EXISTS (SELECT 1 FROM rules r WHERE r.entry_id = dictionary.id AND lower(r.pattern) = lower(trim(term)));
 "#;
+
+/// `sent_to` is a `vf_core::SentTo`, NULL for older rows: nobody wrote it down then, and a guess would be a false
+/// promise.
+const V6: &str = "ALTER TABLE dictations ADD COLUMN sent_to TEXT;";
 
 pub fn version(conn: &Connection) -> Result<i64> {
     Ok(conn.query_row("PRAGMA user_version", [], |r| r.get(0))?)
@@ -251,22 +255,25 @@ INSERT INTO recording_segments (recording_id, start_ms, end_ms, speaker, text) V
 "#,
                 )
                 .unwrap();
-                if from == 4 {
+                if from >= 4 {
                     c.execute("UPDATE dictations SET pauses = '[{\"word\":1,\"at_ms\":500}]' WHERE id = 1", [])
                         .unwrap();
                 }
             }
             let store = crate::Store::open(&path).unwrap();
             let v: i64 = store.db().query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-            assert_eq!((v, VERSION), (5, 5), "from {from}");
+            assert_eq!((v, VERSION), (6, 6), "from {from}");
             let takes = store.list_dictations(&vf_core::HistoryQuery::default()).unwrap().items;
             assert_eq!(takes.iter().map(|d| d.pasted.as_str()).collect::<Vec<_>>(), ["yo", "hi"], "from {from}");
-            assert_eq!(takes[1].pauses.len(), usize::from(from == 4), "from {from}");
+            assert_eq!(takes[1].pauses.len(), usize::from(from >= 4), "from {from}");
+            assert!(takes.iter().all(|d| d.sent_to == vf_core::SentTo::Unknown), "from {from}");
             let terms: Vec<String> = store.dictionary().unwrap().into_iter().map(|e| e.term).collect();
             assert_eq!(terms, ["Tauri", "sig"], "from {from}");
             let mut patterns: Vec<String> = store.rules().unwrap().into_iter().map(|r| r.pattern).collect();
             patterns.sort();
-            assert_eq!(patterns, ["sig", "tory"], "from {from}");
+            // Schema 5 gave every snippet its rule. A database that is there already has them from the app, not from here.
+            let want: &[&str] = if from < 5 { &["sig", "tory"] } else { &["tory"] };
+            assert_eq!(patterns, want, "from {from}");
             let meetings = store.recordings().unwrap();
             assert_eq!(meetings.len(), 1, "from {from}");
             assert_eq!(store.segments(meetings[0].id).unwrap().len(), 1, "from {from}");

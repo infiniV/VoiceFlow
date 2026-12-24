@@ -62,9 +62,9 @@ pub struct Core {
     pub paths: Paths,
     pub store: Arc<Store>,
     /// The user's history could not be opened, and `store` holds this run's only.
-    pub stand_in: bool,
+    pub stand_in: AtomicBool,
     /// What this start has to tell the user, one sentence each.
-    pub notices: Vec<String>,
+    pub notices: Mutex<Vec<String>>,
     settings: RwLock<Settings>,
     /// As found at the start. `caps_now` has what can change since.
     pub caps: Capabilities,
@@ -102,8 +102,14 @@ impl Core {
 
     pub fn put_settings(&self, s: Settings) -> anyhow::Result<()> {
         self.store.save_settings(&s)?;
-        *self.settings.write().unwrap_or_else(|e| e.into_inner()) = s;
+        self.use_settings(s);
         Ok(())
+    }
+
+    /// Goes on with `s` without saving it.
+    pub fn use_settings(&self, s: Settings) {
+        vf_net::set_offline(s.general.offline);
+        *self.settings.write().unwrap_or_else(|e| e.into_inner()) = s;
     }
 
     pub fn send(&self, msg: impl Into<Msg>) {
@@ -222,15 +228,19 @@ impl Core {
     }
 }
 
-pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
-    let profile = Profile::current();
-    let paths = profile.paths();
-    let (store, trouble) = vf_store::open_for_app(&paths.db)?;
+pub fn make_folders(paths: &Paths) {
     for d in [&paths.models, &paths.recordings, &paths.audio, &paths.takes, &paths.exports, &paths.logs] {
         if let Err(e) = std::fs::create_dir_all(d) {
             log::error!("creating {}: {e}", d.display());
         }
     }
+}
+
+pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
+    let profile = Profile::current();
+    let paths = profile.paths();
+    let (store, trouble) = vf_store::open_for_app(&paths.db)?;
+    make_folders(&paths);
     #[cfg(feature = "e2e")]
     vf_llm::secrets::install(Arc::new(vf_llm::secrets::FileStore::new(paths.data_dir.join("secrets.json"))));
 
@@ -243,6 +253,8 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
         log::error!("no settings, using defaults: {e:#}");
         (Settings::default(), vec![String::new()])
     });
+    // Before anything can want the network.
+    vf_net::set_offline(settings.general.offline);
     let notices = crate::notices::at_start(profile, &store, trouble.as_ref(), &lost);
     for n in &notices {
         log::warn!("notice: {n}");
@@ -270,8 +282,8 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
         app: app.clone(),
         paths,
         store,
-        stand_in,
-        notices,
+        stand_in: AtomicBool::new(stand_in),
+        notices: Mutex::new(notices),
         settings: RwLock::new(settings.clone()),
         caps,
         stt,
@@ -380,7 +392,7 @@ fn output_for(caps: &Capabilities, permission: Arc<PastePermission>) -> vf_outpu
 /// The history of VoiceFlow 1 that can still be copied.
 pub fn v1_waiting(core: &Core) -> Option<PathBuf> {
     let v1 = Profile::current().v1_db().filter(|p| p.is_file())?;
-    (!core.stand_in && core.store.imported_v1().is_ok_and(|done| !done)).then_some(v1)
+    (!core.stand_in.load(Ordering::Acquire) && core.store.imported_v1().is_ok_and(|done| !done)).then_some(v1)
 }
 
 /// Copies VoiceFlow 1's history, meetings and keys. Its folder is only read.

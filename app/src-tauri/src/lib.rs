@@ -5,13 +5,17 @@
 pub mod cli;
 pub mod commands;
 pub mod core;
+pub mod crash;
 #[cfg(feature = "e2e")]
 pub mod e2e;
 pub mod events;
 mod idle;
+mod logs;
 mod meetings;
 pub mod notices;
 pub mod pill;
+mod report;
+pub mod reset;
 mod take;
 pub mod transcribe_cli;
 mod tray;
@@ -36,6 +40,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             v1_waiting,
             import_v1,
             reset_all,
+            report_text,
+            report_save,
+            crashed_before,
             dictation_start,
             dictation_stop,
             dictation_cancel,
@@ -107,14 +114,14 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
 fn on_forwarded(app: &tauri::AppHandle, argv: Vec<String>) {
     match cli::parse_forwarded(&argv) {
         Ok(cli) => handle_cli(app, cli),
-        Err(e) => log::warn!("bad forwarded argv {argv:?}: {e}"),
+        Err(_) => log::warn!("another start asked for something this build does not know"),
     }
 }
 
 fn handle_cli(app: &tauri::AppHandle, cli: Cli) {
     use vf_core::Event;
     let Some(core) = app.try_state::<std::sync::Arc<core::Core>>().map(|s| s.inner().clone()) else {
-        log::warn!("command before startup finished: {cli:?}");
+        log::warn!("a command came before the start was finished");
         return;
     };
     match cli {
@@ -151,18 +158,6 @@ fn single_instance() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri_plugin_single_instance::Builder::new().callback(|app, argv, _cwd| on_forwarded(app, argv)).build()
 }
 
-/// The log plugin stops the whole app when it can't write its file.
-fn log_folder(path: &std::path::Path) -> Option<tauri_plugin_log::Target> {
-    let file = path.join("voiceflow.log");
-    std::fs::create_dir_all(path)
-        .and_then(|()| std::fs::OpenOptions::new().append(true).create(true).open(file))
-        .ok()?;
-    Some(tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Folder {
-        path: path.into(),
-        file_name: Some("voiceflow".into()),
-    }))
-}
-
 /// The pages may play audio from these folders only.
 fn allow_audio(app: &tauri::App, paths: &vf_core::Paths) {
     let mut dirs = vec![paths.recordings.clone(), paths.audio.clone(), paths.takes.clone()];
@@ -180,8 +175,6 @@ fn allow_audio(app: &tauri::App, paths: &vf_core::Paths) {
 pub fn run(cli: Cli) {
     let specta = specta_builder();
     let profile = vf_core::Profile::current();
-    let mut logs = vec![tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Stdout)];
-    logs.extend(log_folder(&profile.paths().logs));
     let mut context = tauri::generate_context!();
     context.config_mut().identifier = profile.app_id.clone();
     let mut builder = tauri::Builder::default();
@@ -197,16 +190,7 @@ pub fn run(cli: Cli) {
     #[allow(clippy::expect_used, reason = "nothing runs without the Tauri app; failing to build it is fatal")]
     let app = builder
         .plugin(single_instance())
-        .plugin(
-            tauri_plugin_log::Builder::new()
-                .level(log::LevelFilter::Info)
-                .level_for(
-                    "voiceflow_lib",
-                    std::env::var("VOICEFLOW_LOG").ok().and_then(|v| v.parse().ok()).unwrap_or(log::LevelFilter::Info),
-                )
-                .targets(logs)
-                .build(),
-        )
+        .plugin(logs::plugin(&profile.paths().logs))
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(specta.invoke_handler())
         .setup(move |app| {
@@ -215,6 +199,7 @@ pub fn run(cli: Cli) {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             specta.mount_events(app)?;
             log::info!("{} in {}, {}", profile.name, profile.data_dir.display(), vf_core::channel_mark());
+            crash::at_start(&profile.paths().logs);
             allow_audio(app, &profile.paths());
             let handle = app.handle().clone();
             #[cfg(feature = "e2e")]
@@ -236,7 +221,7 @@ pub fn run(cli: Cli) {
             log::info!("tray-ready t_ms={} pid={}", core::since_start_ms(), std::process::id());
             if cli != Cli::Gui {
                 handle_cli(&handle, cli);
-            } else if !core.notices.is_empty()
+            } else if (crash::before() || !core::lock(&core.notices).is_empty())
                 && let Err(e) = windows::open_dashboard(&handle, "")
             {
                 log::error!("open dashboard: {e}");

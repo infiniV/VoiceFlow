@@ -11,6 +11,18 @@ pub fn deafen(decodes: u32) {
     DEAF_DECODES.store(decodes, Ordering::Release);
 }
 
+/// Panics on a thread of its own, with `text` in the message and, a second time, in a slice error.
+pub fn panic(text: String) {
+    let slice = text.clone();
+    for job in [
+        Box::new(move || assert!(text.is_empty(), "could not paste {text}")) as Box<dyn FnOnce() + Send>,
+        Box::new(move || log::info!("{}", slice[..slice.len() + 1].len())),
+    ] {
+        // It ends in a panic, so there is an error to drop.
+        let _ = std::thread::spawn(job).join();
+    }
+}
+
 static HEARD: Mutex<Option<String>> = Mutex::new(None);
 
 /// The next transcript of a running take is `text`, whatever the recording says.

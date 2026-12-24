@@ -13,7 +13,7 @@ import { MeetingDetailPage } from "@/dashboard/routes/meetings/MeetingDetail";
 import { stopped } from "@/dashboard/routes/meetings/news";
 import { SettingsPage } from "@/dashboard/routes/Settings";
 import { NEEDS_MODEL, SpeechModelPage } from "@/dashboard/routes/SpeechModel";
-import { ThisComputerPage } from "@/dashboard/routes/ThisComputer";
+import { CRASHED, ThisComputerPage } from "@/dashboard/routes/ThisComputer";
 import { OnboardingPage } from "@/dashboard/routes/Onboarding";
 import { Light } from "@/dashboard/components/Light";
 
@@ -59,6 +59,8 @@ function Shell() {
   }, [location.pathname]);
   useEffect(() => {
     if (!settings) return;
+    // The report of a crash during setup can be read without finishing setup.
+    if (!settings.general.onboarding_done && location.pathname === "/settings/computer") return;
     if (!settings.general.onboarding_done) {
       navigate("/onboarding", { replace: true });
       return;
@@ -96,24 +98,44 @@ function Shell() {
 
 export function AppRoutes() {
   return (
-    <Routes>
-      <Route path="/onboarding" element={<OnboardingPage />} />
-      <Route element={<Shell />}>
-        <Route index element={<DictationPage />} />
-        <Route path="words" element={<WordsPage />} />
-        <Route path="meetings" element={<MeetingsListPage />} />
-        <Route path="meetings/record" element={<MeetingRecorderPage />} />
-        <Route path="meetings/:id" element={<MeetingDetailPage />} />
-        <Route path="settings" element={<SettingsPage />} />
-        <Route path="settings/model" element={<SpeechModelPage />} />
-        <Route path="settings/computer" element={<ThisComputerPage />} />
-        {Object.entries(moved).map(([from, to]) => (
-          <Route key={from} path={from} element={<Navigate to={to} replace />} />
-        ))}
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Route>
-    </Routes>
+    <>
+      <CrashNotice />
+      <Routes>
+        <Route path="/onboarding" element={<OnboardingPage />} />
+        <Route element={<Shell />}>
+          <Route index element={<DictationPage />} />
+          <Route path="words" element={<WordsPage />} />
+          <Route path="meetings" element={<MeetingsListPage />} />
+          <Route path="meetings/record" element={<MeetingRecorderPage />} />
+          <Route path="meetings/:id" element={<MeetingDetailPage />} />
+          <Route path="settings" element={<SettingsPage />} />
+          <Route path="settings/model" element={<SpeechModelPage />} />
+          <Route path="settings/computer" element={<ThisComputerPage />} />
+          {Object.entries(moved).map(([from, to]) => (
+            <Route key={from} path={from} element={<Navigate to={to} replace />} />
+          ))}
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Route>
+      </Routes>
+    </>
   );
+}
+
+/** After a crash, the next start says so and offers the report. It stays up until it is dismissed. */
+function CrashNotice() {
+  const toast = useToast();
+  const navigate = useNavigate();
+  const { data } = useLoad(() => commands.crashedBefore());
+  const go = useRef(navigate);
+  useEffect(() => {
+    go.current = navigate;
+  });
+  useEffect(() => {
+    if (!data) return;
+    const see = () => void go.current("/settings/computer", { state: CRASHED });
+    toast.push("VoiceFlow stopped by accident the last time. There is a report you can read and save.", { ms: 12 * 3_600_000, action: { label: "See the report", run: see } });
+  }, [data, toast]);
+  return null;
 }
 
 /** What happened to the user's files at this start. It stays up, also over setup, until it is dismissed. */

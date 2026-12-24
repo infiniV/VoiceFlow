@@ -15,7 +15,7 @@ use tauri_specta::Event as _;
 use tokio::sync::mpsc;
 use vf_core::{
     AppId, Cue, Decode, Delivery, DictationRecord, Effect, Empty, Event, Heard, Machine, Outcome, OutputMode, PcmChunk,
-    Phase, SAMPLE_RATE, SessionId, Settings, SttOptions, TalkKey,
+    Phase, SAMPLE_RATE, SentTo, SessionId, Settings, SttOptions, TalkKey,
 };
 use vf_store::NewTake;
 
@@ -438,11 +438,20 @@ impl Actor {
     }
 
     fn polish(&mut self, s: SessionId, text: String) {
-        let Some(take) = self.takes.get(&s) else { return };
+        let Some(take) = self.takes.get_mut(&s) else { return };
         let (core, settings, app) = (self.core.clone(), take.settings.clone(), take.row.app.clone());
+        let provider = match decode::service(&core, &settings) {
+            Ok(p) => p,
+            Err(e) => return core.send(Msg::Polished { s, result: Err(e.into()) }),
+        };
+        // Before the request, so it stays true whatever happens to the take or to VoiceFlow from here on.
+        take.row.sent_to = SentTo::Service(provider.name.clone());
+        if let Some(Err(e)) = take.row.id.map(|id| core.store.set_sent_to(id, &take.row.sent_to)) {
+            log::warn!("saving where a dictation went: {e:#}");
+        }
         let vocabulary = take.opts.vocabulary.clone();
         tauri::async_runtime::spawn(async move {
-            let result = decode::polish(&core, &settings, app.as_ref(), vocabulary, &text).await;
+            let result = decode::polish(&core, &settings, &provider, app.as_ref(), vocabulary, &text).await;
             core.send(Msg::Polished { s, result });
         });
     }
@@ -458,7 +467,10 @@ impl Actor {
                 take.hits.extend(p.hits);
                 Some(p.text)
             }
-            (Err(e), _) => {
+            (Err(e), take) => {
+                if let Some(take) = take.filter(|_| e.is::<decode::NotSent>()) {
+                    take.row.sent_to = SentTo::Nobody;
+                }
                 log::warn!("cleanup failed, delivering the after-rules text: {}", vf_llm::log_reason(&e));
                 None
             }

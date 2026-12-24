@@ -1,0 +1,18 @@
+[package]
+name = "vf-net"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bytes = "1"
+serde.workspace = true
+tokio = { workspace = true, features = ["macros"] }
+reqwest = { version = "0.13.5", features = ["json"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "time", "net", "io-util"] }
+
+[lints]
+workspace = true

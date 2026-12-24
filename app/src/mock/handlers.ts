@@ -21,6 +21,7 @@ import {
   pathsFixture,
   providersFixture,
   recordingsFixture,
+  reportFixture,
   segmentsFixture,
   settingsFixture,
   statsFixture,
@@ -41,6 +42,9 @@ export function learnFromEdit(before: string, after: string, nextId: () => numbe
   return [{ id: nextId(), entry: nextId(), heard, term }];
 }
 
+/** What vf-net says. */
+export const OFFLINE = "“Stay offline” is on in Settings, so VoiceFlow did not use the network.";
+
 export type MockOptions = {
   live?: boolean;
   onboarded?: boolean;
@@ -58,6 +62,8 @@ export type MockOptions = {
   notices?: string[];
   /** VoiceFlow 1's history is still there to copy. */
   v1?: boolean;
+  /** The last run ended in a crash. */
+  crashed?: boolean;
 };
 
 export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandHandlers> {
@@ -84,7 +90,13 @@ export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandH
     void events.modelEvent.emit({ id, status });
   };
 
+  /** Every request of the app goes through one client, which refuses with this. */
+  const online = () => {
+    if (settings.general.offline) throw { code: "offline", message: OFFLINE };
+  };
+
   const startDownload = (id: string) => {
+    online();
     const row = models.find((m) => m.spec.id === id);
     if (!row) throw { code: "not_found", message: `No model ${id}` };
     const total = row.spec.bytes;
@@ -139,11 +151,20 @@ export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandH
       v1 = false;
       return { dictations: 214, meetings: 1 };
     },
-    resetAll: ({ confirm }) => {
+    crashedBefore: () => opts.crashed ?? false,
+    reportText: () => reportFixture(),
+    reportSave: () => null,
+    resetAll: ({ confirm, models: too }) => {
       if (confirm !== "RESET") throw { code: "confirm", message: "Type RESET to confirm" };
       settings = settingsFixture();
       settings.general.onboarding_done = false;
-      return null;
+      history = [];
+      dictionary = [];
+      suggestions = [];
+      recordings = [];
+      providers = providersFixture();
+      if (too) models = models.map((m) => ({ ...m, status: "Missing" }));
+      return { left: [] };
     },
     dictationStart: () => null,
     dictationStop: () => null,
@@ -266,8 +287,14 @@ export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandH
       providers = providers.filter((p) => p.provider.id !== id);
       return null;
     },
-    providerTest: () => 182,
-    providerModels: ({ id }) => (id === "ollama" ? ["qwen3:4b", "llama3.2:3b"] : id === "anthropic" ? ["claude-haiku-5-5"] : ["gpt-5-mini", "gpt-5"]),
+    providerTest: () => {
+      online();
+      return 182;
+    },
+    providerModels: ({ id }) => {
+      online();
+      return id === "ollama" ? ["qwen3:4b", "llama3.2:3b"] : id === "anthropic" ? ["claude-haiku-5-5"] : ["gpt-5-mini", "gpt-5"];
+    },
     meetingSources: () => devicesFixture(),
     meetingStart: ({ mic, loopback }) => {
       const id = nextId();
@@ -365,6 +392,7 @@ export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandH
       return null;
     },
     recordingSummarize: ({ id }) => {
+      online();
       const text = "## Summary\n- The team agreed to ship on the 30th.\n- Release notes are due Monday.";
       recordings = recordings.map((r) => (r.id === id ? { ...r, summary: "Done", summary_text: text } : r));
       void events.jobEvent.emit({ id, kind: "Summarize", state: "Done" });

@@ -156,6 +156,12 @@ impl Output {
         .await?
     }
 
+    /// Gives the permission back, for "Erase everything". The kept token is the caller's to delete, after this: from here
+    /// on nothing puts one back until the user is asked again.
+    pub fn forget(&self) {
+        self.inner.injectors.iter().for_each(|i| i.forget());
+    }
+
     /// Starts what a paste needs time for, while the text is still being made. An error can wait for the paste.
     pub fn get_ready(&self) {
         let inner = self.inner.clone();

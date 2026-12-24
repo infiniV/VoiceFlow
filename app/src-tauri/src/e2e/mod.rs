@@ -78,7 +78,10 @@ pub async fn dispatch(app: AppHandle, command: &str, args: &Value) -> Result<Val
         "notices" => ok(commands::notices(a).await),
         "v1_waiting" => ok(commands::v1_waiting(a).await),
         "import_v1" => ok(commands::import_v1(a).await),
-        "reset_all" => ok(commands::reset_all(a, arg(args, "confirm")?).await),
+        "reset_all" => ok(commands::reset_all(a, arg(args, "confirm")?, arg(args, "models")?).await),
+        "report_text" => ok(commands::report_text(a).await),
+        "report_save" => ok(commands::report_save(arg(args, "path")?).await),
+        "crashed_before" => ok(commands::crashed_before().await),
         "dictation_start" => ok(commands::dictation_start(a).await),
         "dictation_stop" => ok(commands::dictation_stop(a).await),
         "dictation_cancel" => ok(commands::dictation_cancel(a).await),
@@ -108,6 +111,8 @@ pub async fn dispatch(app: AppHandle, command: &str, args: &Value) -> Result<Val
         "suggestions_list" => ok(commands::suggestions_list(a).await),
         "suggestion_answer" => ok(commands::suggestion_answer(a, arg(args, "id")?, arg(args, "yes")?).await),
         "provider_upsert" => ok(commands::provider_upsert(a, arg(args, "provider")?, arg(args, "api_key")?).await),
+        "provider_test" => ok(commands::provider_test(a, arg(args, "id")?).await),
+        "provider_models" => ok(commands::provider_models(a, arg(args, "id")?).await),
         "providers_list" => ok(commands::providers_list(a).await),
         "meeting_sources" => ok(commands::meeting_sources().await),
         "meeting_start" => ok(commands::meeting_start(a, arg(args, "mic")?, arg(args, "loopback")?).await),
@@ -121,6 +126,7 @@ pub async fn dispatch(app: AppHandle, command: &str, args: &Value) -> Result<Val
         }
         "recording_delete" => ok(commands::recording_delete(a, arg(args, "id")?).await),
         "recording_transcribe" => ok(commands::recording_transcribe(a, arg(args, "id")?, arg(args, "model")?).await),
+        "recording_summarize" => ok(commands::recording_summarize(a, arg(args, "id")?).await),
         "recording_cancel_job" => ok(commands::recording_cancel_job(a, arg(args, "id")?).await),
         "recording_export" => ok(commands::recording_export(a, arg(args, "id")?, arg(args, "format")?).await),
         "recording_import" => ok(commands::recording_import(a, arg(args, "path")?).await),
@@ -137,6 +143,10 @@ pub async fn dispatch(app: AppHandle, command: &str, args: &Value) -> Result<Val
         }
         "deafen" => {
             faults::deafen(arg(args, "decodes")?);
+            Ok(Value::Null)
+        }
+        "panic" => {
+            faults::panic(arg(args, "text")?);
             Ok(Value::Null)
         }
         "hear" => {

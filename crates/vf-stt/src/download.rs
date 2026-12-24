@@ -16,7 +16,7 @@ const IMPORT_SUFFIX: &str = ".vfmodel.json";
 /// Resumable, checksummed model downloads into `models_dir`.
 pub struct Downloader {
     dir: PathBuf,
-    http: reqwest::Client,
+    http: vf_net::Client,
     active: Mutex<HashMap<ModelId, (Arc<AtomicBool>, ModelStatus)>>,
 }
 
@@ -28,12 +28,7 @@ enum Attempt {
 
 impl Downloader {
     pub fn new(models_dir: PathBuf) -> Downloader {
-        let http = reqwest::Client::builder()
-            .user_agent(concat!("voiceflow/", env!("CARGO_PKG_VERSION")))
-            .connect_timeout(Duration::from_secs(20))
-            .read_timeout(Duration::from_secs(60))
-            .build()
-            .expect("http client");
+        let http = vf_net::Client::new(Duration::from_secs(20), Some(Duration::from_secs(60)));
         Downloader { dir: models_dir, http, active: Mutex::new(HashMap::new()) }
     }
 
@@ -104,6 +99,8 @@ impl Downloader {
                     break;
                 }
                 Attempt::Cancelled => bail!("download of {} cancelled", spec.id),
+                // The mirror is on the network too.
+                Attempt::Failed(e) if matches!(e.downcast_ref(), Some(vf_net::Error::Offline)) => return Err(e),
                 Attempt::Failed(e) => {
                     log::warn!("download {} from {url} failed: {e:#}", spec.id);
                     errors.push(format!("{url}: {e:#}"));
@@ -141,14 +138,14 @@ impl Downloader {
         }
         let mut req = self.http.get(url);
         if have > 0 {
-            req = req.header(reqwest::header::RANGE, format!("bytes={have}-"));
+            req = req.header("range", &format!("bytes={have}-"));
         }
         let mut resp = match req.send().await {
             Ok(r) => r,
             Err(e) => return Attempt::Failed(e.into()),
         };
         let status = resp.status();
-        let (mut done, append) = match status.as_u16() {
+        let (mut done, append) = match status {
             206 => (have, true),
             200 => (0, false),
             416 if have > 0 => {

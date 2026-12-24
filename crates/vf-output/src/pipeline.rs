@@ -108,6 +108,8 @@ pub(crate) trait Injector: Send + Sync {
     fn ask(&self) -> Result<bool> {
         Ok(true)
     }
+    /// Ends what the user agreed to. An answer still on its way counts for nothing, and is not kept.
+    fn forget(&self) {}
     /// Sends `chord` (never `Auto`) to the focused window. Only the chord's keys, never Enter.
     fn paste(&self, chord: PasteChord) -> Result<()>;
 }
