@@ -58,6 +58,20 @@ fn supervisor() -> Supervisor {
     Supervisor::new(std::env::current_exe().unwrap())
 }
 
+fn kill_hard(pid: u32) -> bool {
+    let pid = pid.to_string();
+    let mut cmd = if cfg!(windows) {
+        let mut c = std::process::Command::new("taskkill");
+        c.args(["/F", "/PID", &pid]);
+        c
+    } else {
+        let mut c = std::process::Command::new("kill");
+        c.args(["-9", &pid]);
+        c
+    };
+    cmd.status().is_ok_and(|s| s.success())
+}
+
 async fn dictate(sup: &Supervisor, s: u64, pcm: Vec<f32>) -> anyhow::Result<String> {
     let s = SessionId(s);
     sup.begin(s, SttOptions::default()).await?;
@@ -76,7 +90,7 @@ async fn restarts_after_the_worker_is_killed() {
     sup.begin(s, SttOptions::default()).await.unwrap();
     sup.push(s, vec![0.0; 8_000]).await.unwrap();
     let pid = sup.worker_pid().await.unwrap();
-    assert!(std::process::Command::new("kill").args(["-9", &pid.to_string()]).status().unwrap().success());
+    assert!(kill_hard(pid), "kill worker {pid}");
     tokio::time::sleep(Duration::from_millis(100)).await;
     sup.push(s, vec![0.0; 8_000]).await.unwrap();
     let r = sup.finish(s).await.unwrap();
