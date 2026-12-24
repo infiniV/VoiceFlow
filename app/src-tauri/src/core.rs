@@ -3,7 +3,7 @@ use anyhow::Context;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
-use std::time::{Instant, SystemTime};
+use std::time::Instant;
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 use tokio::sync::mpsc;
@@ -16,15 +16,15 @@ use vf_meetings::{JobOutput, JobQueue, JobUpdate, Recorder};
 use vf_store::Store;
 use vf_stt::{Downloader, Supervisor};
 
-static STARTED: OnceLock<(Instant, SystemTime)> = OnceLock::new();
+static STARTED: OnceLock<Instant> = OnceLock::new();
 
 /// Marks process start; `main` calls it first so `tray-ready` can report cold start.
 pub fn mark_start() {
-    STARTED.get_or_init(|| (Instant::now(), SystemTime::now()));
+    STARTED.get_or_init(Instant::now);
 }
 
 pub fn since_start_ms() -> u128 {
-    STARTED.get().map(|(i, _)| i.elapsed().as_millis()).unwrap_or(0)
+    STARTED.get().map(|i| i.elapsed().as_millis()).unwrap_or(0)
 }
 
 /// `VOICEFLOW_DATA_DIR`, else the platform data dir + `VoiceFlow` (CONTRACTS §2).
@@ -103,10 +103,6 @@ impl Core {
         self.models().into_iter().find(|m| &m.id == id)
     }
 
-    pub fn model_path(&self, spec: &ModelSpec) -> PathBuf {
-        self.downloader.path(spec)
-    }
-
     /// Loads `id` into `engine` if it is on disk. Returns false when the model is missing.
     pub async fn load_model(&self, engine: &Supervisor, id: &ModelId, compute: ComputePref) -> anyhow::Result<bool> {
         let spec = self.model(id).with_context(|| format!("unknown model {}", id.0))?;
@@ -118,7 +114,7 @@ impl Core {
         if engine.info().is_some_and(|i| &i.model == id) {
             return Ok(true);
         }
-        let path = self.model_path(&spec);
+        let path = self.downloader.path(&spec);
         let info = engine.load(&spec, &path, compute).await?;
         log::info!("stt model loaded: {} on {} in {} ms", info.model.0, info.backend, info.load_ms);
         Ok(true)
