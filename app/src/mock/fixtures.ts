@@ -27,7 +27,7 @@ export function settingsFixture(): Settings_Serialize {
       paste_last: null,
       method: "Auto",
     },
-    audio: { input: null, cues: true },
+    audio: { input: null, cues: true, pause_media: false },
     stt: { model: "parakeet-tdt-0.6b-v3", language: "Auto", compute: "Auto", incremental: true },
     text: {
       fillers: true,

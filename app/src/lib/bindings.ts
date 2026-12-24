@@ -141,11 +141,13 @@ export type Audio = Audio_Serialize | Audio_Deserialize;
 export type Audio_Deserialize = {
 	input?: DeviceKey | null,
 	cues?: boolean,
+	pause_media?: boolean,
 };
 
 export type Audio_Serialize = {
 	input: DeviceKey | null,
 	cues: boolean,
+	pause_media: boolean,
 };
 
 export type Capabilities = Capabilities_Serialize | Capabilities_Deserialize;
