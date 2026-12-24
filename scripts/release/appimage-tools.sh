@@ -8,7 +8,7 @@ cache=${1:?usage: appimage-tools.sh CACHE}
 fetch() { # fetch PATH SHA256 URL
   local f=$cache/$1
   mkdir -p "$(dirname "$f")"
-  if ! echo "$2  $f" | sha256sum -c --quiet - 2>/dev/null; then
+  if ! echo "$2  $f" | sha256sum -c --quiet - >/dev/null 2>&1; then
     curl -fsSL --retry 3 -o "$f" "$3"
     echo "$2  $f" | sha256sum -c --quiet -
   fi

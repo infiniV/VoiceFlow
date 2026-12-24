@@ -73,7 +73,8 @@ class Stubs:
         run("gcc", "-o", out, src, "-Wl,--no-as-needed,--allow-shlib-undefined", *links)
 
 
-LINKS = ["libwebkit2gtk-4.1.so.0", "libgtk-3.so.0", "libgtk-layer-shell.so.0", "libpipewire-0.3.so.0", "libasound.so.2"]
+LINKS = ["libwebkit2gtk-4.1.so.0", "libgtk-3.so.0", "libgtk-layer-shell.so.0", "libpipewire-0.3.so.0", "libasound.so.2",
+         "libdbus-1.so.3"]
 
 
 class Package:
@@ -93,9 +94,9 @@ class Package:
         self.postinst = section.get("postInstallScript")
         # tauri-cli adds these itself (interface/rust.rs, `depends_deb` and `depends_rpm`).
         if kind == "deb":
-            self.depends += ["libwebkit2gtk-4.1-0", "libgtk-3-0"]
+            self.depends += ["libayatana-appindicator3-1", "libwebkit2gtk-4.1-0", "libgtk-3-0"]
         elif kind == "rpm":
-            self.depends += ["libwebkit2gtk-4.1.so.0()(64bit)", "libgtk-3.so.0()(64bit)"]
+            self.depends += ["libayatana-appindicator3.so.1()(64bit)", "libwebkit2gtk-4.1.so.0()(64bit)", "libgtk-3.so.0()(64bit)"]
 
         stubs.program(self.path("usr/bin/voiceflow"), LINKS)
         if kind != "AppImage":
@@ -107,9 +108,11 @@ class Package:
                 "libggml-vulkan.so": ["libggml-base.so.1", "libvulkan.so.1"],
             }.items():
                 stubs.lib(soname, self.path(f"usr/lib/{self.name}/{soname}"), needs)
+            stubs.lib("libgsttauriasset.so", self.path(f"usr/lib/{self.name}/gstreamer-1.0/libgsttauriasset.so"),
+                      ["libgstreamer-1.0.so.0", "libgstbase-1.0.so.0"])
         for dest, src in section.get("files", {}).items():
             out = self.path(dest)
-            if src.startswith("transcribe-libs/") or src.startswith("/usr/lib/"):
+            if src.startswith("transcribe-libs/"):
                 stubs.lib(out.name, out)
             elif src == "third-party-licenses.txt":
                 shutil.copy(third_party, out)
@@ -128,9 +131,11 @@ class Package:
             shutil.copy(TAURI / f"icons/{size}.png", self.path(f"usr/share/icons/hicolor/{size}/apps/voiceflow.png"))
         if kind == "AppImage":
             # linuxdeploy brings these in, each with its Debian copyright file.
-            for soname in ("libwebkit2gtk-4.1.so.0", "libgtk-3.so.0", "libgtk-layer-shell.so.0"):
+            for soname in ("libwebkit2gtk-4.1.so.0", "libgtk-3.so.0", "libgtk-layer-shell.so.0", "libdbus-1.so.3",
+                           "libayatana-appindicator3.so.1"):  # the last one is tauri-cli's own addition
                 stubs.lib(soname, self.path(f"usr/lib/{soname}"))
             self.path("usr/share/doc/libwebkit2gtk-4.1-0/copyright").write_text("LGPL-2.1\n")
+            self.path("usr/bin/xdg-open").write_text("#!/bin/sh\n")  # the bundler adds scripts next to the program
             shutil.copy(TAURI / "icons/128x128.png", self.path("voiceflow.png"))
             self.path("AppRun").write_text("#!/bin/sh\n")
             os.symlink(f"{DESKTOP}/voiceflow.desktop", self.path("voiceflow.desktop"))

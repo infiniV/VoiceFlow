@@ -40,8 +40,8 @@ version=$(scripts/release/preflight.sh | sed -n 's/^version=//p')
 # Libraries that come with a package we declare, or with every system. A new one has to be added here on purpose.
 FROM_GTK="libgdk-3.so.0 libgobject-2.0.so.0 libglib-2.0.so.0 libgio-2.0.so.0 libcairo.so.2 libcairo-gobject.so.2
   libgdk_pixbuf-2.0.so.0 libpango-1.0.so.0 libpangocairo-1.0.so.0 libatk-1.0.so.0"
-FROM_WEBKIT="libjavascriptcoregtk-4.1.so.0 libsoup-3.0.so.0"
-BASE="libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1 ld-linux-x86-64.so.2 libgcc_s.so.1 libstdc++.so.6"
+FROM_WEBKIT="libjavascriptcoregtk-4.1.so.0 libsoup-3.0.so.0 libgstreamer-1.0.so.0 libgstbase-1.0.so.0"
+BASE="libc.so.6 libresolv.so.2 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1 ld-linux-x86-64.so.2 libgcc_s.so.1 libstdc++.so.6"
 # Left to the desktop by AppImages: the loader and the drivers have to match the user's system.
 HOST="$BASE libvulkan.so.1 libwayland-client.so.0 libwayland-egl.so.1 libwayland-cursor.so.0 libGL.so.1 libEGL.so.1
   libGLX.so.0 libGLdispatch.so.0 libOpenGL.so.0 libdrm.so.2 libgbm.so.1 libxcb.so.1 libX11.so.6 libX11-xcb.so.1
@@ -50,13 +50,13 @@ HOST="$BASE libvulkan.so.1 libwayland-client.so.0 libwayland-egl.so.1 libwayland
   libuuid.so.1 libgmp.so.10"
 declare -A DEB=(
   [libgtk-layer-shell.so.0]=libgtk-layer-shell0 [libpipewire-0.3.so.0]=libpipewire-0.3-0 [libasound.so.2]=libasound2
-  [libwebkit2gtk-4.1.so.0]=libwebkit2gtk-4.1-0 [libgtk-3.so.0]=libgtk-3-0
+  [libwebkit2gtk-4.1.so.0]=libwebkit2gtk-4.1-0 [libgtk-3.so.0]=libgtk-3-0 [libdbus-1.so.3]=libdbus-1-3
   [libayatana-appindicator3.so.1]=libayatana-appindicator3-1 [libvulkan.so.1]=libvulkan1
 )
 
 elfs() { find "$1" -type f \( -path '*/bin/*' -o -name '*.so*' \) -print0; }
 needed() { # what the programs and libraries under $1 load and it does not contain; reports "SONAME"
-  elfs "$1" | xargs -0 -r readelf -d 2>/dev/null | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p'
+  elfs "$1" | { xargs -0 -r readelf -d 2>/dev/null || true; } | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p'
   # Opened by name at run time, so it is in no NEEDED entry. Without it the app dies when it makes its tray icon.
   if grep -qa 'libayatana-appindicator3\.so\.1' "$1/usr/bin/voiceflow"; then echo libayatana-appindicator3.so.1; fi
 }
@@ -67,12 +67,13 @@ common() { # common KIND ROOT MAX_MB FILE LIBDIR
   mb=$(($(stat -c %s "$file") / 1000000))
   check "$kind: $mb MB" "$kind: $mb MB > $max" test "$mb" -le "$max"
 
-  glibc=$(elfs "$root" | xargs -0 -r objdump -T 2>/dev/null | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)
+  # objdump also meets scripts in bin/ and exits 1 for those; an empty answer still fails below.
+  glibc=$(elfs "$root" | { xargs -0 -r objdump -T 2>/dev/null || true; } | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)
   check "$kind: needs $glibc" "$kind: needs $glibc, newer than $MAX_GLIBC" \
-    test "$(printf 'GLIBC_%s\n%s\n' "$MAX_GLIBC" "$glibc" | sort -V | tail -1)" = "GLIBC_$MAX_GLIBC"
+    test "$(printf 'GLIBC_%s\n%s\n' "$MAX_GLIBC" "${glibc:-GLIBC_unknown}" | sort -V | tail -1)" = "GLIBC_$MAX_GLIBC"
 
-  # The browser engine's own files are not ours to check, but everything else has to be where packages belong.
-  local allowed='^/usr/(bin/voiceflow|lib/voiceflow/lib[^/]+\.so[.0-9]*|share/applications/[^/]+\.desktop|share/icons/hicolor/[^/]+/apps/voiceflow\.png|share/doc/voiceflow/[^/]+|lib/udev/rules\.d/70-voiceflow-uinput\.rules)$'
+  # gstreamer-1.0/ holds Tauri's plugin that plays recordings.
+  local allowed='^/usr/(bin/voiceflow|lib/voiceflow/(gstreamer-1\.0/)?lib[^/]+\.so[.0-9]*|share/applications/[^/]+\.desktop|share/icons/hicolor/[^/]+/apps/voiceflow\.png|share/doc/voiceflow/[^/]+|lib/udev/rules\.d/70-voiceflow-uinput\.rules)$'
   if [ "$kind" = AppImage ]; then allowed='^/(usr/(bin|lib|libexec|share)/.+|AppRun(\.wrapped)?|apprun-hooks/[^/]+|\.DirIcon|voiceflow\.(png|desktop))$'; fi
   local stray
   stray=$(cd "$root" && find . ! -type d | sed 's/^\.//' | grep -vE "$allowed" || true)
@@ -144,7 +145,11 @@ while read -r lib; do
   fi
 done < <(needed "$tmp/deb" | sort -u)
 
-(cd "$tmp/rpm" && rpm2cpio "$rpm" | cpio -idm --quiet)
+# rpm2cpio exits 1 on the rpms Tauri writes although it unpacks them whole, so compare the files with the rpm's own list.
+(cd "$tmp/rpm" && { rpm2cpio "$rpm" || true; } | cpio -idm --quiet)
+check "rpm: unpacks whole" "rpm: the files inside are not the ones it lists" test -z "$(
+  diff <(rpm -qp --nosignature --qf '[%{FILENAMES} %{FILESIZES} %{FILEMODES:perms}\n]' "$rpm" | awk '$3 !~ /^d/ {print $1, $2}' | sort) \
+    <(cd "$tmp/rpm" && find . -type f -printf '/%P %s\n' | sort) || true)"
 common rpm "$tmp/rpm" "$MAX_RPM_MB" "$rpm"
 q() { rpm -qp --nosignature --qf "$1" "$rpm"; }
 want=${version/-/\~}

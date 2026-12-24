@@ -10,7 +10,7 @@ SHA=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 # actionlin
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/voiceflow-tools
 tarball=$cache/actionlint_${VERSION}_linux_amd64.tar.gz
 mkdir -p "$cache"
-if ! echo "$SHA  $tarball" | sha256sum -c --quiet - 2>/dev/null; then
+if ! echo "$SHA  $tarball" | sha256sum -c --quiet - >/dev/null 2>&1; then
   curl -fsSL --retry 3 -o "$tarball" \
     "https://github.com/rhysd/actionlint/releases/download/v$VERSION/actionlint_${VERSION}_linux_amd64.tar.gz"
   echo "$SHA  $tarball" | sha256sum -c --quiet -

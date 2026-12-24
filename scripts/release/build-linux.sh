@@ -20,8 +20,9 @@ node scripts/release/licenses.mjs app/src-tauri/third-party-licenses.txt
 "${TAURI[@]}" build --no-bundle --features layer-shell,vulkan "${CONF[@]}"
 
 # ggml drops the fast GPU shaders without an error when glslc cannot compile them.
+# The build script's log is `output` in older Cargo and `run/stdout` in newer.
 for ext in GL_KHR_cooperative_matrix GL_EXT_integer_dot_product; do
-  grep -rqs "$ext supported by glslc" "$TARGET"/release/build/transcribe-cpp-sys-*/output ||
+  grep -rqs --include=output --include=stdout -e "-- $ext supported by glslc" "$TARGET"/release/build/transcribe-cpp-sys* ||
     { echo "build-linux: the Vulkan backend was built without $ext" >&2; exit 1; }
 done
 
