@@ -30,6 +30,7 @@ struct Session {
     draft: Arc<Mutex<DictationRecord>>,
     rule_hits: Arc<Mutex<Vec<i64>>>,
     pcm: Arc<Mutex<Vec<f32>>>,
+    command: Option<crate::command::Ctx>,
 }
 
 struct Actor {
@@ -88,7 +89,10 @@ impl Actor {
             self.core.lang_override.store(false, Ordering::Relaxed);
         }
         let app = self.session.as_ref().and_then(|s| s.app.clone());
-        let pol = policy(&self.core, app.as_ref());
+        let mut pol = policy(&self.core, app.as_ref());
+        let command = self.session.as_ref().is_some_and(|s| s.command.is_some());
+        crate::command::apply_policy(&mut pol, command);
+        let input = crate::command::gate(input, command, || crate::command::provider_ready(&self.core));
         let now_ms = self.epoch.elapsed().as_millis() as u64;
         log::debug!("input {input:?} in {:?}", self.phase);
         let (phase, effects) = step(&self.phase, input, &pol, self.next, now_ms);
@@ -119,6 +123,14 @@ impl Actor {
             }
             Effect::Cleanup { s, text } => {
                 let Some(sess) = self.session.as_ref().filter(|x| x.s == s) else { return };
+                if let Some(ctx) = sess.command.clone() {
+                    let (app, draft, hits) = (sess.app.clone(), sess.draft.clone(), sess.rule_hits.clone());
+                    tauri::async_runtime::spawn(async move {
+                        let input = crate::command::run(&core, s, &ctx, &text, app.as_ref(), &draft, &hits).await;
+                        core.send(input);
+                    });
+                    return;
+                }
                 let (app, vocabulary, draft, hits) =
                     (sess.app.clone(), sess.vocabulary.clone(), sess.draft.clone(), sess.rule_hits.clone());
                 tauri::async_runtime::spawn(async move {
@@ -215,6 +227,7 @@ impl Actor {
         let settings = core.settings();
         crate::media::on_begin(&core);
         let app = vf_output::focused_app();
+        let command = crate::command::capture(&core);
         let vocabulary = match core.model(&settings.stt.model) {
             Some(spec) if spec.vocabulary => {
                 vf_text::vocab::select(&core.store.dictionary().unwrap_or_default(), app.as_ref(), 50)
@@ -260,6 +273,7 @@ impl Actor {
             draft,
             rule_hits: Arc::new(Mutex::new(Vec::new())),
             pcm,
+            command,
         });
     }
 

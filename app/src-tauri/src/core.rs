@@ -65,6 +65,8 @@ pub struct Core {
     pub hold_down: Arc<AtomicBool>,
     /// Set by the language hold key; the next session takes `stt.alt_language` and clears it.
     pub lang_override: Arc<AtomicBool>,
+    /// Set by the command chord; the next session reads the selection and rewrites it (F9).
+    pub command_next: Arc<AtomicBool>,
     pub meeting: Mutex<Option<ActiveMeeting>>,
     pub jobs: JobQueue,
     /// `e2e`: the WAV the next session reads instead of the mic.
@@ -217,6 +219,7 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
         hotkey_error: Mutex::new(None),
         hold_down,
         lang_override: Arc::new(AtomicBool::new(false)),
+        command_next: Arc::new(AtomicBool::new(false)),
         meeting: Mutex::new(None),
         jobs,
         pending_audio: Mutex::new(None),
@@ -354,6 +357,7 @@ async fn start_hotkeys(core: Arc<Core>) {
         }
     }
     CapabilitiesEvent(core.report()).emit(&core.app).ok();
+    let mut command_held = false;
     while let Some(ev) = rx.recv().await {
         use vf_input::{Action, HotkeyEvent};
         match ev {
@@ -383,6 +387,21 @@ async fn start_hotkeys(core: Arc<Core>) {
                 }
             }
             HotkeyEvent::Pressed(Action::FixLast) => crate::windows::open_fix_last(&core.app),
+            HotkeyEvent::Pressed(Action::Command) => {
+                if !core.hold_down.load(Ordering::Relaxed) {
+                    command_held = true;
+                    core.command_next.store(true, Ordering::Relaxed);
+                    core.hold_down.store(true, Ordering::Relaxed);
+                    core.send(Input::HoldDown);
+                }
+            }
+            HotkeyEvent::Released(Action::Command) if command_held => {
+                command_held = false;
+                // A press the reducer ignored (busy) must not turn the next dictation into a command.
+                core.command_next.store(false, Ordering::Relaxed);
+                core.hold_down.store(false, Ordering::Relaxed);
+                core.send(Input::HoldUp);
+            }
             HotkeyEvent::Released(_) => {}
         }
     }

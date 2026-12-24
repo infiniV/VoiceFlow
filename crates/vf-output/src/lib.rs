@@ -1,5 +1,6 @@
 mod pipeline;
 mod restore;
+pub mod selection;
 
 mod arboard_clip;
 #[cfg(target_os = "linux")]
@@ -109,6 +110,13 @@ pub fn focused_app() -> Option<AppId> {
     return windows::focused_app();
     #[allow(unreachable_code)]
     None
+}
+
+/// The text the user has selected (PRIMARY on Linux), trimmed and capped at
+/// [`selection::MAX_CHARS`]; `None` when there is none or it takes longer than [`selection::TIMEOUT`].
+/// macOS and Windows return `None` for now.
+pub fn read_selection() -> Option<String> {
+    selection::read()
 }
 
 #[cfg(target_os = "linux")]

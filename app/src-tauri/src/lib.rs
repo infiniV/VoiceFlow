@@ -1,4 +1,5 @@
 pub mod cli;
+mod command;
 pub mod commands;
 pub mod core;
 #[cfg(feature = "e2e")]
