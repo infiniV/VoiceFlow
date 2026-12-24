@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# Test builds only (the app's `e2e` feature): `Output::file_sink`.
+file-sink = []
+
 [dependencies]
 vf-core.workspace = true
 anyhow.workspace = true

@@ -17,6 +17,23 @@ use vf_store::Store;
 use vf_stt::{Downloader, Supervisor};
 
 static STARTED: OnceLock<Instant> = OnceLock::new();
+static HEADLESS: AtomicBool = AtomicBool::new(false);
+
+/// `voiceflow --headless` (e2e builds): set by `main` before `run`.
+pub fn set_headless() {
+    HEADLESS.store(true, Ordering::Relaxed);
+}
+
+/// Headless agent mode: no tray, windows, hotkeys, mic, cues, media pause, focus or selection reads, `.desktop` or
+/// autostart writes; delivery goes to the e2e sink file. Always false without the `e2e` feature.
+pub fn headless() -> bool {
+    cfg!(feature = "e2e") && HEADLESS.load(Ordering::Relaxed)
+}
+
+/// The focused app for per-app overrides; `None` headless, where the operator's focus is none of our business.
+pub fn focused_app() -> Option<vf_core::AppId> {
+    if headless() { None } else { vf_output::focused_app() }
+}
 
 /// Marks process start; `main` calls it first so `tray-ready` can report cold start.
 pub fn mark_start() {
@@ -183,7 +200,10 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
     let caps = vf_platform::probe();
     log::info!("probe: {caps:?}");
     let store = Arc::new(Store::open(&paths.db)?);
-    import_v1(&store);
+    // Headless never reads ~/.VoiceFlow or the keyring the v1 import copies from.
+    if !headless() {
+        import_v1(&store);
+    }
     let settings = store.settings().unwrap_or_else(|e| {
         log::error!("stored settings unreadable, using defaults: {e:#}");
         Settings::default()
@@ -195,8 +215,7 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
     let downloader = Arc::new(Downloader::new(paths.models.clone()));
     let hold_down = Arc::new(AtomicBool::new(false));
     let probe_flag = hold_down.clone();
-    let output =
-        vf_output::Output::new(&caps).with_modifier_probe(Arc::new(move || probe_flag.load(Ordering::Relaxed)));
+    let output = output_for(&caps).with_modifier_probe(Arc::new(move || probe_flag.load(Ordering::Relaxed)));
 
     let (job_tx, job_rx) = mpsc::channel::<JobUpdate>(64);
     let jobs = JobQueue::new(meet_stt.clone() as Arc<dyn SpeechEngine>, None, job_tx);
@@ -241,6 +260,10 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
             }
         });
     }
+    if headless() {
+        log::info!("headless: no mic, hotkeys or .desktop file");
+        return Ok(core);
+    }
     {
         let core = core.clone();
         tauri::async_runtime::spawn_blocking(move || reopen_mic(&core));
@@ -250,6 +273,21 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
         tauri::async_runtime::spawn(async move { start_hotkeys(core).await });
     }
     Ok(core)
+}
+
+#[cfg(feature = "e2e")]
+fn output_for(caps: &Capabilities) -> vf_output::Output {
+    if headless() {
+        let sink = crate::e2e::E2eDir::current().sink();
+        log::info!("headless: delivering to {}", sink.display());
+        return vf_output::Output::file_sink(&sink);
+    }
+    vf_output::Output::new(caps)
+}
+
+#[cfg(not(feature = "e2e"))]
+fn output_for(caps: &Capabilities) -> vf_output::Output {
+    vf_output::Output::new(caps)
 }
 
 fn import_v1(store: &Store) {
@@ -312,6 +350,9 @@ fn recover_recordings(core: &Core) {
 }
 
 pub fn reopen_mic(core: &Core) {
+    if headless() {
+        return;
+    }
     let key = core.settings().audio.input;
     let mut slot = lock(&core.mic);
     *slot = None;
@@ -502,6 +543,10 @@ pub fn spawn_meeting_ticker(core: Arc<Core>, id: RecordingId) {
 }
 
 pub fn open_source(kind: DeviceKind, key: &vf_core::DeviceKey) -> anyhow::Result<Box<dyn CaptureSource>> {
+    #[cfg(feature = "e2e")]
+    if let Some(path) = crate::e2e::source::file_key(key) {
+        return Ok(Box::new(crate::e2e::source::FileSource::open(kind, &path)?));
+    }
     let key = Some(key).filter(|k| !k.0.is_empty() && k.0 != "default");
     Ok(match kind {
         DeviceKind::Mic => Box::new(vf_audio::MicSource::open(key)?),

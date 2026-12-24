@@ -46,6 +46,8 @@ pub enum InjectMethod {
     WtypeBin,
     MacCgEvent,
     WinSendInput,
+    /// Test builds only (`e2e`): the text was appended to a file, nothing reached the desktop.
+    FileSink,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]

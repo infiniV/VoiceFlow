@@ -3,7 +3,7 @@ mod command;
 pub mod commands;
 pub mod core;
 #[cfg(feature = "e2e")]
-mod e2e;
+pub mod e2e;
 pub mod events;
 mod history_audio;
 mod idle;
@@ -124,15 +124,27 @@ fn handle_cli(app: &tauri::AppHandle, cli: Cli) {
         }
         #[cfg(feature = "e2e")]
         Cli::E2eCall { command, args, out } => e2e::call(app, command, args, out),
+        #[cfg(feature = "e2e")]
+        Cli::Headless | Cli::E2eWait { .. } => {}
         Cli::Doctor { .. } | Cli::SttWorker | Cli::Transcribe { .. } => {}
     }
+}
+
+fn single_instance() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    let builder = tauri_plugin_single_instance::Builder::new().callback(|app, argv, _cwd| on_forwarded(app, argv));
+    #[cfg(all(feature = "e2e", target_os = "linux"))]
+    let builder = {
+        let dir = std::env::var_os("VOICEFLOW_DATA_DIR").filter(|v| !v.is_empty()).map(std::path::PathBuf::from);
+        builder.dbus_id(e2e::dbus_id(dir.as_deref()))
+    };
+    builder.build()
 }
 
 pub fn run(cli: Cli) {
     let specta = specta_builder();
     let logs = core::data_dir().join("logs");
     let app = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| on_forwarded(app, argv)))
+        .plugin(single_instance())
         .plugin(
             tauri_plugin_log::Builder::new()
                 .level(log::LevelFilter::Info)
@@ -155,7 +167,20 @@ pub fn run(cli: Cli) {
         .setup(move |app| {
             specta.mount_events(app)?;
             let handle = app.handle().clone();
+            #[cfg(feature = "e2e")]
+            e2e::start_events(&handle);
             core::start(&handle).map_err(|e| -> Box<dyn std::error::Error> { format!("{e:#}").into() })?;
+            #[cfg(feature = "e2e")]
+            e2e::start_control(&handle);
+            if core::headless() {
+                log::info!(
+                    "headless-ready t_ms={} pid={} data={}",
+                    core::since_start_ms(),
+                    std::process::id(),
+                    core::data_dir().display()
+                );
+                return Ok(());
+            }
             tray::build(&handle)?;
             log::info!("tray-ready t_ms={} pid={}", core::since_start_ms(), std::process::id());
             if cli != Cli::Gui {

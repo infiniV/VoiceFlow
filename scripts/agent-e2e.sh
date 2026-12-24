@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+# Headless end-to-end loop for agents (no window, tray, focus change, keystroke, clipboard or sound): dictate the JFK
+# clip into the file sink, learn from a history edit, dictate again, record a file-backed meeting (mic = silence,
+# loopback = JFK) and transcribe it. Same predicates as scripts/e2e-linux.sh, which needs the operator's desktop.
+#
+# Env: VF_AGENT_SKIP_BUILD=1 reuse the binary; VF_AGENT_KEEP=1 keep the data dir; VF_AGENT_RESULTS results root
+# (default /tmp/vf-agent-results); plus scripts/vf-agent's (CARGO_TARGET_DIR, VF_AGENT_PROFILE, models).
+# Prints PASS/FAIL lines, writes $RES/summary.txt, stops only the PIDs it started, exits 0 only when all pass.
+set -uo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+A=$ROOT/scripts/vf-agent
+JFK=${VF_AGENT_JFK:-/data/voiceflow-v2/spikes/models/jfk.wav}
+MODEL_ID=cohere-2-nano-q4
+SENTENCE="and so my fellow americans ask not what your country can do for you ask what you can do for your country"
+
+RUN_ID=$(date +%Y%m%d-%H%M%S)-$$
+RES=${VF_AGENT_RESULTS:-/tmp/vf-agent-results}/$RUN_ID
+mkdir -p "$RES"
+SUMMARY=$RES/summary.txt
+: >"$SUMMARY"
+FAILED=0
+export VF_AGENT_DATA=""
+
+say() { echo "$*" | tee -a "$SUMMARY"; }
+pred() { # pred <PASS|FAIL> <name> [detail]
+  say "$1 $2${3:+ :: $3}"
+  [ "$1" = FAIL ] && FAILED=1
+  return 0
+}
+norm() { python3 -I -c 'import re,sys; print(" ".join(re.sub(r"[^a-z0-9 ]+"," ",sys.stdin.read().lower()).split()))'; }
+jq_py() { python3 -I -c "import json,sys; d=json.load(sys.stdin); $1"; }
+CALLN=0
+call() { # call <command> [json]: prints the reply and keeps a copy in $RES
+  CALLN=$((CALLN + 1))
+  "$A" call "$@" | tee "$RES/call-$CALLN-$1.json"
+}
+
+finish() {
+  if [ -n "$VF_AGENT_DATA" ]; then
+    cp -f "$VF_AGENT_DATA"/e2e/{app.log,events.jsonl,delivered.txt,instance.json} "$RES/" 2>/dev/null
+    local stopped
+    stopped=$("$A" stop 2>&1)
+    if [ $? = 0 ]; then pred PASS teardown "$stopped"; else pred FAIL teardown "$stopped"; fi
+    [ "${VF_AGENT_KEEP:-0}" = 1 ] && say "INFO kept data dir $VF_AGENT_DATA" || rm -rf "$VF_AGENT_DATA"
+  fi
+  [ "$FAILED" = 0 ] && say "AGENT E2E PASS" || say "AGENT E2E FAIL"
+  say "results: $SUMMARY"
+  exit "$FAILED"
+}
+trap finish EXIT
+
+if [ "${VF_AGENT_SKIP_BUILD:-0}" != 1 ]; then
+  "$A" build >"$RES/build.log" 2>&1 || { pred FAIL build "see $RES/build.log"; exit 1; }
+fi
+[ -f "$JFK" ] || { pred FAIL preflight "no JFK clip at $JFK"; exit 1; }
+
+out=$("$A" start 2>&1)
+VF_AGENT_DATA=$(echo "$out" | sed -n 's/^DATA=//p')
+if [ -n "$VF_AGENT_DATA" ]; then
+  pred PASS launch "$(echo "$out" | tail -1)"
+else
+  pred FAIL launch "$out"; exit 1
+fi
+SINK=$VF_AGENT_DATA/e2e/delivered.txt
+doc=$("$A" doctor 2>&1)
+rc=$?
+echo "$doc" >"$RES/doctor.txt"
+if [ "$rc" = 0 ]; then
+  pred PASS isolation "headless, broadway $(grep -o "display :[0-9]*" "$RES/doctor.txt"), private D-Bus, no WAYLAND_DISPLAY/DISPLAY"
+else
+  pred FAIL isolation "$(grep '^FAIL' "$RES/doctor.txt" | head -2)"; exit 1
+fi
+
+# Explicit transcription in step 4: with auto_transcribe on, meeting_stop would queue a second job.
+new=$(call get_settings | jq_py "s=d['ok']; s['stt']['compute']='Cpu'; s['meetings']['auto_transcribe']=False; print(json.dumps({'settings': s}))")
+call set_settings "$new" | grep -q '"ok"' || say "INFO set_settings failed"
+r=$(call select_model "{\"id\":\"$MODEL_ID\"}")
+echo "$r" | grep -q '"ok"' && pred PASS select_model "$MODEL_ID loaded ($(grep -o 'stt model loaded: .*' "$VF_AGENT_DATA/e2e/app.log" | tail -1))" ||
+  { pred FAIL select_model "$r"; exit 1; }
+
+dictate() { # dictate <label>: one hold of the JFK clip; prints what reached the sink
+  local before m
+  before=$(stat -c %s "$SINK" 2>/dev/null || echo 0)
+  m=$("$A" mark)
+  "$A" ptt start --audio-file "$JFK" >/dev/null || { echo "[ptt start failed]"; return; }
+  "$A" wait PhaseEvent --contains Recording --since "$m" --timeout 10 >/dev/null || { echo "[never recorded]"; return; }
+  "$A" wait AudioFileEnd --contains Dictation --since "$m" --timeout 30 >/dev/null || { echo "[file never ended]"; return; }
+  "$A" ptt stop >/dev/null
+  "$A" wait PhaseEvent --contains '"Idle"' --since "$m" --timeout 60 >/dev/null || { echo "[never idle]"; return; }
+  tail -c +$((before + 1)) "$SINK" 2>/dev/null
+}
+
+text1=$(dictate first)
+printf '%s' "$text1" >"$RES/delivered1.txt"
+[ "$(printf '%s' "$text1" | norm)" = "$SENTENCE" ] && pred PASS step2.jfk_delivered "\"$text1\"" || pred FAIL step2.jfk_delivered "got \"$text1\""
+hist=$(call history_list '{"query":{"search":null,"offset":0,"limit":0}}')
+row=$(echo "$hist" | jq_py '
+it=[x for x in d.get("ok",{}).get("items",[]) if x.get("stt_model")=="'$MODEL_ID'"]
+x=it[0] if it else {}
+keys=["audio_ms","t_stt_ms","t_tail_ms","t_rules_ms","t_llm_ms","t_paste_ms"]
+ok=len(it)==1 and isinstance(x.get("t_tail_ms"),int) and (x.get("audio_ms") or 0)>0 and (x.get("t_paste_ms") or 0)>0 and x.get("delivery")=={"Pasted":{"method":"FileSink"}}
+print("OK" if ok else "BAD", len(it), " ".join(f"{k}={x.get(k)}" for k in keys), "release_to_paste_ms=%s" % ((x.get("t_tail_ms") or 0)+(x.get("t_rules_ms") or 0)+(x.get("t_paste_ms") or 0)), "delivery=%s" % json.dumps(x.get("delivery")))')
+[ "${row%% *}" = OK ] && pred PASS step2.dictation_row "${row#* }" || pred FAIL step2.dictation_row "${row#* }"
+
+edit=$(echo "$hist" | jq_py '
+x=[x for x in d["ok"]["items"] if x["stt_model"]=="'$MODEL_ID'"][0]; print(json.dumps({"id": x["id"], "fin": x["pasted"].replace("Americans","Amerikans")}))' 2>/dev/null)
+[ -n "$edit" ] || edit='{}'
+learned=$(call history_edit "$edit")
+echo "$learned" | grep -q 'Amerikans' &&
+  pred PASS step3.history_edit_learned "$(echo "$learned" | jq_py 'print([(e["heard_as"], e["term"], e["status"]) for e in d.get("ok",[])])')" ||
+  pred FAIL step3.history_edit_learned "$learned"
+text2=$(dictate second)
+printf '%s' "$text2" >"$RES/delivered2.txt"
+printf '%s' "$text2" | grep -q "Amerikans" && pred PASS step3.second_delivery_learned "\"$text2\"" || pred FAIL step3.second_delivery_learned "got \"$text2\""
+
+SILENCE=$VF_AGENT_DATA/silence.wav
+python3 -I -c "
+import wave,sys; w=wave.open(sys.argv[1],'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+w.writeframes(b'\0\0'*16000); w.close()" "$SILENCE"
+m=$("$A" mark)
+r=$(call meeting_start "{\"mic\":\"file:$SILENCE\",\"loopback\":\"file:$JFK\"}")
+rid=$(echo "$r" | jq_py 'print(d.get("ok",""))' 2>/dev/null)
+if [ -z "$rid" ]; then
+  pred FAIL step4.meeting_start "$r"
+else
+  "$A" wait AudioFileEnd --contains Loopback --since "$m" --timeout 30 >/dev/null || say "INFO loopback file never ended"
+  sleep 0.5 # the recorder commits 200 ms behind its clock
+  stop=$(call meeting_stop)
+  wav=$(echo "$stop" | jq_py 'print(d["ok"]["audio_path"])' 2>/dev/null)
+  info=$(python3 -I -c "import wave,sys; w=wave.open(sys.argv[1]); print(w.getnchannels(), w.getframerate(), w.getnframes()*1000//w.getframerate())" "$wav" 2>&1)
+  [ "${info%% *}" = 2 ] && pred PASS step4.stereo_wav "$wav channels/rate/ms=$info" || pred FAIL step4.stereo_wav "$wav $info"
+  m=$("$A" mark)
+  tr=$(call recording_transcribe "{\"id\":$rid,\"model\":null}")
+  echo "$tr" | grep -q '"ok"' || pred FAIL step4.transcribe_started "$tr"
+  "$A" wait JobEvent --contains Transcribe --contains '"Done"' --since "$m" --timeout 180 >/dev/null ||
+    "$A" wait JobEvent --contains Failed --since "$m" --timeout 1 | sed 's/^/INFO /' | tee -a "$SUMMARY"
+  det=$(call recording_get "{\"id\":$rid}")
+  state=$(echo "$det" | jq_py 'print(json.dumps(d["ok"]["recording"]["transcript"]))')
+  them=$(echo "$det" | jq_py 'print(" ".join(s["text"] for s in d["ok"]["segments"] if s["speaker"]=="Them"))')
+  me=$(echo "$det" | jq_py 'print(" ".join(s["text"] for s in d["ok"]["segments"] if s["speaker"]=="Me"))')
+  say "INFO step4.transcript state=$state them=\"$them\" me=\"$me\""
+  ratio=$(python3 -I -c "
+import difflib,re,sys
+n=lambda s:' '.join(re.sub(r'[^a-z0-9 ]+',' ',s.lower()).split())
+print(round(difflib.SequenceMatcher(None, n(sys.argv[1]), n(sys.argv[2])).ratio(), 3))" "$them" "$SENTENCE")
+  if [ "$state" = '"Done"' ] && python3 -I -c "import sys; sys.exit(0 if float('$ratio') >= 0.9 else 1)"; then
+    pred PASS step4.them_segments_have_sentence "similarity=$ratio"
+  else
+    pred FAIL step4.them_segments_have_sentence "state=$state similarity=$ratio"
+  fi
+  ex=$(call recording_export "{\"id\":$rid,\"format\":\"Txt\"}")
+  exf=$(echo "$ex" | jq_py 'print(d.get("ok",""))' 2>/dev/null)
+  if [ -f "$exf" ] && [ "$(norm <"$exf")" != "" ] && norm <"$exf" | grep -q "ask what you can do for your country"; then
+    cp "$exf" "$RES/export.txt"; pred PASS step4.export_txt "$exf"
+  else
+    pred FAIL step4.export_txt "$ex"
+  fi
+fi
+
+grep -E "ERROR|panicked" "$VF_AGENT_DATA/e2e/app.log" | head -5 | sed 's/^/INFO app.log: /' | tee -a "$SUMMARY"

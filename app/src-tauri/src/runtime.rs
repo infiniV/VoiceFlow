@@ -208,7 +208,7 @@ impl Actor {
                 PhaseEvent(phase).emit(&core.app).ok();
             }
             Effect::Cue(cue) => {
-                if core.settings().audio.cues {
+                if core.settings().audio.cues && !crate::core::headless() {
                     play_cue(cue);
                 }
             }
@@ -226,7 +226,7 @@ impl Actor {
         let core = self.core.clone();
         let settings = core.settings();
         crate::media::on_begin(&core);
-        let app = vf_output::focused_app();
+        let app = crate::core::focused_app();
         let command = crate::command::capture(&core);
         let vocabulary = match core.model(&settings.stt.model) {
             Some(spec) if spec.vocabulary => {
@@ -406,6 +406,8 @@ fn feed_file(path: PathBuf, tx: mpsc::Sender<PcmChunk>, stop: Arc<AtomicBool>) {
                 std::thread::sleep(wait);
             }
         }
+        #[cfg(feature = "e2e")]
+        crate::e2e::events::note("AudioFileEnd", serde_json::json!({ "path": path, "kind": "Dictation" }));
         while !stop.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(10));
         }

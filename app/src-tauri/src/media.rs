@@ -64,7 +64,7 @@ pub fn begin_if(enabled: bool, pauser: &Pauser, players: &dyn Players) {
 
 /// Called when a dictation session starts capturing. Never blocks the caller.
 pub fn on_begin(core: &Core) {
-    let enabled = core.settings().audio.pause_media;
+    let enabled = core.settings().audio.pause_media && !crate::core::headless();
     if enabled {
         imp::send(imp::Cmd::Begin { enabled });
     }

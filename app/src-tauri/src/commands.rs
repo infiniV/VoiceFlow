@@ -71,7 +71,7 @@ pub async fn set_settings(app: AppHandle, settings: Settings) -> Res<Settings> {
             }
         });
     }
-    if old.general.launch_at_login != new.general.launch_at_login {
+    if old.general.launch_at_login != new.general.launch_at_login && !core::headless() {
         use tauri_plugin_autostart::ManagerExt;
         let al = app.autolaunch();
         let r = if new.general.launch_at_login { al.enable() } else { al.disable() };
@@ -136,7 +136,7 @@ pub async fn dictation_cancel(app: AppHandle) -> Res<()> {
 pub async fn paste_last_impl(core: &Core) -> Res<()> {
     let last = core.store.last_dictation()?.ok_or_else(|| not_found("last dictation"))?;
     let text = last.fin.unwrap_or(last.pasted);
-    let app = vf_output::focused_app();
+    let app = core::focused_app();
     core.output.deliver(&text, app.as_ref(), &core.settings().output).await?;
     Ok(())
 }
