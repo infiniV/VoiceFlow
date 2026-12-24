@@ -803,3 +803,17 @@ fn a_row_with_an_unknown_outcome_does_not_hide_the_list() {
     let page = s.list_dictations(&HistoryQuery::default()).unwrap();
     assert!(matches!(page.items[0].outcome, Some(Outcome::Failed { .. })));
 }
+
+/// VoiceFlow may be closed while a service rewrites a take. The row says where the text went all the same.
+#[test]
+fn where_a_text_goes_is_stored_before_the_take_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Store::open(&dir.path().join("voiceflow.db")).unwrap();
+    let mut d = dictation("2026-12-24T09:00:00Z", "hello");
+    (d.sent_to, d.outcome) = (SentTo::Nobody, None);
+    let [id, other] = [s.insert_dictation(&d, None).unwrap(), s.insert_dictation(&d, None).unwrap()];
+    let to = SentTo::Service("Groq".into());
+    s.set_sent_to(id, &to).unwrap();
+    assert_eq!(s.dictation(id).unwrap().unwrap().sent_to, to);
+    assert_eq!(s.dictation(other).unwrap().unwrap().sent_to, SentTo::Nobody);
+}
