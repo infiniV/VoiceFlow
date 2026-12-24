@@ -1,7 +1,10 @@
 //! `SpeechEngine` over a supervised `voiceflow stt-worker` child, the model catalog and the downloader.
 
 mod download;
+mod process;
 pub mod protocol;
+#[doc(hidden)]
+pub mod serve;
 mod supervisor;
 #[doc(hidden)]
 pub mod tc;
@@ -9,13 +12,20 @@ pub mod tc;
 pub mod worker;
 
 pub use download::{Downloader, import_model_file, imported_models};
-pub use supervisor::Supervisor;
+pub use process::Limits;
+pub use protocol::Lane;
+pub use supervisor::{Supervisor, TakeFile};
 pub use tc::VAD_FILE;
 
 /// Entry point of `voiceflow stt-worker`: serves the protocol on stdin/stdout. Returns the exit code.
 pub fn worker_main() -> i32 {
-    let mut engine = tc::TcEngine::default();
-    worker::serve(&mut engine, std::io::stdin(), std::io::stdout().lock())
+    // The app is gone. A decode that hangs would keep this process for ever.
+    let gone = || {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        std::process::exit(0);
+    };
+    let make = || Box::<tc::TcEngine>::default() as Box<dyn worker::Engine>;
+    serve::serve(std::sync::Arc::new(make), std::io::stdin(), std::io::stdout(), gone)
 }
 
 pub mod catalog {

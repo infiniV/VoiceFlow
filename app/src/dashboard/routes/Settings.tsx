@@ -68,6 +68,7 @@ function Page({ settings: s, save }: { settings: Settings_Serialize; save: (p: S
   const devices = useLoad(() => commands.listDevices());
   const models = useLoad(() => commands.listModels());
   const engine = useLoad(() => commands.engineInfo());
+  useEvent(events.modelEvent, () => void engine.reload());
   const report = useLoad(() => commands.getCapabilities());
   useEvent(events.capabilitiesEvent, (r) => report.setData(r));
   const v1 = useLoad(() => commands.v1Waiting());

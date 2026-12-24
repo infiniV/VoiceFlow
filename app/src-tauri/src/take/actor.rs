@@ -93,7 +93,7 @@ pub fn spawn(core: Arc<Core>, mut rx: mpsc::UnboundedReceiver<Msg>) {
         };
         let mut ticked = now;
         loop {
-            let every = if actor.machine.is_idle() { IDLE_TICK } else { BUSY_TICK };
+            let every = if actor.machine.is_idle() { IDLE_TICK.min(crate::idle::look_every()) } else { BUSY_TICK };
             match tokio::time::timeout(every.saturating_sub(ticked.elapsed()), rx.recv()).await {
                 Ok(Some(msg)) => actor.handle(msg),
                 Ok(None) => return,
@@ -173,9 +173,10 @@ impl Actor {
 
     fn unload_if_idle(&self) {
         let after = self.core.settings().stt.unload_after;
-        let idle_for = self.last_use.elapsed();
-        if self.machine.is_idle() && self.core.stt.info().is_some() && crate::idle::should_unload(idle_for, after) {
-            log::info!("dictation model idle for {} s; unloading", idle_for.as_secs());
+        if self.machine.is_idle()
+            && self.core.stt.is_running()
+            && crate::idle::should_unload(self.last_use.elapsed(), after)
+        {
             let core = self.core.clone();
             tauri::async_runtime::spawn(async move { core.stt.unload().await });
         }
@@ -387,8 +388,7 @@ impl Actor {
             let result = match (how, live) {
                 (Decode::Live, Some(live)) => live.task.await.unwrap_or_else(|e| Err(e.into())),
                 (Decode::Live, None) => Err(anyhow::anyhow!("nothing was recorded")),
-                (Decode::Again, _) => decode::redo(&core, &wav, &model, vf_core::ComputePref::Cpu, opts).await,
-                (Decode::Ungated, _) => decode::ungated(&core, &wav, &model, compute, opts).await,
+                (Decode::Again, _) => decode::redo(&core, &wav, &model, compute, opts, vf_stt::Lane::Live).await,
             };
             core.send(Msg::Decoded { s, how, at: Instant::now(), result });
         });

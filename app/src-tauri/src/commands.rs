@@ -11,7 +11,7 @@ use vf_core::{
     LearningMetrics, ModelId, ModelRow, ModelStatus, Page, Paths, Provider, ProviderId, ProviderRow, Recording,
     RecordingDetail, RecordingId, RecordingState, Settings, Stage, Stats, SttOptions, Suggestion,
 };
-use vf_meetings::Job;
+use vf_meetings::{Job, Speech};
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct AppError {
@@ -70,9 +70,8 @@ pub async fn set_settings(app: AppHandle, settings: Settings) -> Res<Settings> {
     if old.stt.model != new.stt.model || old.stt.compute != new.stt.compute {
         let c = core.clone();
         tauri::async_runtime::spawn(async move {
-            let s = c.settings();
-            if let Err(e) = c.load_model(&c.stt, &s.stt.model, s.stt.compute).await {
-                log::error!("loading {}: {e:#}", s.stt.model.0);
+            if let Err(e) = c.load_chosen_model().await {
+                log::error!("{e:#}");
             }
         });
     }
@@ -164,7 +163,10 @@ pub async fn reset_all(app: AppHandle, confirm: String) -> Res<()> {
     }
     // A meeting that is still being recorded would write its file again.
     crate::meetings::discard(&core, None).await;
+    let recordings = core.store.recordings()?;
+    recordings.iter().for_each(|r| core.jobs.cancel(r.id));
     core.store.erase()?;
+    recordings.iter().for_each(|r| vf_meetings::forget_pieces(&core.paths.recordings, r.id));
     core.put_settings(Settings::default())?;
     Ok(())
 }
@@ -296,11 +298,10 @@ pub async fn download_model(app: AppHandle, id: ModelId) -> Res<()> {
             }
             return;
         }
-        let s = core.settings();
-        if s.stt.model == id
-            && let Err(e) = core.load_model(&core.stt, &id, s.stt.compute).await
+        if core.settings().stt.model == id
+            && let Err(e) = core.load_chosen_model().await
         {
-            log::error!("loading {}: {e:#}", id.0);
+            log::error!("{e:#}");
         }
         crate::take::recover::write_waiting(&core).await;
     });
@@ -329,10 +330,10 @@ pub async fn select_model(app: AppHandle, id: ModelId) -> Res<()> {
     let spec = core.model(&id).ok_or_else(|| not_found("model"))?;
     let mut s = core.settings();
     s.stt.model = id.clone();
-    core.put_settings(s.clone())?;
+    core.put_settings(s)?;
     let vad_ready = matches!(core.downloader.status(&vf_stt::catalog::vad()), ModelStatus::Ready);
     if matches!(core.downloader.status(&spec), ModelStatus::Ready) && vad_ready {
-        core.load_model(&core.stt, &id, s.stt.compute).await?;
+        core.load_chosen_model().await?;
     } else {
         download_model(app, id).await?;
     }
@@ -668,6 +669,7 @@ pub async fn recording_delete(app: AppHandle, id: RecordingId) -> Res<()> {
     crate::meetings::discard(&core, Some(id)).await;
     core.jobs.cancel(id);
     core.store.delete_recording(id)?;
+    vf_meetings::forget_pieces(&core.paths.recordings, id);
     Ok(())
 }
 
@@ -679,10 +681,9 @@ pub async fn recording_transcribe(app: AppHandle, id: RecordingId, model: Option
 pub async fn transcribe_impl(core: &Arc<Core>, id: RecordingId, model: Option<ModelId>) -> Res<()> {
     let mut rec = core.store.recording(id)?.ok_or_else(|| not_found("recording"))?;
     let s = core.settings();
-    let model = model.unwrap_or(s.stt.model.clone());
-    if !core.load_model(&core.meet_stt, &model, s.stt.compute).await? {
+    let Some((model, model_path)) = core.on_disk(&model.unwrap_or(s.stt.model.clone()))? else {
         return Err(AppError::new("model_missing", "VoiceFlow needs the speech model first. Get it in Settings"));
-    }
+    };
     if !rec.audio_path.is_file() {
         return Err(AppError::new("no_audio", "VoiceFlow can't find the audio file"));
     }
@@ -692,6 +693,7 @@ pub async fn transcribe_impl(core: &Arc<Core>, id: RecordingId, model: Option<Mo
         audio_path: rec.audio_path.clone(),
         channels: rec.channels,
         opts: SttOptions { language: s.stt.language.clone(), word_timestamps: true, ..Default::default() },
+        speech: Some(Speech { model, model_path, compute: s.stt.compute, pieces: core.paths.recordings.clone() }),
         transcript: None,
         summary_prompt: None,
         want_title: false,
@@ -742,6 +744,7 @@ pub fn summarize_impl(core: &Arc<Core>, id: RecordingId) -> Res<()> {
         audio_path: rec.audio_path.clone(),
         channels: rec.channels,
         opts: SttOptions { language: s.stt.language.clone(), ..Default::default() },
+        speech: None,
         transcript: Some(transcript),
         summary_prompt: s.meetings.summary_prompt.clone(),
         want_title: s.meetings.auto_title && rec.title.is_none(),
