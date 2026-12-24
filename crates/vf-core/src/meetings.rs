@@ -7,7 +7,12 @@ pub enum RecordingState {
     Recording,
     Paused,
     Finished,
+    /// VoiceFlow closed while recording; the file was repaired at the next start.
     Recovered,
+    /// The disk got full, and the recording stopped there.
+    OutOfSpace,
+    /// The file could not be written any more for another reason, and the recording stopped there.
+    WriteFailed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]

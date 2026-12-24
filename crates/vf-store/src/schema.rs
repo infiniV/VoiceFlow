@@ -2,7 +2,7 @@ use anyhow::{Context, bail};
 use rusqlite::Connection;
 use vf_core::Result;
 
-const MIGRATIONS: &[&str] = &[V1, V2, V3];
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4];
 
 pub const VERSION: i64 = MIGRATIONS.len() as i64;
 
@@ -71,6 +71,20 @@ ALTER TABLE dictations ADD COLUMN language TEXT;
 CREATE UNIQUE INDEX dictations_uid ON dictations(uid);
 "#;
 
+/// Snippets ("say this, get that") were saved without a heard form, so they had no rule and never did anything. Their
+/// name is what you say. The same as `Store::save_entry` does for one saved now.
+const V4: &str = r#"
+UPDATE dictionary SET heard_as = json_insert(heard_as, '$[#]', trim(term))
+WHERE kind = '"Snippet"' AND trim(coalesce(expansion, ''), char(9, 10, 13, 32)) <> '' AND trim(term) <> ''
+  AND NOT EXISTS (SELECT 1 FROM json_each(heard_as) WHERE lower(value) = lower(trim(term)));
+INSERT INTO rules (entry_id, pattern, mode, replace, apps, priority, phase, status)
+SELECT id, trim(term), CASE WHEN case_sensitive THEN '"Exact"' ELSE '"WordCi"' END, expansion, apps, 0, '"PostStt"',
+  status
+FROM dictionary
+WHERE kind = '"Snippet"' AND trim(coalesce(expansion, ''), char(9, 10, 13, 32)) <> '' AND trim(term) <> ''
+  AND NOT EXISTS (SELECT 1 FROM rules r WHERE r.entry_id = dictionary.id AND lower(r.pattern) = lower(trim(term)));
+"#;
+
 pub fn migrate(conn: &mut Connection) -> Result<()> {
     let current: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if current > VERSION {
@@ -114,6 +128,40 @@ mod tests {
         assert_eq!(d.ended_at, None);
         assert!(store.unfinished_takes().unwrap().is_empty());
         let v: i64 = store.db().query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(v, 3);
+        assert_eq!(v, VERSION);
+    }
+
+    #[test]
+    fn an_old_snippet_gets_the_rule_it_never_had() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v3.db");
+        {
+            let c = Connection::open(&path).unwrap();
+            for sql in &MIGRATIONS[..3] {
+                c.execute_batch(sql).unwrap();
+            }
+            c.pragma_update(None, "user_version", 3).unwrap();
+            for (term, kind, expansion) in
+                [("sig", "Snippet", Some("Best,\nsig")), ("nothing", "Snippet", Some(" \n")), ("Tauri", "Vocab", None)]
+            {
+                c.execute(
+                    "INSERT INTO dictionary (term, kind, expansion, source, status, created_at) \
+                     VALUES (?1, ?2, ?3, '\"Manual\"', '\"Active\"', '2026-12-01T00:00:00Z')",
+                    rusqlite::params![term, format!("\"{kind}\""), expansion],
+                )
+                .unwrap();
+            }
+        }
+        let store = crate::Store::open(&path).unwrap();
+        let rules = store.rules().unwrap();
+        assert_eq!(rules.len(), 1, "an empty text must not delete words: {rules:?}");
+        assert_eq!((rules[0].pattern.as_str(), rules[0].replace.as_str()), ("sig", "Best,\nsig"));
+        assert_eq!((rules[0].phase, rules[0].status), (vf_core::RulePhase::PostStt, vf_core::EntryStatus::Active));
+        let words = store.dictionary().unwrap();
+        assert_eq!(words[0].heard_as, ["sig"]);
+        assert!(words[1].heard_as.is_empty() && words[2].heard_as.is_empty());
+        // Saving it again changes nothing.
+        store.save_entry(&words[0]).unwrap();
+        assert_eq!(store.rules().unwrap(), rules);
     }
 }
