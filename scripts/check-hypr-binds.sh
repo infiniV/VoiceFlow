@@ -2,6 +2,7 @@
 # Laptop check: does the bind snippet we generate report every key release in a real Hyprland? Runs a headless Hyprland
 # in a sandbox (no window, input device or host Wayland socket) and presses the keys on a virtual keyboard inside it.
 #   scripts/check-hypr-binds.sh            the generated snippet (vf-input's golden file)
+#   scripts/check-hypr-binds.sh --protocol no binds at all: the hotkey protocol alone (0.56; 0.57 only taps Ctrl+Super)
 #   scripts/check-hypr-binds.sh --judge F  judge a saved transcript, no Hyprland needed
 # Needs hyprland 0.56+, bwrap, gcc, g++, wayland-client and xkbcommon headers. Exits 0 only if both orders of
 # Ctrl+Super report a press and then a release.
@@ -17,7 +18,7 @@ for line in open(sys.argv[1]):
     if re.match(r" \S.*", line):
         name = line.strip(); takes[name] = []
     elif name and "->" in line:
-        takes[name] += re.findall(r"PRESSED|RELEASED", line.split("->")[1])
+        takes[name] += [w.upper() for w in re.findall(r"PRESSED|RELEASED|(?<=hk-)(?:pressed|released)", line.split("->")[1])]
 bad = 0
 for want in ("Ctrl+Super, Super released first", "Ctrl+Super, Ctrl released first", "Super then Ctrl"):
     got = takes.get(want, [])
@@ -37,7 +38,8 @@ gcc -o "$T/client" "$T"/{client,gs,vk,vh}.c $(pkg-config --cflags --libs wayland
 g++ -shared -fPIC -o "$T/shim.so" "$T/shim.cpp"
 {
   echo 'hl.config({ misc = { disable_hyprland_logo = true, disable_splash_rendering = true }, animations = { enabled = false } })'
-  grep '^hl\.bind' "$ROOT/crates/vf-input/tests/golden/hyprland-global.txt" | grep ':hold"'
+  [ "${1:-}" = --protocol ] || grep '^hl\.bind' "$ROOT/crates/vf-input/tests/golden/hyprland-global.txt" | grep ':hold"'
 } >"$T/snippet.lua"
+[ "${1:-}" = --protocol ] && export VF_HOTKEY=1
 "$T/run.sh" "$T/snippet.lua" | tee "$T/transcript.txt"
 judge "$T/transcript.txt"
