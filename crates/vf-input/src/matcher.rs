@@ -10,6 +10,7 @@ pub struct Matcher {
     bound: Vec<(Action, Hotkey, Chord)>,
     pressed: HashSet<Action>,
     /// Kept by a source whose events don't carry the modifiers (X11).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only the X11 backend reads it"))]
     pub mods: Modifiers,
 }
 
