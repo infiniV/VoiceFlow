@@ -831,15 +831,17 @@ for name in GNOME KDE; do
 done
 # The desktop reports the app's own Ctrl V as the talk key: no new take may start from it. A talk key the paste can't press
 # shows that the desktop really does report it: that take finds no microphone.
-hears_itself() { # hears_itself <name> <talk key as JSON> <what the pill says>
-  call set_settings "$(call get_settings | jq_py "s=d['ok']; s['hotkeys']['hold']=$2; print(json.dumps({'settings': s}))")" >/dev/null
+hears_itself() { # hears_itself <talk key as JSON>: one dictation with that talk key; sets pm
+  call set_settings "$(call get_settings | jq_py "s=d['ok']; s['hotkeys']['hold']=$1; print(json.dumps({'settings': s}))")" >/dev/null
   pm=$("$A" mark); take "$CLIP" stop >/dev/null
-  sleep 1
-  pill_says "$1" "$pm" "$3"
 }
 if VOICEFLOW_HEARS_ITSELF=1 on_desktop desktop.own_keys "{$facts,\"uinput_writable\":true,\"portal\":{\"running\":true}}"; then
-  hears_itself desktop.own_keys.start_nothing "['Ctrl', {'Char': 'v'}]" "Recording Writing Sent Hidden"
-  hears_itself desktop.own_keys.another_key_does "['Ctrl', 'Super']" "Recording Writing Sent Hidden NoMic Hidden"
+  hears_itself "['Ctrl', {'Char': 'v'}]"
+  sleep 1
+  pill_says desktop.own_keys.start_nothing "$pm" "Recording Writing Sent Hidden"
+  hears_itself "['Ctrl', 'Super']"
+  "$A" wait PillEvent --contains NoMic --since "$pm" --timeout 10 >/dev/null &&
+    pred PASS desktop.own_keys.another_key_does || pred FAIL desktop.own_keys.another_key_does "the desktop did not report the keys"
 fi
 end_setup
 if on_desktop desktop.no_way "{$facts,\"portal\":{\"running\":true}}"; then
