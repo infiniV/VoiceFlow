@@ -112,6 +112,15 @@ def boot(pairs, n=1000, seed=3):
     return xs[int(0.025 * n)], xs[int(0.975 * n)]
 
 
+def paired(rows, per, n=2000, seed=3):
+    """'A B change [95% interval]' for ((errors, words) of A, (errors, words) of B) per clip, resampling clips."""
+    rnd = random.Random(seed)
+    rate = lambda s, k: per * sum(r[k][0] for r in s) / max(1, sum(r[k][1] for r in s))
+    ds = sorted(rate(s, 1) - rate(s, 0) for s in ([rows[rnd.randrange(len(rows))] for _ in rows] for _ in range(n)))
+    a, b = rate(rows, 0), rate(rows, 1)
+    return f"{a:5.2f} {b:5.2f} {b - a:+6.2f} [{ds[int(0.025 * n)]:+.2f}, {ds[int(0.975 * n)]:+.2f}]"
+
+
 def pct(xs, q):
     xs = sorted(xs)
     return xs[min(len(xs) - 1, int(q * len(xs)))] if xs else 0.0
@@ -133,13 +142,13 @@ def score(manifest, rows, transform=lambda t: t):
         pairs = [edits(m["ref"], r["text"]) for m, r in items]
         nofill = [edits(" ".join(w for w in words(m["ref"]) if w not in FILLERS), r["text"]) for m, r in items]
         lo, hi = boot(pairs)
-        lat = [r.get("latency_ms", 0) for _, r in items]
+        after = [r.get("release_audio_ms", 0) / 1000 for _, r in items]
         res = {
             "clips": len(items), "words": sum(w for _, w in pairs),
             "wer": 100 * sum(e for e, _ in pairs) / max(1, sum(w for _, w in pairs)), "lo": lo, "hi": hi,
             "wer_nofill": 100 * sum(e for e, _ in nofill) / max(1, sum(w for _, w in nofill)),
-            "p50": pct(lat, 0.5), "p95": pct(lat, 0.95), "max": max(lat),
-            "rtf": sum(r["audio_ms"] for _, r in items) / max(1e-9, sum(r["decode_ms"] for _, r in items)),
+            "p50": pct(after, 0.5), "p95": pct(after, 0.95), "max": max(after),
+            "work": sum(r.get("release_audio_ms", 0) + r.get("held_audio_ms", 0) for _, r in items) / max(1, sum(r["audio_ms"] for _, r in items)),
             "errors": sum(1 for _, r in items if r.get("error")), "empty": sum(1 for m, r in items if not r["text"].strip()),
         }
         if any(m.get("punct") for m, _ in items):

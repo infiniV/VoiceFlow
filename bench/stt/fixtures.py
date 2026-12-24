@@ -193,7 +193,18 @@ def degraded():
         add(ds, "dictation-faint", name, x * 0.01, r["ref"], punct=True)
 
 
-for step in (lemon, indian, accents, technical, disfluent, hush, degraded):
+def whispered_windows():
+    """Ten random 3 to 15 s windows of each whispered dictation. No reference: they count empty and lost text."""
+    rnd = random.Random(5)
+    for r in [r for r in rows if r["set"] == "whispered"]:
+        x, _ = sf.read(r["audio"], dtype="float32")
+        for w in range(10):
+            n = min(len(x), int(rnd.uniform(3, 15) * RATE))
+            at = rnd.randrange(len(x) - n + 1)
+            add(r["source"], "whispered-windows", f"{r['id'].split('/')[1]}-{w}", x[at : at + n], "")
+
+
+for step in (lemon, indian, accents, technical, disfluent, hush, degraded, whispered_windows):
     n = len(rows)
     step()
     print(f"{step.__name__}: {len(rows) - n} clips", file=sys.stderr)

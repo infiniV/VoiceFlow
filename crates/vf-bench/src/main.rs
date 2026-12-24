@@ -1,16 +1,17 @@
-//! Speech benchmark: replays fixture clips through a model under one segmentation policy and writes a JSON line per
-//! clip. `bench/stt/bench.py` prepares the clips and turns the lines into tables.
+//! Speech benchmark: fixture clips through the speech worker or the bare model, one JSON line per clip.
+//! `bench/stt/bench.py` prepares the clips and turns the lines into tables.
 //!
 //!     vf-bench run --manifest m.jsonl --model x.gguf --vad silero.gguf --out o.jsonl [--policy worker] [--compute gpu]
-//!     vf-bench app ...      the same clips through the shipped `vf_stt::worker::serve`, unpaced
-//!     vf-bench learn|fuzzy|rules --runs o.jsonl ...  the text layer over finished transcripts
+//!     vf-bench learn|rules --runs o.jsonl ...  the text layer over finished transcripts
 //!     vf-bench words ...    word timestamps for each clip
 //!     vf-bench probe ...    random windows of speech: how often is the transcript empty, and what recovers it
 //!     vf-bench diarize ...  speaker turns for each clip
+//!
+//! `--policy worker` is the app's own code (`vf_stt::worker::Dictation`), so it cannot drift from the app. Its cut
+//! settings can be changed: `worker,pause=700,min=8000,whole=0`. `--policy raw` gives the model the whole clip.
 #![allow(clippy::print_stdout, clippy::print_stderr, reason = "command-line tool: output is the point")]
-mod policy;
 mod probe;
-mod shipped;
+mod replay;
 mod text;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -38,10 +39,11 @@ struct Row {
     set: String,
     text: String,
     audio_ms: u64,
-    /// Release-to-final on a virtual clock where audio arrives in real time and decodes take their measured time.
-    latency_ms: f64,
     decode_ms: f64,
     decodes: usize,
+    /// Audio decoded while the key was held, and after it was let go. The second is what the user waits for.
+    held_audio_ms: u64,
+    release_audio_ms: u64,
     cuts_ms: Vec<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
@@ -120,14 +122,14 @@ fn vm(key: &str) -> u64 {
 
 fn main() -> Result<()> {
     let mut argv = std::env::args().skip(1);
-    let cmd = argv.next().ok_or_else(|| anyhow!("usage: vf-bench run|app|words|diarize --manifest ..."))?;
+    let cmd =
+        argv.next().ok_or_else(|| anyhow!("usage: vf-bench run|words|probe|diarize|learn|rules --manifest ..."))?;
     let a = Args::parse(argv)?;
-    if let "learn" | "fuzzy" | "rules" = cmd.as_str() {
+    if let "learn" | "rules" = cmd.as_str() {
         let mut out = std::io::BufWriter::new(std::fs::File::create(a.need("out")?)?);
         let runs = a.need("runs")?;
         return match cmd.as_str() {
-            "learn" => text::learn(a.need("manifest")?, runs, a.need("rules-out")?, a.get("common"), &mut out),
-            "fuzzy" => text::fuzzy(a.need("vocab")?, runs, &mut out),
+            "learn" => text::learn(a.need("manifest")?, runs, a.need("rules-out")?, &mut out),
             _ => text::rules(runs, &mut out),
         };
     }
@@ -153,13 +155,9 @@ fn main() -> Result<()> {
     let model_path = a.need("model")?;
     let mut out = std::io::BufWriter::new(std::fs::File::create(a.need("out")?)?);
 
-    if cmd == "app" {
-        return shipped::run(
-            &clips.iter().map(|c| (&*c.id, &*c.set, &*c.audio)).collect::<Vec<_>>(),
-            model_path,
-            gpu,
-            &mut out,
-        );
+    let policy = a.get("policy").unwrap_or("worker");
+    if cmd == "run" && policy != "raw" {
+        return replay::run(&clips, policy, &a, gpu, &mut out);
     }
 
     transcribe_cpp::init_backends_default()?;
@@ -210,8 +208,7 @@ fn main() -> Result<()> {
     asr.decode(&vec![0.0; RATE]);
     let load_ms = t.elapsed().as_millis();
     let vad_model = Model::load_with(a.need("vad")?, &ModelOptions { backend: Backend::Cpu, ..Default::default() })?;
-    let mut vad = policy::Vad::new(&vad_model)?;
-    let policy = policy::Policy::parse(a.get("policy").unwrap_or("full"))?;
+    let mut vad = probe::Vad::new(&vad_model)?;
     asr.decode(&read(&clips[0].audio)?);
 
     if cmd == "probe" {
@@ -226,20 +223,15 @@ fn main() -> Result<()> {
     for c in &clips {
         let pcm = read(&c.audio)?;
         total += ms(pcm.len());
-        let row = if cmd == "words" {
-            let o = asr.decode(&pcm);
-            Row { text: o.text, words: o.words, error: o.error, decode_ms: o.ms, ..Default::default() }
-        } else {
-            let r = policy.replay(&mut asr, &mut vad, &pcm)?;
-            Row {
-                text: r.text,
-                latency_ms: r.latency_ms,
-                decode_ms: r.decode_ms,
-                decodes: r.decodes,
-                cuts_ms: r.cuts.into_iter().map(ms).collect(),
-                error: r.error,
-                ..Default::default()
-            }
+        let o = asr.decode(&pcm);
+        let row = Row {
+            text: o.text,
+            words: o.words,
+            error: o.error,
+            decode_ms: o.ms,
+            decodes: 1,
+            release_audio_ms: ms(pcm.len()),
+            ..Default::default()
         };
         let row = Row { id: c.id.clone(), set: c.set.clone(), audio_ms: ms(pcm.len()), ..row };
         writeln!(out, "{}", serde_json::to_string(&row)?)?;

@@ -3,7 +3,7 @@ use anyhow::{Result, anyhow};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::Write;
-use vf_core::{DictionaryEntry, EntryId, EntrySource, ReplacementRule, RulePhase};
+use vf_core::{DictionaryEntry, EntryId, EntrySource, EntryStatus, ReplacementRule, RulePhase};
 use vf_text::{learn, replace, rules};
 
 fn lines(path: &str) -> Result<Vec<Value>> {
@@ -14,7 +14,8 @@ fn text(v: &Value, k: &str) -> String {
     v[k].as_str().unwrap_or_default().to_string()
 }
 
-/// The user corrects every transcript to the reference, in order; each later transcript gets the rules learned so far.
+/// The user corrects every transcript to the reference, in order, and says yes to every suggestion. Each later
+/// transcript gets the rules learned so far.
 pub fn learn(manifest: &str, runs: &str, rules_out: &str, out: &mut impl Write) -> Result<()> {
     let refs: HashMap<String, String> = lines(manifest)?.iter().map(|m| (text(m, "id"), text(m, "ref"))).collect();
     let (mut dict, mut known): (Vec<DictionaryEntry>, Vec<ReplacementRule>) = (vec![], vec![]);
@@ -37,6 +38,9 @@ pub fn learn(manifest: &str, runs: &str, rules_out: &str, out: &mut impl Write) 
             }
         }
         for mut r in got.rules {
+            if r.status == EntryStatus::Candidate {
+                r.status = EntryStatus::Active;
+            }
             match known.iter_mut().find(|k| k.id == r.id && r.id != 0) {
                 Some(k) => *k = r,
                 None => {

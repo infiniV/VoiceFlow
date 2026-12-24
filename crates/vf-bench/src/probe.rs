@@ -1,12 +1,40 @@
 //! Empty-output probe: random windows of known speech through one model, and what a retry would recover.
-use crate::{Asr, RATE, ms, policy::Vad, read};
+use crate::{Asr, RATE, ms, read};
 use anyhow::Result;
 use std::io::Write;
 use std::path::Path;
-use transcribe_cpp::TranscriptStyle;
+use transcribe_cpp::{Model, TranscriptStyle, VadSession};
+use vf_stt::worker::SPEECH;
 
 /// Fewer words than this per second of detected speech counts as a lost transcript.
 const SPARSE: f64 = 0.6;
+
+pub struct Vad {
+    session: VadSession,
+    frame: usize,
+}
+
+impl Vad {
+    pub fn new(model: &Model) -> Result<Vad> {
+        Ok(Vad { frame: model.vad_info()?.frame_samples.max(1) as usize, session: model.vad_session()? })
+    }
+
+    /// Runs of frames the detector scores as speech, as sample ranges.
+    pub fn speech(&mut self, pcm: &[f32]) -> Result<Vec<(usize, usize)>> {
+        self.session.stream_reset();
+        let mut out: Vec<(usize, usize)> = Vec::new();
+        for (i, p) in self.session.stream_feed(pcm)?.probs.iter().enumerate() {
+            if *p >= SPEECH {
+                let (a, b) = (i * self.frame, ((i + 1) * self.frame).min(pcm.len()));
+                match out.last_mut() {
+                    Some(last) if last.1 == a => last.1 = b,
+                    _ => out.push((a, b)),
+                }
+            }
+        }
+        Ok(out)
+    }
+}
 
 /// xorshift, so the windows are the same on every run and machine.
 struct Rng(u64);
