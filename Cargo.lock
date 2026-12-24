@@ -6061,6 +6061,7 @@ name = "vf-text"
 version = "2.0.0"
 dependencies = [
  "vf-core",
+ "vf-store",
 ]
 
 [[package]]

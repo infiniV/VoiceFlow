@@ -62,6 +62,12 @@ const EDITS: &[(&str, &str, &str)] = &[
     ("Use tokyo for async.", "Use tokio for async.", "I am flying to Tokyo."),
     ("Open the superbase dashboard.", "Open the Supabase dashboard.", "Superbase is down."),
     ("Delete the cash.", "Delete the cache.", "Pay in cash."),
+    // More of the same kinds.
+    ("Restart the pie test run.", "Restart the pytest run.", "Bake a pie test one first."),
+    ("Rename the rapper function.", "Rename the wrapper function.", "The rapper sold out the show."),
+    ("Check the break point.", "Check the breakpoint.", "At the break point we rest."),
+    ("Run it in doctor.", "Run it in Docker.", "Call the doctor."),
+    ("Push to get hub.", "Push to GitHub.", "Get hub caps for the car."),
 ];
 
 #[test]
@@ -81,14 +87,21 @@ fn default_rules_leave_normal_speech_alone() {
 fn one_correction_never_changes_the_next_dictation() {
     let mut failures = Vec::new();
     for (pasted, fin, next) in EDITS {
-        let ops = learn::align(pasted, fin);
-        let mut rules = learn::observe(&ops, &[], &[], EntrySource::HistoryEdit, true, "now").rules;
-        for (i, r) in rules.iter_mut().enumerate() {
-            r.id = i as i64 + 1;
-        }
-        let (got, _) = replace::apply(next, &rules, None, RulePhase::PostStt);
+        let store = vf_store::Store::open_in_memory().unwrap();
+        let l = learn::observe(&learn::align(pasted, fin), &[], &[], EntrySource::HistoryEdit, "now");
+        let asked = store.save_learned(&l.entries, &l.rules, &l.asked).unwrap();
+        let dictate = |said: &str| replace::apply(said, &store.rules().unwrap(), None, RulePhase::PostStt).0;
+        let got = dictate(next);
         if got != *next {
             failures.push(format!("{pasted:?} => {fin:?}: {next:?} -> {got:?}"));
+        }
+        // A yes is worth asking for: it fixes the sentence it came from.
+        for s in &asked {
+            store.answer_suggestion(s.id, true).unwrap();
+        }
+        let got = dictate(pasted);
+        if !asked.is_empty() && got != *fin {
+            failures.push(format!("{pasted:?} => {fin:?}: after a yes it is {got:?}"));
         }
     }
     assert!(failures.is_empty(), "{} of {} changed:\n{}", failures.len(), EDITS.len(), failures.join("\n"));
