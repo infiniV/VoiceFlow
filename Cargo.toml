@@ -28,6 +28,10 @@ allow_attributes_without_reason = "deny"
 print_stdout = "deny"
 print_stderr = "deny"
 
+# The two-hour recorder simulation (vf-meetings/tests/recorder.rs) takes 9 s unoptimized, 4 s at opt-level 1.
+[profile.test.package.vf-meetings]
+opt-level = 1
+
 [profile.release]
 lto = true
 codegen-units = 1

@@ -1,28 +1,102 @@
 #!/usr/bin/env bash
+# The gate. Full mode is what CI runs on Linux, macOS and Windows; `--fast` is the agent inner loop.
+#   scripts/check.sh          fmt, repo rules, clippy, all tests, e2e feature (Linux), bindings drift, frontend build
+#   scripts/check.sh --fast   fmt, repo rules, clippy, tests of changed crates, bindings drift if Rust changed,
+#                             frontend typecheck + lint + test
+# The Rust and frontend lanes run in parallel; each prints its steps with timings when it finishes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-step() { printf '\n== %s\n' "$*"; }
+FAST=0
+case "${1:-}" in
+  --fast) FAST=1 ;;
+  "") ;;
+  *) echo "usage: scripts/check.sh [--fast]" >&2; exit 2 ;;
+esac
 
-step cargo fmt
-cargo fmt --all --check
-step cargo clippy
-cargo clippy --workspace --all-targets -- -D warnings
-step cargo test
-cargo test --workspace
-step bindings drift
-cargo test -p voiceflow export_bindings
-git diff --exit-code -- app/src/lib/bindings.ts
-if [ "$(uname -s)" = Linux ]; then
-  # The agent test mode (scripts/vf-agent, scripts/agent-e2e.sh) lives behind `e2e`; lint and test it so it can't rot.
-  step "e2e feature (agent test mode)"
-  cargo clippy -p voiceflow --features e2e --all-targets -- -D warnings
-  cargo test -p voiceflow -p vf-output --features voiceflow/e2e
-fi
-step frontend
+# Milliseconds; EPOCHREALTIME needs bash 5, macOS' /bin/bash 3.2 falls back to whole seconds.
+now() { if [ -n "${EPOCHREALTIME:-}" ]; then t=${EPOCHREALTIME/[.,]/}; echo "${t:0:13}"; else echo "$(($(date +%s) * 1000))"; fi; }
+step() {
+  local name=$1 t0 rc=0
+  shift
+  printf '\n== %s\n' "$name"
+  t0=$(now)
+  "$@" || rc=$?
+  printf -- '-- %s: %ss%s\n' "$name" "$(awk -v a="$t0" -v b="$(now)" 'BEGIN{printf "%.1f", (b-a)/1000}')" \
+    "$([ $rc = 0 ] || echo " FAILED (exit $rc)")"
+  return $rc
+}
+
+# Packages whose files changed against the merge base with v2 (or HEAD), plus uncommitted and untracked files.
+# Prints "ALL" when a workspace-wide file changed.
+changed_packages() {
+  local base
+  base=$(git merge-base HEAD origin/v2 2>/dev/null || git rev-parse HEAD)
+  { git diff --name-only "$base"; git ls-files -o --exclude-standard; } | sort -u | awk '
+    /^(Cargo\.toml|Cargo\.lock|clippy\.toml|rustfmt\.toml)$/ { all = 1 }
+    /^crates\/[^\/]+\// { split($0, p, "/"); pk[p[2]] = 1 }
+    /^app\/src-tauri\// { pk["voiceflow"] = 1 }
+    END { if (all) print "ALL"; else for (k in pk) print k }'
+}
+
+bindings_drift() { git diff --exit-code -- app/src/lib/bindings.ts; }
+
+rust_lane() {
+  step "cargo fmt" cargo fmt --all --check
+  step "repo rules" node scripts/lint-repo.mjs
+  step "cargo clippy" cargo clippy --workspace --all-targets -- -D warnings
+  if [ $FAST = 1 ]; then
+    local pkgs
+    pkgs=$(changed_packages)
+    if [ "$pkgs" = ALL ]; then
+      step "cargo test (workspace)" cargo test --workspace
+    elif [ -n "$pkgs" ]; then
+      # shellcheck disable=SC2046
+      step "cargo test ($(echo $pkgs))" cargo test $(printf -- '-p %s ' $pkgs)
+      # Any Rust change can reshape a command or type the frontend sees.
+      step "bindings export" cargo test -p voiceflow --lib export_bindings
+    else
+      printf '\n== cargo test: no Rust changes, skipped\n'
+    fi
+  else
+    step "cargo test" cargo test --workspace # includes export_bindings
+    if [ "$(uname -s)" = Linux ]; then
+      # The agent test mode (scripts/vf-agent, scripts/agent-e2e.sh) lives behind `e2e`; lint and test it so it can't rot.
+      step "e2e clippy" cargo clippy -p voiceflow --features e2e --all-targets -- -D warnings
+      # Re-runs export_bindings with e2e on, so the feature can't add commands to bindings.ts unnoticed.
+      step "e2e test" cargo test -p voiceflow -p vf-output --features voiceflow/e2e
+    fi
+  fi
+  step "bindings drift" bindings_drift
+}
+
+frontend_lane() {
+  step "typecheck" pnpm -C app typecheck
+  step "eslint" pnpm -C app lint
+  step "vitest" pnpm -C app test
+  [ $FAST = 1 ] || step "vite build" pnpm -C app build
+}
+
 [ -d app/node_modules ] || pnpm -C app install --frozen-lockfile
-pnpm -C app typecheck
-pnpm -C app lint
-pnpm -C app test
-pnpm -C app build
+
+logs=$(mktemp -d)
+trap 'rm -rf "$logs"' EXIT
+t0=$(now)
+( set -e; rust_lane ) >"$logs/rust" 2>&1 &
+rust_pid=$!
+( set -e; frontend_lane ) >"$logs/frontend" 2>&1 &
+fe_pid=$!
+rust_rc=0 fe_rc=0
+wait $fe_pid || fe_rc=$?
+printf '\n######## frontend lane\n'; cat "$logs/frontend"
+wait $rust_pid || rust_rc=$?
+printf '\n######## rust lane\n'; cat "$logs/rust"
+
+total=$(awk -v a="$t0" -v b="$(now)" 'BEGIN{printf "%.1f", (b-a)/1000}')
+printf '\n== summary (%ss, %s)\n' "$total" "$([ $FAST = 1 ] && echo fast || echo full)"
+grep -h '^-- ' "$logs/rust" "$logs/frontend" || true
+if [ $rust_rc != 0 ] || [ $fe_rc != 0 ]; then
+  printf '\ncheck.sh: FAILED (rust lane exit %s, frontend lane exit %s)\n' $rust_rc $fe_rc
+  exit 1
+fi
 printf '\ncheck.sh: all gates passed\n'
