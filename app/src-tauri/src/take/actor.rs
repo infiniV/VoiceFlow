@@ -54,10 +54,13 @@ struct Take {
     released: Instant,
     /// The window that had the focus then: the text goes there and nowhere else.
     target: Option<vf_output::Window>,
+    /// The file names of the project in that window.
+    names: vf_context::Found,
 }
 
 struct Actor {
     core: Arc<Core>,
+    projects: vf_context::Projects,
     machine: Machine,
     takes: HashMap<SessionId, Take>,
     /// Answers to effects that need no task, stepped before the message is done.
@@ -77,6 +80,7 @@ pub fn spawn(core: Arc<Core>, mut rx: mpsc::UnboundedReceiver<Msg>) {
         let now = Instant::now();
         let mut actor = Actor {
             core,
+            projects: Default::default(),
             machine: Machine::default(),
             takes: HashMap::new(),
             queue: VecDeque::new(),
@@ -234,7 +238,11 @@ impl Actor {
             core.mics.press(Instant::now());
         }
         let settings = core.settings();
-        let app = core.output.focused().and_then(|w| w.app);
+        let window = core.output.focused();
+        if settings.text.file_names {
+            self.projects.warm(window.as_ref().and_then(|w| w.terminal()));
+        }
+        let app = window.and_then(|w| w.app);
         let vocabulary = match core.model(&settings.stt.model) {
             Some(spec) if spec.vocabulary => {
                 vf_text::vocab::select(&core.store.dictionary().unwrap_or_default(), app.as_ref(), 50)
@@ -276,6 +284,7 @@ impl Actor {
             live: None,
             released: Instant::now(),
             target: None,
+            names: Default::default(),
         };
         self.takes.insert(s, take);
     }
@@ -316,6 +325,9 @@ impl Actor {
         // People click into another field while they talk. The rules, the cleanup and the paste follow them.
         if let Some(app) = take.target.as_ref().and_then(|w| w.app.clone()) {
             take.row.app = Some(app);
+        }
+        if take.settings.text.file_names {
+            take.names = self.projects.find(take.target.as_ref().and_then(|w| w.terminal()));
         }
         if let Some(r) = &take.recording {
             r.sealed.store(true, Ordering::Release);
@@ -455,7 +467,10 @@ impl Actor {
     }
 
     fn deliver(&mut self, s: SessionId, text: String) {
-        let Some(take) = self.takes.get(&s) else { return };
+        let Some(take) = self.takes.get_mut(&s) else { return };
+        // After the AI rewrite, so its service never sees a name the user did not say.
+        let text = decode::with_names(&self.core, &take.names, &take.hits, text);
+        take.row.pasted = text.clone();
         let (core, key_held) = (self.core.clone(), self.key_held.clone());
         let (target, settings) = (take.target.clone(), take.settings.output.clone());
         tauri::async_runtime::spawn(async move {

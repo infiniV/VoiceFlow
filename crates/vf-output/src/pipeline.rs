@@ -274,7 +274,7 @@ mod tests {
     const SINK: InjectMethod = InjectMethod::FileSink;
 
     fn window(id: &str, app: &str) -> Window {
-        Window { id: id.into(), app: Some(AppId(app.into())) }
+        Window { id: id.into(), app: Some(AppId(app.into())), pid: None }
     }
 
     /// A desktop with an editor in front and something on the clipboard.

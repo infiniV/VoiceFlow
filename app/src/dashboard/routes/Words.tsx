@@ -3,10 +3,12 @@ import type { FormEvent } from "react";
 import { commands, events } from "@/lib/bindings";
 import type { DictionaryEntry_Serialize, Suggestion } from "@/lib/bindings";
 import { errorMessage } from "@/lib/platform";
-import { Action, Button, Empty, Field, Input, useToast } from "@/dashboard/components/ui";
+import { Action, Button, Empty, Field, Input, Option, Switch, useToast } from "@/dashboard/components/ui";
 import { useEvent, useFocusNext, useLoad } from "@/dashboard/hooks";
+import { useSettings } from "@/dashboard/settings";
 
 const FIND = '[aria-label="Find a word"]';
+const FILE_NAMES = "File names from your project";
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const quoted = (list: string[]) => list.map((h) => `“${h}”`).join(", ");
 
@@ -26,6 +28,7 @@ function about(e: DictionaryEntry_Serialize): string {
 /** What VoiceFlow writes right from now on: first what it wants to know, then the words in use. */
 export function WordsPage() {
   const toast = useToast();
+  const { settings, save } = useSettings();
   const focusNext = useFocusNext();
   const { data, error, reload } = useLoad(() => commands.dictionaryList());
   const suggested = useLoad(() => commands.suggestionsList());
@@ -127,6 +130,13 @@ export function WordsPage() {
       )}
       {data && suggested.data && words.length === 0 && asks.length === 0 && (
         <Empty title="No words yet.">Add names and terms VoiceFlow gets wrong. It also learns when you fix a dictation, and asks here before it uses anything.</Empty>
+      )}
+      {settings && (
+        <div className="mt-10">
+          <Option label={FILE_NAMES} help="Say “settings fields dot ts” to get settingsFields.ts, the name in your project. It works in a terminal on Hyprland or X11, inside a git project. VoiceFlow reads the names of your files, never what is in them.">
+            <Switch label={FILE_NAMES} checked={settings.text.file_names} onChange={(file_names) => void save({ text: { file_names } })} />
+          </Option>
+        </div>
       )}
     </>
   );

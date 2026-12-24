@@ -45,6 +45,7 @@ repo/                                  git worktree, branch v2 (from main)
     vf-output/     clipboard, injector ladder, focused AppId, Delivery
     vf-platform/   capability probe + CheckRow report, WebKit env policy, overlay surface styling
     vf-text/       rules (fillers, spoken punctuation, scratch that), replacements, vocabulary
+    vf-context/    file names of the project in the terminal the text goes to, put into the text before delivery
                    selection, word aligner, learning promotion, edit-rate metrics
     vf-llm/        TextGenerator impls (OpenAI-compatible, Anthropic), cleanup + validator,
                    summary + title, keyring secrets, latency probe, live model list

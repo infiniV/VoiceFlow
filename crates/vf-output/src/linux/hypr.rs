@@ -42,7 +42,8 @@ fn parse_window(json: &str) -> Option<Window> {
     let v: serde_json::Value = serde_json::from_str(json).ok()?;
     let id = v["address"].as_str()?.to_owned();
     let app = v["class"].as_str().filter(|c| !c.is_empty()).map(|c| AppId(c.into()));
-    Some(Window { id, app })
+    let pid = v["pid"].as_u64().and_then(|p| u32::try_from(p).ok());
+    Some(Window { id, app, pid })
 }
 
 /// The request for Hyprland 0.56 and later, whose dispatchers are Lua, and the one for older versions.
@@ -115,14 +116,14 @@ mod tests {
     }
 
     fn window(id: &str) -> Window {
-        Window { id: id.into(), app: None }
+        Window { id: id.into(), app: None, pid: None }
     }
 
     #[test]
     fn names_the_focused_window() {
-        let json = r#"{ "address": "0x55aa", "class": "foot", "title": "private" }"#;
+        let json = r#"{ "address": "0x55aa", "class": "foot", "pid": 4711, "title": "private" }"#;
         let (h, asked) = fake("focus", vec![Some(json), Some("{}")]);
-        assert_eq!(h.focused(), Some(Window { id: "0x55aa".into(), app: Some(AppId("foot".into())) }));
+        assert_eq!(h.focused(), Some(Window { id: "0x55aa".into(), app: Some(AppId("foot".into())), pid: Some(4711) }));
         assert_eq!(h.focused(), None, "an empty workspace");
         assert_eq!(asked.lock().unwrap()[0], "j/activewindow");
     }
