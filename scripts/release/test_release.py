@@ -390,6 +390,8 @@ def main(wanted):
     cases = [c for c in CASES if not wanted or any(w in c[0] for w in wanted)]
     if wanted and not cases and not {"preflight", "good", "workflows"} & set(wanted):
         sys.exit(f"test_release: no test matches {wanted}")
+    if missing := [t for t in ("gcc", "dpkg-deb", "rpmbuild", "rpm2cpio", "mksquashfs", "node", "cargo", "pnpm") if not shutil.which(t)]:
+        sys.exit(f"test_release: not installed or not on PATH: {', '.join(missing)}")
     # Every case has its own folder, so they can run side by side. Three at a time leaves the machine usable.
     with tempfile.TemporaryDirectory(prefix="vf-release-test-") as t, ThreadPoolExecutor(3) as pool:
         tmp = Path(t)

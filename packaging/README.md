@@ -11,6 +11,10 @@ file with that name before it accepts our hotkey. Neither starts VoiceFlow at lo
 | Check that versions agree | `scripts/release/preflight.sh` |
 | Build the packages, in Debian 12 | `docs/v2/LAPTOP-CHECKS.md`, U11 |
 | Check built packages | `scripts/release/verify-linux.sh dist-release` |
+| Start an unpacked package, nothing on screen, nothing installed | `scripts/release/start-headless.sh UNPACKED/usr/bin/voiceflow` |
+
+A build outside Debian 12 is good for checking, never for shipping: it needs a newer glibc than users have. It also needs
+`VULKAN_SDK`, the SDK that `scripts/release/linux-deps.sh` unpacks, and `MAX_GLIBC` for `verify-linux.sh`.
 
 ## Setup before the first release
 

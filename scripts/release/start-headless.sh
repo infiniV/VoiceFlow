@@ -5,7 +5,7 @@
 # no --headless: it writes its desktop file and looks for a v1 to import.
 set -euo pipefail
 bin=$(realpath "${1:?usage: start-headless.sh PROGRAM}")
-name=$(basename "$(dirname "$(dirname "$bin")")")/$(basename "$bin")
+name=${bin#"$PWD"/}
 home=$(mktemp -d /tmp/vf-pkg-start.XXXXXX)
 pids=()
 cleanup() {
@@ -23,15 +23,13 @@ clean=(env -i "PATH=$PATH" "LANG=C.UTF-8" "HOME=$home" "XDG_RUNTIME_DIR=$home/ru
 grep -q '"rows"' "$home/doctor.json" || fail "voiceflow doctor printed no rows"
 echo "PASS $name: voiceflow doctor answers"
 
-display=
-for n in $(seq 40 99); do
-  setsid broadwayd -u "$home/http.sock" ":$n" >"$home/broadwayd.log" 2>&1 &
-  bw=$!
-  sleep 1
-  if kill -0 $bw 2>/dev/null; then pids+=("$bw"); display=:$n; break; fi # it exits when the display is taken
-done
-[ -n "$display" ] || fail "no broadway display: $(cat "$home/broadwayd.log")"
-setsid "${clean[@]}" GDK_BACKEND=broadway "BROADWAY_DISPLAY=$display" dbus-run-session -- "$bin" >"$home/app.log" 2>&1 </dev/null &
+# GTK looks for the display's socket under XDG_RUNTIME_DIR, so both sides need the same one. It is ours alone, so any
+# display number is free.
+setsid "${clean[@]}" broadwayd -u "$home/http.sock" :40 >"$home/broadwayd.log" 2>&1 &
+pids+=("$!")
+sleep 1
+kill -0 "${pids[0]}" 2>/dev/null || fail "no broadway display: $(cat "$home/broadwayd.log")"
+setsid "${clean[@]}" GDK_BACKEND=broadway BROADWAY_DISPLAY=:40 dbus-run-session -- "$bin" >"$home/app.log" 2>&1 </dev/null &
 app=$!
 pids+=("$app")
 for _ in $(seq 300); do
