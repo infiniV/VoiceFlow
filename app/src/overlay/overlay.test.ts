@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { barHeights, createOverlay, levelToAmp, modelLabel } from "./view";
+import { createOverlay, levelToAmp, modelLabel, strand, toneFor } from "./view";
 
 describe("overlay view", () => {
   let root: HTMLElement;
@@ -9,7 +9,7 @@ describe("overlay view", () => {
     root = document.getElementById("root")!;
   });
 
-  it("shows a recording pill with meter and partial text", () => {
+  it("shows a recording pill with the aurora and partial text", () => {
     const o = createOverlay(root);
     o.setModel("parakeet-tdt-0.6b-v3");
     o.phase({ Recording: { s: 1, mode: "Hold", since_ms: 0 } });
@@ -19,7 +19,7 @@ describe("overlay view", () => {
     expect(root.querySelector(".pill")!.getAttribute("data-state")).toBe("recording");
     expect(root.querySelector(".label")!.textContent).toBe("pa·v3");
     expect(root.querySelector(".text")!.textContent).toBe("hello there");
-    expect(root.querySelector("canvas.meter")).not.toBeNull();
+    expect(root.querySelector("canvas.aurora")).not.toBeNull();
   });
 
   it("goes busy on transcribing and keeps the partial text", () => {
@@ -51,9 +51,52 @@ describe("overlay view", () => {
     expect(o.state()).toBe("hidden");
   });
 
-  it("maps levels to v1 bar heights", () => {
-    expect(barHeights(0)).toEqual([3, 3, 3, 3, 3]);
-    expect(barHeights(1)[2]).toBe(14);
+  it("colours the aurora by phase: red, blue, green", () => {
+    expect(toneFor({ Recording: { s: 1, mode: "Hold", since_ms: 0 } })).toBe("rec");
+    expect(toneFor({ Transcribing: { s: 1 } })).toBe("busy");
+    expect(toneFor({ Cleaning: { s: 1, text: "x" } })).toBe("busy");
+    expect(toneFor({ Delivering: { s: 1 } })).toBe("done");
+    expect(toneFor({ Failed: { message: "x" } })).toBeNull();
+    expect(toneFor("Idle")).toBeNull();
+    const o = createOverlay(root);
+    o.phase({ Recording: { s: 1, mode: "Hold", since_ms: 0 } });
+    expect(root.querySelector(".pill")!.getAttribute("data-tone")).toBe("rec");
+    o.delivered({ text: "x", delivery: { Pasted: { method: "VirtualKeyboard" } } });
+    expect(o.tone()).toBe("done");
+  });
+
+  it("animates only while shown and active, and stops once hidden", () => {
+    const o = createOverlay(root);
+    expect(o.animating()).toBe(false);
+    o.phase({ Recording: { s: 1, mode: "Hold", since_ms: 0 } });
+    expect(o.animating()).toBe(true);
+    o.phase("Idle");
+    vi.advanceTimersByTime(2000);
+    expect(o.state()).toBe("hidden");
+    expect(o.animating()).toBe(false);
+  });
+
+  it("draws no animation frames with reduced motion", () => {
+    const o = createOverlay(root);
+    o.setReduced(true);
+    o.phase({ Recording: { s: 1, mode: "Hold", since_ms: 0 } });
+    o.level(0.2);
+    vi.advanceTimersByTime(500);
+    expect(o.state()).toBe("recording");
+    expect(o.animating()).toBe(false);
+  });
+
+  it("tapers the ribbon to its ends and widens it with the voice", () => {
+    const quiet = strand(0, 1, 0);
+    const loud = strand(0, 1, 1);
+    expect(quiet[0]).toBeCloseTo(0);
+    expect(loud[loud.length - 1]).toBeCloseTo(0);
+    const span = (ys: number[]) => Math.max(...ys.map(Math.abs));
+    expect(span(loud)).toBeGreaterThan(span(quiet) * 2);
+    expect(span(loud)).toBeLessThanOrEqual(8);
+  });
+
+  it("maps levels to amplitude and model ids to labels", () => {
     expect(levelToAmp(null)).toBe(0);
     expect(levelToAmp(4)).toBe(1);
     expect(modelLabel("whisper-large-v3-turbo")).toBe("wh·turbo");

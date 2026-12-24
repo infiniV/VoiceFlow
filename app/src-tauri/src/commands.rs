@@ -58,6 +58,9 @@ pub async fn set_settings(app: AppHandle, settings: Settings) -> Res<Settings> {
     {
         log::warn!("rebinding hotkeys: {e:#}");
     }
+    if old.ui.overlay != new.ui.overlay {
+        crate::windows::sync_overlay(&core);
+    }
     if old.audio.input != new.audio.input {
         let c = core.clone();
         tauri::async_runtime::spawn_blocking(move || core::reopen_mic(&c));
