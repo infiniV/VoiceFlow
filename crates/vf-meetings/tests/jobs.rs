@@ -287,3 +287,25 @@ fn is_idle_is_false_until_the_last_job_reports_terminal() {
     until_terminal(&mut rx, 2, &mut seen);
     assert!(q.is_idle(), "idle as soon as the last terminal update is received");
 }
+
+#[test]
+fn enqueue_is_idempotent_per_recording_and_kind_while_queued_or_running() {
+    let (engine, q, mut rx) = setup(None);
+    assert!(q.enqueue(job(1, JobKind::Transcribe, "a.wav", 1)), "the first job is accepted");
+    // Auto-transcribe queued it; the user presses Transcribe while it is queued or running.
+    assert!(!q.enqueue(job(1, JobKind::Transcribe, "a.wav", 1)), "a duplicate is refused");
+    assert!(q.enqueue(job(1, JobKind::Summarize, "a.wav", 1)), "another kind for the same recording is accepted");
+    assert!(q.enqueue(job(2, JobKind::Transcribe, "b.wav", 1)), "another recording is accepted");
+    let mut seen = Vec::new();
+    until_terminal(&mut rx, 1, &mut seen);
+    while !q.is_idle() {
+        seen.push(next(&mut rx));
+    }
+    let done = |kind| seen.iter().filter(|u| u.id.0 == 1 && u.kind == kind && u.state == JobState::Done).count();
+    assert_eq!(done(JobKind::Transcribe), 1, "one transcript for recording 1: {seen:?}");
+    let calls: Vec<PathBuf> = engine.calls.lock().unwrap().iter().map(|c| c.0.clone()).collect();
+    assert_eq!(calls, vec![PathBuf::from("a.wav"), PathBuf::from("b.wav")]);
+    // Once the job is finished, transcribing again is a new job, not a duplicate.
+    assert!(q.enqueue(job(1, JobKind::Transcribe, "a.wav", 1)));
+    until_terminal(&mut rx, 1, &mut Vec::new());
+}

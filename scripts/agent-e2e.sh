@@ -71,8 +71,9 @@ else
   pred FAIL isolation "$(grep '^FAIL' "$RES/doctor.txt" | head -2)"; exit 1
 fi
 
-# Explicit transcription in step 4: with auto_transcribe on, meeting_stop would queue a second job.
-new=$(call get_settings | jq_py "s=d['ok']; s['stt']['compute']='Cpu'; s['meetings']['auto_transcribe']=False; print(json.dumps({'settings': s}))")
+# auto_transcribe stays on (the default): step 4 also presses Transcribe while the auto job is queued or running,
+# and the queue must refuse the duplicate (vf-meetings test enqueue_is_idempotent_per_recording_and_kind_*).
+new=$(call get_settings | jq_py "s=d['ok']; s['stt']['compute']='Cpu'; print(json.dumps({'settings': s}))")
 call set_settings "$new" | grep -q '"ok"' || say "INFO set_settings failed"
 r=$(call select_model "{\"id\":\"$MODEL_ID\"}")
 echo "$r" | grep -q '"ok"' && pred PASS select_model "$MODEL_ID loaded ($(grep -o 'stt model loaded: .*' "$VF_AGENT_DATA/e2e/app.log" | tail -1))" ||
@@ -125,15 +126,29 @@ if [ -z "$rid" ]; then
 else
   "$A" wait AudioFileEnd --contains Loopback --since "$m" --timeout 30 >/dev/null || say "INFO loopback file never ended"
   sleep 0.5 # the recorder commits 200 ms behind its clock
+  m=$("$A" mark)
   stop=$(call meeting_stop)
+  tr=$(call recording_transcribe "{\"id\":$rid,\"model\":null}")
+  echo "$tr" | grep -q '"ok"' || pred FAIL step4.transcribe_started "$tr"
   wav=$(echo "$stop" | jq_py 'print(d["ok"]["audio_path"])' 2>/dev/null)
   info=$(python3 -I -c "import wave,sys; w=wave.open(sys.argv[1]); print(w.getnchannels(), w.getframerate(), w.getnframes()*1000//w.getframerate())" "$wav" 2>&1)
   [ "${info%% *}" = 2 ] && pred PASS step4.stereo_wav "$wav channels/rate/ms=$info" || pred FAIL step4.stereo_wav "$wav $info"
-  m=$("$A" mark)
-  tr=$(call recording_transcribe "{\"id\":$rid,\"model\":null}")
-  echo "$tr" | grep -q '"ok"' || pred FAIL step4.transcribe_started "$tr"
   "$A" wait JobEvent --contains Transcribe --contains '"Done"' --since "$m" --timeout 180 >/dev/null ||
     "$A" wait JobEvent --contains Failed --since "$m" --timeout 1 | sed 's/^/INFO /' | tee -a "$SUMMARY"
+  # Each accepted job logs two Transcribe Queued events (command + queue) before it runs; a duplicate accepted
+  # while the auto job was queued or running would add two more before the first Done.
+  queued=$(python3 -I -c "
+import json,sys
+n=0
+for i,l in enumerate(open(sys.argv[1])):
+    if i < int(sys.argv[2]) or '\"JobEvent\"' not in l: continue
+    p=json.loads(l)['payload']
+    if p['kind']!='Transcribe' or p['id']!=int(sys.argv[3]): continue
+    if p['state']=='Done': break
+    n+=p['state']=='Queued'
+print(n)" "$VF_AGENT_DATA/e2e/events.jsonl" "$m" "$rid")
+  [ "$queued" -le 2 ] && pred PASS step4.one_transcribe_job "auto-transcribe + Transcribe press: $queued Queued events before Done" ||
+    pred FAIL step4.one_transcribe_job "$queued Queued events before the first Done: a duplicate job was accepted"
   det=$(call recording_get "{\"id\":$rid}")
   state=$(echo "$det" | jq_py 'print(json.dumps(d["ok"]["recording"]["transcript"]))')
   them=$(echo "$det" | jq_py 'print(" ".join(s["text"] for s in d["ok"]["segments"] if s["speaker"]=="Them"))')

@@ -689,11 +689,7 @@ pub async fn recording_transcribe(app: AppHandle, id: RecordingId, model: Option
     if !core.load_model(&core.meet_stt, &model, s.stt.compute).await? {
         return Err(AppError::new("model_missing", format!("model {} is not downloaded", model.0)));
     }
-    rec.transcript = JobState::Queued;
-    rec.updated_at = now_iso();
-    core.store.update_recording(&rec)?;
-    core.emit_job(id, JobKind::Transcribe, JobState::Queued);
-    core.jobs.enqueue(Job {
+    let job = Job {
         id,
         kind: JobKind::Transcribe,
         audio_path: rec.audio_path.clone(),
@@ -702,7 +698,17 @@ pub async fn recording_transcribe(app: AppHandle, id: RecordingId, model: Option
         transcript: None,
         summary_prompt: None,
         want_title: false,
-    });
+    };
+    let accepted = core.jobs.enqueue_with(job, || {
+        rec.transcript = JobState::Queued;
+        rec.updated_at = now_iso();
+        core.store.update_recording(&rec)?;
+        core.emit_job(id, JobKind::Transcribe, JobState::Queued);
+        Ok::<(), AppError>(())
+    })?;
+    if !accepted {
+        log::info!("recording {}: a transcription is already queued or running", id.0);
+    }
     Ok(())
 }
 
@@ -727,11 +733,7 @@ pub fn summarize_impl(core: &Arc<Core>, id: RecordingId) -> Res<()> {
     let llm = vf_llm::generator(&p, &model)?;
     core.jobs.set_llm(Some(Arc::from(llm)));
     let transcript = segs.iter().map(|g| format!("{:?}: {}", g.speaker, g.text.trim())).collect::<Vec<_>>().join("\n");
-    rec.summary = JobState::Queued;
-    rec.updated_at = now_iso();
-    core.store.update_recording(&rec)?;
-    core.emit_job(id, JobKind::Summarize, JobState::Queued);
-    core.jobs.enqueue(Job {
+    let job = Job {
         id,
         kind: JobKind::Summarize,
         audio_path: rec.audio_path.clone(),
@@ -740,7 +742,17 @@ pub fn summarize_impl(core: &Arc<Core>, id: RecordingId) -> Res<()> {
         transcript: Some(transcript),
         summary_prompt: s.meetings.summary_prompt.clone(),
         want_title: s.meetings.auto_title && rec.title.is_none(),
-    });
+    };
+    let accepted = core.jobs.enqueue_with(job, || {
+        rec.summary = JobState::Queued;
+        rec.updated_at = now_iso();
+        core.store.update_recording(&rec)?;
+        core.emit_job(id, JobKind::Summarize, JobState::Queued);
+        Ok::<(), AppError>(())
+    })?;
+    if !accepted {
+        log::info!("recording {}: a summary is already queued or running", id.0);
+    }
     Ok(())
 }
 
