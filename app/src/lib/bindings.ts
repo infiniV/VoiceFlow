@@ -95,7 +95,7 @@ export const events = {
 	jobEvent: makeEvent<JobEvent, JobEvent>("job-event"),
 	learnedEvent: makeEvent<LearnedEvent_Serialize, LearnedEvent_Deserialize>("learned-event"),
 	levelEvent: makeEvent<LevelEvent, LevelEvent>("level-event"),
-	meetingEvent: makeEvent<MeetingEvent, MeetingEvent>("meeting-event"),
+	meetingEvent: makeEvent<MeetingEvent_Serialize, MeetingEvent_Deserialize>("meeting-event"),
 	modelEvent: makeEvent<ModelEvent, ModelEvent>("model-event"),
 	partialEvent: makeEvent<PartialEvent, PartialEvent>("partial-event"),
 	phaseEvent: makeEvent<PhaseEvent, PhaseEvent>("phase-event"),
@@ -346,6 +346,8 @@ export type DictationRecord_Deserialize = {
 	ended_at?: string | null,
 	/**  The audio can be played and tried again. */
 	has_audio?: boolean,
+	/**  Where the speaker paused, for paragraphs. Empty for rows from before schema 4. */
+	pauses?: Pause[],
 };
 
 export type DictationRecord_Serialize = {
@@ -375,6 +377,8 @@ export type DictationRecord_Serialize = {
 	ended_at: string | null,
 	/**  The audio can be played and tried again. */
 	has_audio: boolean,
+	/**  Where the speaker paused, for paragraphs. Empty for rows from before schema 4. */
+	pauses: Pause[],
 };
 
 export type DictionaryEntry = DictionaryEntry_Serialize | DictionaryEntry_Deserialize;
@@ -586,12 +590,30 @@ export type LevelEvent = {
 };
 
 /**  At most 10 Hz. */
-export type MeetingEvent = {
+export type MeetingEvent = MeetingEvent_Serialize | MeetingEvent_Deserialize;
+
+/**  At most 10 Hz. */
+export type MeetingEvent_Deserialize = {
 	id: RecordingId,
 	state: RecordingState,
 	elapsed_ms: number,
+	/**  `None` for a side that is not recorded. */
+	level_l?: number | null,
+	level_r?: number | null,
+	/**  The call side has been silent for a minute. */
+	call_quiet: boolean,
+};
+
+/**  At most 10 Hz. */
+export type MeetingEvent_Serialize = {
+	id: RecordingId,
+	state: RecordingState,
+	elapsed_ms: number,
+	/**  `None` for a side that is not recorded. */
 	level_l: number | null,
 	level_r: number | null,
+	/**  The call side has been silent for a minute. */
+	call_quiet: boolean,
 };
 
 export type MeetingSegment = {
@@ -781,6 +803,14 @@ export type Paths = {
 	logs: string,
 };
 
+/**  A pause in a take. */
+export type Pause = {
+	/**  How many words of `DictationRecord::raw` were said before it. */
+	word: number,
+	/**  When the voice came back, from the start of the audio. */
+	at_ms: number,
+};
+
 /**  What the pill and the tray show, derived from [`Machine`]. A take that is recording hides one still in the pipeline. */
 export type Phase = "Idle" | 
 /**  The key is down and the microphone is not open yet: nothing is heard. */
@@ -920,7 +950,13 @@ export type RecordingDetail_Serialize = {
 
 export type RecordingId = number;
 
-export type RecordingState = "Recording" | "Paused" | "Finished" | "Recovered";
+export type RecordingState = "Recording" | "Paused" | "Finished" | 
+/**  VoiceFlow closed while recording; the file was repaired at the next start. */
+"Recovered" | 
+/**  The disk got full, and the recording stopped there. */
+"OutOfSpace" | 
+/**  The file could not be written any more for another reason, and the recording stopped there. */
+"WriteFailed";
 
 export type Recording_Deserialize = {
 	id: RecordingId,

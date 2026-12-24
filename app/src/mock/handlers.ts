@@ -1,8 +1,8 @@
 import { events } from "@/lib/bindings";
+import { marks, textOf } from "@/dashboard/takes";
 import { deepMerge } from "@/lib/merge";
 import type {
   DictionaryEntry_Serialize,
-  MeetingEvent,
   MockCommandHandlers,
   ModelRow_Serialize,
   Recording_Serialize,
@@ -51,6 +51,7 @@ export type MockOptions = {
   words?: "asked";
   /** "full": a disk got full, in the list and while recording. "quiet": the call side stays silent. */
   meeting?: "full" | "quiet";
+  history?: ReturnType<typeof historyFixture>;
   settings?: Settings_Deserialize;
   notes?: string;
 };
@@ -59,7 +60,7 @@ export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandH
   const live = opts.live ?? false;
   let settings: Settings_Serialize = deepMerge(settingsFixture(), opts.settings);
   if (opts.onboarded === false) settings.general.onboarding_done = false;
-  let history = historyFixture();
+  let history = opts.history ?? historyFixture();
   let dictionary = opts.empty ? [] : dictionaryFixture();
   let suggestions = opts.empty || opts.words === "asked" ? [] : suggestionsFixture();
   let models: ModelRow_Serialize[] = modelsFixture();
@@ -178,8 +179,8 @@ export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandH
       return row;
     },
     historyList: ({ query }) => {
-      const q = query.search?.toLowerCase().trim();
-      const hits = q ? history.filter((h) => (h.fin ?? h.pasted).toLowerCase().includes(q)) : history;
+      const terms = query.search?.trim().split(/\s+/).filter(Boolean) ?? [];
+      const hits = history.filter((h) => terms.every((q) => marks(textOf(h), q).some((m) => m.hit)));
       return { items: hits.slice(query.offset, query.offset + query.limit), total: hits.length };
     },
     historyEdit: ({ id, fin }) => {
@@ -275,7 +276,7 @@ export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandH
             level_l: mic === null ? null : voice(mine, 3),
             level_r: loopback === null ? null : voice(!quiet && !mine, 4),
             call_quiet: quiet && !paused,
-          } as MeetingEvent);
+          });
           if (full) {
             clearInterval(meeting.timer);
             recordings = [cutShortFixture(), ...recordings];

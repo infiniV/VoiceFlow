@@ -2,7 +2,7 @@ use anyhow::{Context, bail};
 use rusqlite::Connection;
 use vf_core::Result;
 
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4];
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5];
 
 pub const VERSION: i64 = MIGRATIONS.len() as i64;
 
@@ -71,9 +71,16 @@ ALTER TABLE dictations ADD COLUMN language TEXT;
 CREATE UNIQUE INDEX dictations_uid ON dictations(uid);
 "#;
 
+/// `pauses` is a JSON list of `vf_core::Pause`, NULL for older rows. `levels` is the loudness of the whole take, see
+/// `Store::set_levels`.
+const V4: &str = r#"
+ALTER TABLE dictations ADD COLUMN pauses TEXT;
+ALTER TABLE dictations ADD COLUMN levels BLOB;
+"#;
+
 /// Snippets ("say this, get that") were saved without a heard form, so they had no rule and never did anything. Their
 /// name is what you say. The same as `Store::save_entry` does for one saved now.
-const V4: &str = r#"
+const V5: &str = r#"
 UPDATE dictionary SET heard_as = json_insert(heard_as, '$[#]', trim(term))
 WHERE kind = '"Snippet"' AND trim(coalesce(expansion, ''), char(9, 10, 13, 32)) <> '' AND trim(term) <> ''
   AND NOT EXISTS (SELECT 1 FROM json_each(heard_as) WHERE lower(value) = lower(trim(term)));
@@ -132,6 +139,41 @@ mod tests {
     }
 
     #[test]
+    fn version_3_rows_all_survive_and_have_no_times() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v3.db");
+        {
+            let c = Connection::open(&path).unwrap();
+            for sql in [V1, V2, V3] {
+                c.execute_batch(sql).unwrap();
+            }
+            c.pragma_update(None, "user_version", 3).unwrap();
+            for (uid, pasted, outcome) in [
+                ("a", "hello there", Some(r#""Delivered""#)),
+                ("b", "", Some(r#"{"Failed":{"error":"boom"}}"#)),
+                ("c", "", None),
+            ] {
+                c.execute(
+                    "INSERT INTO dictations (created_at, raw, after_rules, pasted, words, chars, audio_path, audio_ms, \
+                     stt_model, delivery, uid, outcome) \
+                     VALUES ('2026-12-24T00:00:00Z', ?2, ?2, ?2, 0, 0, 'takes/' || ?1 || '.wav', 900, 'm', \
+                     '{\"Copied\":{\"reason\":\"\"}}', ?1, ?3)",
+                    [Some(uid), Some(pasted), outcome],
+                )
+                .unwrap();
+            }
+        }
+        let store = crate::Store::open(&path).unwrap();
+        let rows = store.list_dictations(&vf_core::HistoryQuery::default()).unwrap().items;
+        let texts: Vec<&str> = rows.iter().map(|r| r.pasted.as_str()).collect();
+        assert_eq!(texts, ["", "", "hello there"]);
+        assert!(rows.iter().all(|r| r.pauses.is_empty() && r.has_audio && r.audio_ms == 900));
+        assert!(rows.iter().all(|r| store.levels(r.id.unwrap()).unwrap().is_none()));
+        assert_eq!(store.unfinished_takes().unwrap().len(), 1);
+        assert!(matches!(rows[1].outcome, Some(vf_core::Outcome::Failed { .. })));
+    }
+
+    #[test]
     fn an_old_snippet_gets_the_rule_it_never_had() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("v3.db");
@@ -163,5 +205,54 @@ mod tests {
         // Saving it again changes nothing.
         store.save_entry(&words[0]).unwrap();
         assert_eq!(store.rules().unwrap(), rules);
+    }
+
+    #[test]
+    fn version_3_and_version_4_arrive_at_the_newest_with_every_row() {
+        for from in [3, 4] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("old.db");
+            {
+                let c = Connection::open(&path).unwrap();
+                for sql in &MIGRATIONS[..from] {
+                    c.execute_batch(sql).unwrap();
+                }
+                c.pragma_update(None, "user_version", from as i64).unwrap();
+                c.execute_batch(
+                    r#"
+INSERT INTO dictations (created_at, raw, after_rules, pasted, words, chars, audio_ms, stt_model, delivery, uid)
+VALUES ('2026-12-24T00:00:00Z', 'hi', 'hi', 'hi', 1, 2, 900, 'm', '{"Copied":{"reason":""}}', 'a'),
+       ('2026-12-24T00:00:01Z', 'yo', 'yo', 'yo', 1, 2, 900, 'm', '{"Copied":{"reason":""}}', 'b');
+INSERT INTO dictionary (term, heard_as, kind, expansion, source, status, created_at)
+VALUES ('Tauri', '["tory"]', '"Replacement"', NULL, '"Manual"', '"Active"', 'then'),
+       ('sig', '[]', '"Snippet"', 'Best', '"Manual"', '"Active"', 'then');
+INSERT INTO rules (entry_id, pattern, mode, replace, phase, status)
+VALUES (1, 'tory', '"WordCi"', 'Tauri', '"Both"', '"Active"');
+INSERT INTO recordings (audio_path, channels, sources, state, transcript_state, summary_state, created_at, updated_at)
+VALUES ('a.wav', 2, '["Mic","Loopback"]', '"Finished"', '"Done"', '"Idle"', 'then', 'then');
+INSERT INTO recording_segments (recording_id, start_ms, end_ms, speaker, text) VALUES (1, 0, 900, '"Me"', 'hello');
+"#,
+                )
+                .unwrap();
+                if from == 4 {
+                    c.execute("UPDATE dictations SET pauses = '[{\"word\":1,\"at_ms\":500}]' WHERE uid = 'a'", [])
+                        .unwrap();
+                }
+            }
+            let store = crate::Store::open(&path).unwrap();
+            let v: i64 = store.db().query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+            assert_eq!((v, VERSION), (5, 5), "from {from}");
+            let takes = store.list_dictations(&vf_core::HistoryQuery::default()).unwrap().items;
+            assert_eq!(takes.iter().map(|d| d.pasted.as_str()).collect::<Vec<_>>(), ["yo", "hi"], "from {from}");
+            assert_eq!(takes[1].pauses.len(), usize::from(from == 4), "from {from}");
+            let terms: Vec<String> = store.dictionary().unwrap().into_iter().map(|e| e.term).collect();
+            assert_eq!(terms, ["Tauri", "sig"], "from {from}");
+            let mut patterns: Vec<String> = store.rules().unwrap().into_iter().map(|r| r.pattern).collect();
+            patterns.sort();
+            assert_eq!(patterns, ["sig", "tory"], "from {from}");
+            let meetings = store.recordings().unwrap();
+            assert_eq!(meetings.len(), 1, "from {from}");
+            assert_eq!(store.segments(meetings[0].id).unwrap().len(), 1, "from {from}");
+        }
     }
 }

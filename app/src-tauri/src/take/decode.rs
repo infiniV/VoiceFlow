@@ -1,5 +1,6 @@
 //! Audio to text: while the user talks, again from the file, and the rules and cleanup after it.
 
+use super::audio::Heard;
 use crate::core::{Core, now_iso};
 use std::path::Path;
 use std::sync::Arc;
@@ -8,8 +9,8 @@ use std::time::Instant;
 use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinHandle;
 use vf_core::{
-    AppId, Channel, ComputePref, DictationId, DictationRecord, Kept, Language, ModelId, Outcome, RulePhase, SessionId,
-    Settings, SpeechEngine, SttOptions, SttResult,
+    AppId, Channel, ComputePref, DictationId, DictationRecord, Kept, Language, ModelId, Outcome, Pause, RulePhase,
+    SessionId, Settings, SpeechEngine, SttOptions, SttResult, TimedText,
 };
 use vf_stt::Supervisor;
 
@@ -193,19 +194,57 @@ pub async fn retry(core: &Core, id: DictationId, model: Option<ModelId>) -> anyh
         return Err(Retry::NoWords.into());
     }
     if rec.pasted.is_empty() {
+        let quiet = listen(&wav).await?.quiet();
         rec.stt_model = model;
         rec.t_stt_ms = r.timings.decode_ms;
         rec.ended_at.get_or_insert_with(now_iso);
-        set_text(&mut rec, &r.text, &text);
+        set_text(&mut rec, &r, &text, &quiet);
         rec.outcome = Some(Outcome::Kept { why: Kept::Retry });
         core.store.finish_take(&rec)?;
     }
     Ok(text)
 }
 
-/// `pasted` is the text a take ended with, also when it only went to history.
-pub fn set_text(rec: &mut DictationRecord, raw: &str, text: &str) {
-    rec.raw = raw.trim().to_string();
+/// Judges a saved recording by its loudness.
+pub async fn listen(wav: &Path) -> anyhow::Result<Heard> {
+    let wav = wav.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let pcm = vf_stt::worker::read_wav(&wav, Channel::Mono).map_err(|e| anyhow::anyhow!(e.message))?;
+        let mut heard = Heard::default();
+        heard.feed(&pcm);
+        Ok(heard)
+    })
+    .await?
+}
+
+/// A paragraph is at least this long, so a halting speaker does not get one per phrase.
+const PARAGRAPH_MS: u64 = 8_000;
+/// The speech worker cuts a little after the voice stops, and may start a segment a little early.
+const SLACK_MS: u64 = 300;
+
+/// The pauses whose place in the text is known: where a segment of the transcript ends in one of the `quiet` stretches
+/// of the audio. The worker also cuts long speech where nobody paused, and a cut alone is not a pause.
+fn pauses(segments: &[TimedText], quiet: &[(u64, u64)]) -> Vec<Pause> {
+    let (mut out, mut word, mut began) = (Vec::new(), 0, 0);
+    for (seg, next) in segments.iter().zip(segments.iter().skip(1)) {
+        word += seg.text.split_whitespace().count() as u32;
+        let (from, to) = (seg.end_ms.saturating_sub(SLACK_MS), next.start_ms.max(seg.end_ms) + SLACK_MS);
+        let Some(&(_, at_ms)) = quiet.iter().find(|(a, b)| *a < to && *b > from) else { continue };
+        if at_ms >= began + PARAGRAPH_MS {
+            out.push(Pause { word, at_ms });
+            began = at_ms;
+        }
+    }
+    out
+}
+
+/// `pasted` is the text a take ended with, also when it only went to history. `quiet` is `Heard::quiet` of its audio.
+pub fn set_text(rec: &mut DictationRecord, r: &SttResult, text: &str, quiet: &[(u64, u64)]) {
+    rec.raw = r.text.trim().to_string();
+    // The pauses count words, so they mean something only if the segments are the text.
+    let words: usize = r.segments.iter().map(|s| s.text.split_whitespace().count()).sum();
+    let same = words == rec.raw.split_whitespace().count();
+    rec.pauses = if same { pauses(&r.segments, quiet) } else { Vec::new() };
     rec.after_rules = text.to_string();
     rec.pasted = text.to_string();
 }
@@ -213,4 +252,47 @@ pub fn set_text(rec: &mut DictationRecord, raw: &str, text: &str) {
 pub fn options(core: &Core, rec: &DictationRecord, s: &Settings) -> SttOptions {
     let spoken: Option<Language> = rec.id.and_then(|id| core.store.take_language(id).ok().flatten());
     SttOptions { language: spoken.unwrap_or(s.stt.language.clone()), ..Default::default() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seg(start_ms: u64, end_ms: u64, text: &str) -> TimedText {
+        TimedText { start_ms, end_ms, text: text.into() }
+    }
+
+    fn at(p: &[Pause]) -> Vec<(u32, u64)> {
+        p.iter().map(|p| (p.word, p.at_ms)).collect()
+    }
+
+    #[test]
+    fn a_paragraph_starts_where_a_segment_ends_in_a_pause() {
+        // The worker cuts 150 ms after the voice stops, and the next segment starts there.
+        let segments = [seg(0, 12_150, "one two three"), seg(12_150, 30_150, "four five"), seg(30_150, 41_000, "six")];
+        assert_eq!(at(&pauses(&segments, &[(12_000, 13_500), (30_000, 30_900)])), [(3, 13_500), (5, 30_900)]);
+        // Long speech is also cut where nobody paused, and a pause inside a segment has no known place in the text.
+        assert_eq!(at(&pauses(&segments, &[(5_000, 6_000), (30_000, 30_900)])), [(5, 30_900)]);
+        assert!(pauses(&segments, &[]).is_empty() && pauses(&[], &[(0, 900)]).is_empty());
+    }
+
+    #[test]
+    fn short_phrases_share_a_paragraph() {
+        let segments: Vec<TimedText> = (0..10).map(|i| seg(i * 3_000, i * 3_000 + 2_300, "a b")).collect();
+        let quiet: Vec<(u64, u64)> = (0..10).map(|i| (i * 3_000 + 2_200, i * 3_000 + 3_000)).collect();
+        assert_eq!(at(&pauses(&segments, &quiet)), [(6, 9_000), (12, 18_000), (18, 27_000)]);
+    }
+
+    #[test]
+    fn a_text_that_is_not_its_segments_has_no_pauses() {
+        let mut rec = super::super::blank_row(String::new(), None, ModelId("m".into()));
+        let segments = vec![seg(0, 12_000, "one two"), seg(12_000, 20_000, "three")];
+        let mut r = SttResult { text: "one two three ".into(), language: None, segments, timings: Default::default() };
+        set_text(&mut rec, &r, "One two three.", &[(11_900, 13_000)]);
+        assert_eq!((rec.raw.as_str(), rec.pasted.as_str()), ("one two three", "One two three."));
+        assert_eq!(at(&rec.pauses), [(2, 13_000)]);
+        r.text = String::new();
+        set_text(&mut rec, &r, "", &[(11_900, 13_000)]);
+        assert!(rec.pauses.is_empty());
+    }
 }

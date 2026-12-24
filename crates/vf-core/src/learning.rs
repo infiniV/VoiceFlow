@@ -159,4 +159,16 @@ pub struct DictationRecord {
     /// The audio can be played and tried again.
     #[serde(default)]
     pub has_audio: bool,
+    /// Where the speaker paused, for paragraphs. Empty for rows from before schema 4.
+    #[serde(default)]
+    pub pauses: Vec<Pause>,
+}
+
+/// A pause in a take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct Pause {
+    /// How many words of `DictationRecord::raw` were said before it.
+    pub word: u32,
+    /// When the voice came back, from the start of the audio.
+    pub at_ms: u64,
 }

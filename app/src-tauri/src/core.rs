@@ -371,6 +371,7 @@ fn recover_recordings(core: &Core) -> Vec<RecordingId> {
             log::error!("recovering recording {}: {e:#}", r.id.0);
         }
     }
+    repaired
 }
 
 /// Reopens the mic on the configured device. A running mic test moves to the new device.

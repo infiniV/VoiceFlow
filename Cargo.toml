@@ -29,7 +29,8 @@ print_stdout = "deny"
 print_stderr = "deny"
 
 # The two-hour recorder simulation (vf-meetings/tests/recorder.rs) takes 9 s unoptimized, 4 s at opt-level 1.
-[profile.test.package.vf-meetings]
+# Set on dev, which test inherits, so `cargo build` reuses the libraries `cargo test` compiled.
+[profile.dev.package.vf-meetings]
 opt-level = 1
 
 [profile.release]

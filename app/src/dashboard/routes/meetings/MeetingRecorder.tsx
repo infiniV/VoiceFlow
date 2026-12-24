@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { commands, events } from "@/lib/bindings";
-import type { DeviceInfo, DeviceKey, MeetingEvent } from "@/lib/bindings";
+import type { DeviceInfo, DeviceKey, MeetingEvent_Serialize } from "@/lib/bindings";
 import { clock, levelToAmp } from "@/lib/format";
 import { errorMessage } from "@/lib/platform";
 import { Button, Field, Select, useToast } from "@/dashboard/components/ui";
@@ -68,7 +68,7 @@ export function MeetingRecorderPage() {
   const mic = picked.mic ?? pick(mics, settings?.meetings.mic, settings?.audio.input);
   const loop = picked.loop ?? pick(loops, settings?.meetings.loopback);
   /** The newest news of the recording. It can have started before this page was opened. */
-  const [now, setNow] = useState<MeetingEvent | null>(null);
+  const [now, setNow] = useState<MeetingEvent_Serialize | null>(null);
   const [started, setStarted] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -95,7 +95,7 @@ export function MeetingRecorderPage() {
       if (!l && !r) throw new Error("Pick a microphone or the computer sound first.");
       const id = await commands.meetingStart(l, r);
       setStarted(true);
-      setNow({ id, state: "Recording", elapsed_ms: 0, level_l: l ? 0 : null, level_r: r ? 0 : null } as MeetingEvent);
+      setNow({ id, state: "Recording", elapsed_ms: 0, level_l: l ? 0 : null, level_r: r ? 0 : null, call_quiet: false });
     });
   const turn = (state: "Recording" | "Paused") =>
     run(async () => {
@@ -107,7 +107,7 @@ export function MeetingRecorderPage() {
   const over = now && stopped(now);
   const recording = now !== null && !over;
   const paused = now?.state === "Paused";
-  const quiet = recording && (now as MeetingEvent & { call_quiet?: boolean }).call_quiet;
+  const quiet = recording && now.call_quiet;
   const micName = started && mics.find((d) => d.key === mic)?.name;
 
   return (

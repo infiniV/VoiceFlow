@@ -4,7 +4,7 @@
 use super::audio::{self, Recording, record};
 use super::{Msg, audio_path, blank_row, cues, decode, finish_row, samples_ms, when_closed};
 use crate::core::{Core, lock, now_iso};
-use crate::events::{DeliveredEvent, PhaseEvent};
+use crate::events::{DeliveredEvent, PhaseEvent, TakeEvent};
 use crate::pill::{self, Reached};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -325,7 +325,8 @@ impl Actor {
                 take.row.t_stt_ms = r.timings.decode_ms;
                 take.row.t_tail_ms = at.saturating_duration_since(take.released).as_millis() as u64;
                 log::info!("stt {how:?}: {} chars, tail {} ms", r.text.len(), take.row.t_tail_ms);
-                decode::set_text(&mut take.row, &r.text, &text);
+                let quiet = take.recording.as_ref().map_or_else(Vec::new, |r| lock(&r.heard).quiet());
+                decode::set_text(&mut take.row, &r, &text, &quiet);
                 take.hits = hits;
                 Ok(if !text.trim().is_empty() {
                     Heard::Text { text, polish: wants_cleanup(&take.settings, take.row.app.as_ref()) }
@@ -421,7 +422,10 @@ impl Actor {
             live.cancel();
         }
         let closed = take.recording.as_ref().map(|r| r.closed.clone());
-        let samples = take.recording.as_ref().map_or(0, |r| lock(&r.heard).samples);
+        let (samples, levels) = take.recording.as_ref().map_or((0, Vec::new()), |r| {
+            let heard = lock(&r.heard);
+            (heard.samples, heard.levels())
+        });
         let reached = match (&take.recording, &take.wav) {
             (None, Some(_)) => Reached::NoMic,
             _ if samples == 0 => Reached::NoAudio,
@@ -438,6 +442,8 @@ impl Actor {
                     if let Err(e) = core.store.delete_dictation(id) {
                         log::warn!("dropping a short take: {e:#}");
                     }
+                    // A page that read the history meanwhile shows the row as still running.
+                    TakeEvent { id: Some(id), outcome: Outcome::TooShort, notice: None }.emit(&core.app).ok();
                 });
             }
             return;
@@ -447,6 +453,11 @@ impl Actor {
         let kind = outcome_name(&outcome);
         finish_row(core, &mut take.row, outcome, &take.audio);
         let r = &take.row;
+        if let Some(id) = r.id.filter(|_| !levels.is_empty())
+            && let Err(e) = core.store.set_levels(id, &levels)
+        {
+            log::warn!("saving a dictation's loudness: {e:#}");
+        }
         log::info!(
             "dictation {} saved: {kind} audio_ms={} t_stt_ms={} t_tail_ms={} t_rules_ms={} t_llm_ms={:?} t_paste_ms={}",
             r.id.map_or(0, |id| id.0),

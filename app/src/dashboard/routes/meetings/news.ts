@@ -1,4 +1,4 @@
-import type { JobState, MeetingEvent, Recording } from "@/lib/bindings";
+import type { JobState, MeetingEvent, Recording, RecordingState } from "@/lib/bindings";
 import { span } from "@/lib/format";
 
 export function recordingTitle(r: Recording): string {
@@ -25,8 +25,8 @@ export function jobNews(s: JobState, kind: "transcript" | "summary"): { text: st
 }
 
 /** Why a recording is shorter than the meeting was. */
-export function cutShort(state: string): string | null {
-  const why: Record<string, string> = {
+export function cutShort(state: RecordingState): string | null {
+  const why: Partial<Record<RecordingState, string>> = {
     OutOfSpace: "The disk got full, so the recording stopped early.",
     WriteFailed: "The recording couldn't be saved any more, so it stopped early.",
     Recovered: "VoiceFlow closed while recording. This is what was saved.",
@@ -36,12 +36,13 @@ export function cutShort(state: string): string | null {
 
 /** What to say the moment a recording stops by itself. */
 export function stopped(e: MeetingEvent): { says: string; kept: string } | null {
-  const says: Record<string, string> = {
+  const says: Partial<Record<RecordingState, string>> = {
     OutOfSpace: "The disk is full. The recording stopped.",
     WriteFailed: "The recording can't be saved any more. It stopped.",
   };
-  if (!says[e.state]) return null;
-  return { says: says[e.state], kept: e.elapsed_ms < 1000 ? "Nothing was recorded." : `The first ${span(e.elapsed_ms)} is kept.` };
+  const what = says[e.state];
+  if (!what) return null;
+  return { says: what, kept: e.elapsed_ms < 1000 ? "Nothing was recorded." : `The first ${span(e.elapsed_ms)} is kept.` };
 }
 
-export const live = (state: string): boolean => state === "Recording" || state === "Paused";
+export const live = (state: RecordingState): boolean => state === "Recording" || state === "Paused";

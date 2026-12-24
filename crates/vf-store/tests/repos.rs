@@ -26,6 +26,7 @@ fn dictation(created_at: &str, pasted: &str) -> DictationRecord {
         outcome: Some(Outcome::Delivered),
         ended_at: None,
         has_audio: false,
+        pauses: vec![Pause { word: 1, at_ms: 700 }],
     }
 }
 
@@ -58,7 +59,7 @@ fn open_creates_wal_schema_and_reopens() {
     let v: i64 = raw.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
     let mode: String = raw.query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
     assert_eq!((v, mode.as_str()), (vf_store::SCHEMA_VERSION, "wal"));
-    assert_eq!(vf_store::SCHEMA_VERSION, 4);
+    assert_eq!(vf_store::SCHEMA_VERSION, 5);
 }
 
 #[test]
@@ -706,6 +707,26 @@ fn a_take_has_a_row_before_it_ends_and_keeps_a_star_given_meanwhile() {
     assert_eq!(back, DictationRecord { saved: true, has_audio: true, ..d });
     let q = HistoryQuery { search: Some("hello".into()), ..Default::default() };
     assert_eq!(s.list_dictations(&q).unwrap().total, 1, "the text is searchable");
+}
+
+#[test]
+fn a_takes_loudness_and_pauses_survive_a_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("voiceflow.db");
+    let s = Store::open(&path).unwrap();
+    let (mut d, _) = begin(&s, dir.path(), "a", NOW);
+    let id = d.id.unwrap();
+    let levels: Vec<u8> = (0..=255).collect();
+    d.pauses = vec![Pause { word: 2, at_ms: 9_300 }, Pause { word: 5, at_ms: 31_000 }];
+    end(&s, &mut d, "one two three four five six", Outcome::Delivered, NOW);
+    assert_eq!(s.levels(id).unwrap(), None);
+    s.set_levels(id, &levels).unwrap();
+    drop(s);
+    let s = Store::open(&path).unwrap();
+    assert_eq!(s.levels(id).unwrap(), Some(levels));
+    assert_eq!(s.dictation(id).unwrap().unwrap().pauses, d.pauses);
+    s.set_fin(id, "one two", 0.5).unwrap();
+    assert_eq!(s.dictation(id).unwrap().unwrap().pauses, d.pauses, "a correction keeps the times");
 }
 
 #[test]

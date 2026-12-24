@@ -9,7 +9,7 @@ use vf_core::{
 
 const COLS: &str = "id, created_at, app_id, raw, after_rules, after_llm, pasted, fin, edit_rate, audio_ms, stt_model, \
                     llm_model, t_stt_ms, t_tail_ms, t_rules_ms, t_llm_ms, t_paste_ms, delivery, saved, \
-                    outcome, ended_at, audio_path IS NOT NULL";
+                    outcome, ended_at, audio_path IS NOT NULL, pauses";
 
 /// What retention may delete, given the cutoff day.
 const PRUNABLE: &str = "julianday(created_at) < ?1 AND saved = 0 AND outcome IS NOT NULL";
@@ -53,6 +53,8 @@ fn row_to_dictation(r: &Row<'_>) -> rusqlite::Result<DictationRecord> {
         }),
         ended_at: r.get(20)?,
         has_audio: r.get(21)?,
+        // Times nobody can read are no reason to hide the text.
+        pauses: r.get::<_, Option<String>>(22)?.and_then(|p| serde_json::from_str(&p).ok()).unwrap_or_default(),
     })
 }
 
@@ -78,8 +80,8 @@ pub(crate) fn insert_dictation(conn: &Connection, d: &DictationRecord, audio_pat
     conn.execute(
         "INSERT INTO dictations (created_at, app_id, raw, after_rules, after_llm, pasted, fin, edit_rate, words, chars, \
          audio_path, audio_ms, stt_model, llm_model, t_stt_ms, t_tail_ms, t_rules_ms, t_llm_ms, t_paste_ms, delivery, saved, \
-         outcome, ended_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
+         outcome, ended_at, pauses) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
         params![
             d.created_at,
             d.app.as_ref().map(|a| a.0.as_str()),
@@ -104,6 +106,7 @@ pub(crate) fn insert_dictation(conn: &Connection, d: &DictationRecord, audio_pat
             d.saved,
             d.outcome.as_ref().map(enc).transpose()?,
             d.ended_at,
+            enc(&d.pauses)?,
         ],
     )?;
     Ok(conn.last_insert_rowid())
@@ -154,7 +157,8 @@ impl Store {
         let n = self.db().execute(
             "UPDATE dictations SET raw = ?2, after_rules = ?3, after_llm = ?4, pasted = ?5, words = ?6, chars = ?7, \
              audio_ms = ?8, stt_model = ?9, llm_model = ?10, t_stt_ms = ?11, t_tail_ms = ?12, t_rules_ms = ?13, \
-             t_llm_ms = ?14, t_paste_ms = ?15, delivery = ?16, outcome = ?17, ended_at = ?18 WHERE id = ?1",
+             t_llm_ms = ?14, t_paste_ms = ?15, delivery = ?16, outcome = ?17, ended_at = ?18, pauses = ?19 \
+             WHERE id = ?1",
             params![
                 id.0,
                 d.raw,
@@ -174,10 +178,24 @@ impl Store {
                 enc(&d.delivery)?,
                 enc(&d.outcome)?,
                 d.ended_at,
+                enc(&d.pauses)?,
             ],
         )?;
         ensure!(n == 1, "no dictation {}", id.0);
         Ok(())
+    }
+
+    /// Keeps how loud a take was from its start to its end: evenly spaced, 0 is -60 dBFS or less and 255 is 0 dBFS.
+    pub fn set_levels(&self, id: DictationId, levels: &[u8]) -> Result<()> {
+        self.db().execute("UPDATE dictations SET levels = ?1 WHERE id = ?2", params![levels, id.0])?;
+        Ok(())
+    }
+
+    /// `None` for a row from before schema 4, or with no audio.
+    pub fn levels(&self, id: DictationId) -> Result<Option<Vec<u8>>> {
+        let levels: Option<Option<Vec<u8>>> =
+            self.db().query_row("SELECT levels FROM dictations WHERE id = ?1", [id.0], |r| r.get(0)).optional()?;
+        Ok(levels.flatten())
     }
 
     /// Rows whose take never ended: the app stopped during it.

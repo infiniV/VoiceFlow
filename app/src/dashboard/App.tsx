@@ -5,7 +5,7 @@ import type { MeetingEvent, ModelRow_Serialize } from "@/lib/bindings";
 import { Logo, ToastProvider, useToast } from "@/dashboard/components/ui";
 import { SettingsProvider, useSettings } from "@/dashboard/settings";
 import { useEvent, useLoad } from "@/dashboard/hooks";
-import { HomePage } from "@/dashboard/routes/Home";
+import { DictationPage } from "@/dashboard/routes/Dictation";
 import { WordsPage } from "@/dashboard/routes/Words";
 import { MeetingsListPage } from "@/dashboard/routes/meetings/MeetingsList";
 import { MeetingRecorderPage } from "@/dashboard/routes/meetings/MeetingRecorder";
@@ -24,7 +24,7 @@ const nav = [
   { to: "/settings", label: "Settings" },
 ];
 
-/** Addresses the app has used before. The fix-last key still opens /fix from Rust. */
+/** Addresses the app has used before. The fix key opens /fix from Rust. */
 const moved = { fix: "/?fix", dictionary: "/words", models: "/settings/model", system: "/settings/computer" };
 
 /** True when dictation cannot work: the selected speech model is neither ready nor on its way. */
@@ -99,7 +99,7 @@ export function AppRoutes() {
     <Routes>
       <Route path="/onboarding" element={<OnboardingPage />} />
       <Route element={<Shell />}>
-        <Route index element={<HomePage />} />
+        <Route index element={<DictationPage />} />
         <Route path="words" element={<WordsPage />} />
         <Route path="meetings" element={<MeetingsListPage />} />
         <Route path="meetings/record" element={<MeetingRecorderPage />} />

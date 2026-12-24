@@ -267,8 +267,12 @@ pub struct DictationRecord {
     pub llm_model: Option<String>, pub t_stt_ms: u64, pub t_tail_ms: u64, pub t_rules_ms: u64,
     pub t_llm_ms: Option<u64>, pub t_paste_ms: u64, pub delivery: Delivery,
     pub saved: bool, pub outcome: Option<Outcome> /* None: still running */, pub ended_at: Option<String>, pub has_audio: bool,
+    pub pauses: Vec<Pause>,
 }
+pub struct Pause { pub word: u32 /* words of `raw` before it */, pub at_ms: u64 /* the voice is back */ }
 ```
+
+A take also has its loudness, `Store::levels(id)`: 256 bytes evenly spaced from start to end, 0 is -60 dBFS or less, 255 is 0 dBFS. No command returns it yet. A pause is listed when a segment of the transcript ends in a quiet stretch of at least 500 ms, at least 8 s after the last one. `paragraphs` in `takes.ts` finds its place in the text again after rules, cleanup or a correction.
 
 A (heard, fixed) pair from a correction is a `Suggestion`: a `Candidate` rule that nothing uses. Only the user's yes makes it `Active`, however often the same fix is made; a no makes it `Rejected` and it is not suggested again. An `Active` entry lists only accepted forms in `heard_as`, one rule each: removing a form removes its rule. Rules run after STT and again after the LLM, so the LLM can't undo a learned spelling. The STT gets the top 50 active vocab terms (scoped to the focused app first) when `ModelSpec.vocabulary` is true. Passive observation of the focused field is v2.1, not v2.0.0.
 
