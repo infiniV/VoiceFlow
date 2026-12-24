@@ -39,7 +39,7 @@ version=$(scripts/release/preflight.sh | sed -n 's/^version=//p')
 
 # Libraries that come with a package we declare, or with every system. A new one has to be added here on purpose.
 FROM_GTK="libgdk-3.so.0 libgobject-2.0.so.0 libglib-2.0.so.0 libgio-2.0.so.0 libcairo.so.2 libcairo-gobject.so.2
-  libgdk_pixbuf-2.0.so.0 libpango-1.0.so.0 libpangocairo-1.0.so.0 libatk-1.0.so.0"
+  libgdk_pixbuf-2.0.so.0 libpango-1.0.so.0 libpangocairo-1.0.so.0 libatk-1.0.so.0 libxkbcommon.so.0"
 FROM_WEBKIT="libjavascriptcoregtk-4.1.so.0 libsoup-3.0.so.0 libgstreamer-1.0.so.0 libgstbase-1.0.so.0"
 BASE="libc.so.6 libresolv.so.2 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1 ld-linux-x86-64.so.2 libgcc_s.so.1 libstdc++.so.6"
 # Left to the desktop by AppImages: the loader and the drivers have to match the user's system.
@@ -123,7 +123,12 @@ system_package() { # what deb and rpm share: system_package KIND ROOT DESCRIPTIO
   check "$kind: has $APP_ID.desktop" "$kind: no $APP_ID.desktop" test -f "$root/usr/share/applications/$APP_ID.desktop"
   check "$kind: has the uinput rule" "$kind: the uinput rule is missing or not packaging/linux's" \
     cmp -s "packaging/linux/${RULE##*/}" "$root/$RULE"
+  # uaccess gives the device to the person signed in at the screen. A mode or a group would give it to more.
+  check "$kind: only the person signed in gets the device" "$kind: the uinput rule gives the device to others" \
+    test -z "$(grep -v '^#' "$root/$RULE" 2>/dev/null | grep -E 'MODE|GROUP|OWNER|RUN' || true)"
   check "$kind: the description explains the uinput rule" "$kind: the description does not mention /dev/uinput" grep -q '/dev/uinput' <<<"$description"
+  check "$kind: the description says what the rule risks" "$kind: the description does not say that programs can then send key presses" \
+    grep -q 'any program.*send key presses' <<<"$(tr '\n' ' ' <<<"$description" | tr -s ' ')"
   check "$kind: the rule works right after install" "$kind: nothing after install applies the uinput rule" grep -q 'udevadm trigger' <<<"$post"
 }
 

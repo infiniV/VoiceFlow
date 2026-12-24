@@ -1,8 +1,13 @@
+mod atspi;
+mod bus;
 mod clip;
 #[cfg(test)]
 mod compositor;
 mod hypr;
 mod keys;
+mod kwin;
+mod layout;
+mod remote;
 mod toplevel;
 mod uinput;
 mod vkbd;
@@ -11,43 +16,68 @@ mod x11;
 
 use std::sync::Arc;
 
-use vf_core::{Capabilities, ClipboardMethod, InjectMethod, Session};
+use vf_core::{Capabilities, ClipboardMethod, Compositor, InjectMethod, Session};
 
-use crate::Window;
+use self::bus::Bus;
 use crate::arboard_clip::ArboardClipboard;
 use crate::pipeline::{ClipboardSink, Desktop, Injector};
+use crate::{PasteMemory, Window};
 
-pub(crate) fn parts(caps: &Capabilities) -> crate::Parts {
+/// What an injector may need to know. Making one starts nothing.
+struct Setup {
+    kde: bool,
+    memory: Arc<dyn PasteMemory>,
+}
+
+/// The injector of `method`, or `None` if there is none here. The app may only promise what this returns.
+fn injector(method: InjectMethod, setup: &Setup) -> Option<Arc<dyn Injector>> {
+    let kde = setup.kde;
+    let look: layout::Look = Arc::new(move || layout::here(|| if kde { kwin::layout(&Bus::default()) } else { None }));
+    Some(match method {
+        InjectMethod::VirtualKeyboard => Arc::new(vkbd::VirtualKeyboard::new()),
+        InjectMethod::Uinput => Arc::new(uinput::Uinput::new(look)),
+        InjectMethod::RemoteDesktop => Arc::new(remote::Remote::new(Bus::default(), setup.memory.clone(), look)),
+        InjectMethod::XTest => Arc::new(x11::XTest::new()),
+        InjectMethod::WtypeBin => Arc::new(wtype::Wtype),
+        _ => return None,
+    })
+}
+
+pub(crate) fn built(method: InjectMethod) -> bool {
+    injector(method, &Setup { kde: false, memory: Arc::new(crate::Forgets) }).is_some()
+}
+
+pub(crate) fn parts(caps: &Capabilities, memory: Arc<dyn PasteMemory>) -> crate::Parts {
     let wayland = matches!(caps.session, Session::Wayland { .. });
     let clipboard: Arc<dyn ClipboardSink> = if wayland && caps.clipboard.contains(&ClipboardMethod::DataControl) {
         Arc::new(clip::DataControlClipboard::new())
     } else {
         Arc::new(ArboardClipboard::new())
     };
-    let mut injectors: Vec<Arc<dyn Injector>> = Vec::new();
-    for method in &caps.inject {
-        match method {
-            InjectMethod::VirtualKeyboard => injectors.push(Arc::new(vkbd::VirtualKeyboard::new())),
-            InjectMethod::Uinput => injectors.push(Arc::new(uinput::Uinput::new())),
-            InjectMethod::XTest => injectors.push(Arc::new(x11::XTest::new())),
-            InjectMethod::WtypeBin => injectors.push(Arc::new(wtype::Wtype)),
-            other => log::info!("paste injector {other:?} is not built into vf-output; skipping"),
+    let on = |c: Compositor| caps.session == Session::Wayland { compositor: c };
+    let setup = Setup { kde: on(Compositor::Kde), memory };
+    let injectors = caps.inject.iter().filter_map(|&m| {
+        let injector = injector(m, &setup);
+        if injector.is_none() {
+            log::error!("no injector for {m:?}");
         }
-    }
-    if caps.inject.contains(&InjectMethod::VirtualKeyboard)
-        && !caps.inject.contains(&InjectMethod::WtypeBin)
-        && wtype::Wtype::available()
-    {
-        injectors.push(Arc::new(wtype::Wtype));
-    }
-    let desktop: Arc<dyn Desktop> = match hypr::Hyprland::find() {
-        Some(h) if wayland => Arc::new(h),
-        _ => Arc::new(AnyDesktop),
+        injector
+    });
+    let injectors = injectors.collect();
+    let desktop: Arc<dyn Desktop> = if on(Compositor::Kde) {
+        Arc::new(kwin::Kwin::start(Bus::default()))
+    } else if on(Compositor::Gnome) {
+        Arc::new(atspi::Atspi::new(Bus::default()))
+    } else {
+        match hypr::Hyprland::find() {
+            Some(h) if wayland => Arc::new(h),
+            _ => Arc::new(AnyDesktop),
+        }
     };
     (clipboard, desktop, injectors)
 }
 
-/// Every desktop without a way to send keys to one window.
+/// The other desktops.
 struct AnyDesktop;
 
 impl Desktop for AnyDesktop {

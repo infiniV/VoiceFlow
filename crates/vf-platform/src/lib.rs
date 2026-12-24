@@ -7,7 +7,7 @@ mod probe_linux;
 mod report;
 
 pub use facts::{Facts, PortalFacts, WAYLAND_GLOBALS, capabilities};
-pub use report::{Live, report, report_live};
+pub use report::{Live, PasteNow, paste_row, report, report_live};
 
 use vf_core::{Capabilities, CapabilityReport, Settings};
 
@@ -56,7 +56,10 @@ pub fn doctor_json() -> String {
     let settings = Settings::default();
     // The doctor asks for no key, so it says what these facts promise.
     let route = facts.as_ref().zip(settings.hotkeys.hold.as_ref()).and_then(|(f, hold)| f.hold_route(hold));
-    let live = Live { binds: None, reach: vf_input::Reach { route, ..Default::default() } };
+    let reach = vf_input::Reach { route, ..Default::default() };
+    // Whether the desktop agreed to pasting is only known to the running app.
+    let paste = Some(PasteNow::new(PasteNow::of(&caps).works));
+    let live = Live { binds: None, reach, paste };
     let doctor = Doctor { report: report_live(&caps, &settings, &live), facts };
     serde_json::to_string_pretty(&doctor).expect("doctor output serializes")
 }

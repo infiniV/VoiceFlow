@@ -137,8 +137,9 @@ fn a_terminal_in_a_project_gives_its_names_and_new_files_are_seen() {
     assert_eq!(names.apply("Open comet tail dot ts.", &[]).1, 0);
 
     write(&root.join("web/src/cometTail.ts"));
-    projects.warm(pid);
     soon("the new file is seen", || {
+        // As every take does. One lookup alone may come before this has the lock, and then keeps the names it knows.
+        projects.warm(pid);
         let names = projects.find(pid);
         let names = soon("names", || names.now());
         (names.apply("Open comet tail dot ts.", &[]).0 == "Open cometTail.ts.").then_some(())

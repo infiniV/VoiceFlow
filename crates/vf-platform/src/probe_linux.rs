@@ -81,14 +81,16 @@ fn portal(bus: &gio::DBusConnection) -> PortalFacts {
     if !has_owner(bus, PORTAL) {
         return PortalFacts::default();
     }
-    let version = |iface: &str| {
-        property(bus, PORTAL, PORTAL_PATH, &format!("org.freedesktop.{iface}"), "version").and_then(|v| v.get::<u32>())
+    let number = |iface: &str, prop: &str| {
+        property(bus, PORTAL, PORTAL_PATH, &format!("org.freedesktop.{iface}"), prop).and_then(|v| v.get::<u32>())
     };
+    let version = |iface: &str| number(iface, "version");
     PortalFacts {
         running: true,
         global_shortcuts: version("portal.GlobalShortcuts"),
         background: version("portal.Background"),
         host_registry: version("host.portal.Registry"),
+        remote_desktop: number("portal.RemoteDesktop", "AvailableDeviceTypes"),
     }
 }
 

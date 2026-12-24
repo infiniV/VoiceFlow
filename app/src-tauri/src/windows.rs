@@ -2,7 +2,10 @@
 //! focus from the paste target.
 
 use crate::core::Core;
+use crate::events::CapabilitiesEvent;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri_specta::Event;
 use vf_core::{OverlayMethod, Phase, Profile, ProfileKind};
 
 pub const DASHBOARD: &str = "dashboard";
@@ -61,7 +64,22 @@ pub fn open_fix_last(app: &AppHandle) {
 /// Creating it on a press is too late: the webview misses that press's `Recording` event (bug: pill missing on the
 /// first press after the old 30 s idle teardown).
 fn overlay_wanted(core: &Core) -> bool {
-    !crate::core::headless() && core.caps.overlay != OverlayMethod::None && core.settings().ui.overlay
+    !crate::core::headless()
+        && !NO_OVERLAY.load(Ordering::Relaxed)
+        && core.caps.overlay != OverlayMethod::None
+        && core.settings().ui.overlay
+}
+
+/// The desktop promised a pill and then refused it. It is not tried again on every take, and nobody is told it works.
+static NO_OVERLAY: AtomicBool = AtomicBool::new(false);
+
+/// What this desktop can do, as far as the overlay has shown.
+pub fn shown_caps(core: &Core) -> vf_core::Capabilities {
+    let mut caps = core.caps.clone();
+    if NO_OVERLAY.load(Ordering::Relaxed) {
+        caps.overlay = OverlayMethod::None;
+    }
+    caps
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -88,7 +106,19 @@ pub fn sync_overlay(core: &Core) {
         core.app.run_on_main_thread(move || match overlay_action(wanted, a.get_webview_window(OVERLAY).is_some()) {
             OverlayAction::Create => match create_overlay(&a) {
                 Ok(()) => log::info!("overlay created t_ms={}", crate::core::since_start_ms()),
-                Err(e) => log::error!("overlay: {e:#}"),
+                Err(e) => {
+                    log::error!("overlay: {e:#}");
+                    // Half made, it would count as there, and could take the focus.
+                    if let Some(w) = a.get_webview_window(OVERLAY) {
+                        let _ = w.destroy();
+                    }
+                    NO_OVERLAY.store(true, Ordering::Relaxed);
+                    // Not here: a report asks other programs, and this is the main thread.
+                    let a = a.clone();
+                    std::thread::spawn(move || {
+                        CapabilitiesEvent(crate::core::get(&a).report()).emit(&a).ok();
+                    });
+                }
             },
             OverlayAction::Destroy => {
                 if let Some(w) = a.get_webview_window(OVERLAY) {
