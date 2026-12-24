@@ -270,6 +270,50 @@ describe("older takes", () => {
     expect(screen.getByText(/The upload queue/)).toBeInTheDocument();
   });
 
+  it("an old list never shows as the result of a new search", async () => {
+    const all = histories.long();
+    let answer = () => {};
+    renderRoute("/", {
+      history: all,
+      override: {
+        historyList: (args) =>
+          (args as { query: { search: string | null } }).query.search
+            ? new Promise((done) => (answer = () => done({ items: [], total: 0 })))
+            : { items: all, total: all.length },
+      },
+    });
+    await latest();
+    fireEvent.change(screen.getByLabelText("Find something you said"), { target: { value: "expiry" } });
+    await act(() => new Promise((r) => setTimeout(r, 300)));
+    expect(screen.queryByRole("heading", { name: "Found" })).not.toBeInTheDocument();
+    expect(document.querySelector("mark")).toBeNull();
+    await act(async () => answer());
+    expect(await screen.findByText("No dictation contains “expiry”.")).toBeInTheDocument();
+  });
+
+  it("a slow answer to an old search does not replace a newer one", async () => {
+    const all = histories.long();
+    const answers: Record<string, () => void> = {};
+    renderRoute("/", {
+      override: {
+        historyList: (args) => {
+          const { search } = (args as { query: { search: string | null } }).query;
+          if (!search) return { items: all, total: all.length };
+          return new Promise((done) => (answers[search] = () => done({ items: [], total: 0 })));
+        },
+      },
+    });
+    await latest();
+    const find = screen.getByLabelText("Find something you said");
+    fireEvent.change(find, { target: { value: "first" } });
+    await waitFor(() => expect(answers.first).toBeDefined());
+    fireEvent.change(find, { target: { value: "second" } });
+    await waitFor(() => expect(answers.second).toBeDefined());
+    await act(async () => answers.second());
+    await act(async () => answers.first());
+    expect(screen.getByText("No dictation contains “second”.")).toBeInTheDocument();
+  });
+
   it("says when nothing matches", async () => {
     renderRoute("/");
     await latest();

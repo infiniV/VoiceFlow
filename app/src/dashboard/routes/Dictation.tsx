@@ -34,9 +34,11 @@ export function DictationPage() {
   const location = useLocation();
   const { settings } = useSettings();
   const [search, setSearch] = useState("");
-  const [query, setQuery] = useState("");
+  const [asked, setAsked] = useState("");
   const [limit, setLimit] = useState(PAGE);
-  const history = useLoad(() => commands.historyList({ search: query || null, offset: 0, limit }), `${limit}:${query}`);
+  const history = useLoad(async () => ({ ...(await commands.historyList({ search: asked || null, offset: 0, limit })), query: asked }), `${limit}:${asked}`);
+  // What the list on screen was read for, so an old list never shows as the result of a new search.
+  const query = history.data?.query ?? "";
   const { reload, setData } = history;
   const [edit, setEdit] = useState<{ id: number; draft: string } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -52,7 +54,7 @@ export function DictationPage() {
   useEvent(events.phaseEvent, (p) => p === "Idle" && void reload());
 
   useEffect(() => {
-    const t = setTimeout(() => setQuery(search.trim()), 200);
+    const t = setTimeout(() => setAsked(search.trim()), 200);
     return () => clearTimeout(t);
   }, [search]);
 
@@ -78,8 +80,8 @@ export function DictationPage() {
       .then((page) => {
         if (gone) return;
         setSearch("");
-        setQuery("");
-        setData(page);
+        setAsked("");
+        setData({ ...page, query: "" });
         const items: Take[] = page.items;
         const last = items.find((t) => !isRunning(t));
         const text = items.find((t) => textOf(t).trim());
@@ -154,7 +156,7 @@ export function DictationPage() {
       await commands.historyDelete(id);
       const next = all[at + 1] ?? all[at - 1];
       if (next) focusNext(`[data-take="${next}"] button`);
-      setData((page) => page && { items: page.items.filter((h) => h.id !== id), total: page.total - 1 });
+      setData((page) => page && { ...page, items: page.items.filter((h) => h.id !== id), total: page.total - 1 });
     } catch (e) {
       fail(e);
     }

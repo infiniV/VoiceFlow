@@ -9,12 +9,17 @@ export function useLoad<T>(fn: () => Promise<T>, key?: string | number) {
   useLayoutEffect(() => {
     fnRef.current = fn;
   });
+  const newest = useRef(0);
   const reload = useCallback(async () => {
+    // Answers can arrive out of order. Only the newest question's counts.
+    const mine = ++newest.current;
     try {
-      setData(await fnRef.current());
+      const got = await fnRef.current();
+      if (mine !== newest.current) return;
+      setData(got);
       setError(null);
     } catch (e) {
-      setError(errorMessage(e));
+      if (mine === newest.current) setError(errorMessage(e));
     }
   }, []);
   useEffect(() => {
