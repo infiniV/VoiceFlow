@@ -797,10 +797,11 @@ says_of_pasting() { # says_of_pasting <name> <state method fix>: the paste row o
   [ "$got" = "$2" ] && pred PASS "$1" "$got" || pred FAIL "$1" "want $2, got $got"
 }
 pastes_by() { # pastes_by <name> <method>
-  local r n bad=
+  local r n before bad=
+  before=$(clip_has) # comes back after a paste that landed; a refused one before this left its text there
   pm=$("$A" mark); n=$(sink_size); r=$(take "$CLIP" stop)
   [ -n "$(field "$r" pasted)" ] && [ "$(tail -c +$((n + 1)) "$SINK")" = "$(field "$r" pasted)" ] || bad="the window did not get the text"
-  deliver_is "$1" "$r" "x == {'Pasted': {'method': '$2'}}" "$bad" ""
+  deliver_is "$1" "$r" "x == {'Pasted': {'method': '$2'}}" "$bad" "$before"
   pill_says "$1.pill" "$pm" "Recording Writing Sent Hidden"
 }
 only_copies() { # only_copies <name> <part of the reason>
@@ -829,7 +830,7 @@ for name in GNOME KDE; do
   end_setup
 done
 # The desktop reports the app's own Ctrl V as the talk key: no new take may start from it. A talk key the paste can't press
-# shows that the desktop really does report it.
+# shows that the desktop really does report it: that take finds no microphone.
 hears_itself() { # hears_itself <name> <talk key as JSON> <what the pill says>
   call set_settings "$(call get_settings | jq_py "s=d['ok']; s['hotkeys']['hold']=$2; print(json.dumps({'settings': s}))")" >/dev/null
   pm=$("$A" mark); take "$CLIP" stop >/dev/null
@@ -838,7 +839,7 @@ hears_itself() { # hears_itself <name> <talk key as JSON> <what the pill says>
 }
 if VOICEFLOW_HEARS_ITSELF=1 on_desktop desktop.own_keys "{$facts,\"uinput_writable\":true,\"portal\":{\"running\":true}}"; then
   hears_itself desktop.own_keys.start_nothing "['Ctrl', {'Char': 'v'}]" "Recording Writing Sent Hidden"
-  hears_itself desktop.own_keys.another_key_does "['Ctrl', 'Super']" "Recording Writing Sent Recording"
+  hears_itself desktop.own_keys.another_key_does "['Ctrl', 'Super']" "Recording Writing Sent Hidden NoMic Hidden"
 fi
 end_setup
 if on_desktop desktop.no_way "{$facts,\"portal\":{\"running\":true}}"; then
