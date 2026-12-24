@@ -1,6 +1,6 @@
-use crate::{ComputePref, DeviceKey, Language, ModelId, ProviderId, Result, SessionId};
+use crate::{ComputePref, DeviceKey, Language, ModelId, ProviderId, Result};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 pub struct ModelSpec {
@@ -54,8 +54,6 @@ pub struct SttOptions {
     pub language: Language,
     pub vocabulary: Vec<String>,
     pub word_timestamps: bool,
-    /// Decode the whole file, not only what the voice gate calls speech.
-    pub no_vad: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
@@ -96,23 +94,39 @@ pub struct EngineInfo {
     pub load_ms: u64,
 }
 
+/// A finished recording to write down.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FileJob {
+    pub model: ModelSpec,
+    pub model_path: PathBuf,
+    /// For a model that is not loaded yet, while no model for dictation is chosen. Otherwise that one's setting counts.
+    pub compute: ComputePref,
+    pub wav: PathBuf,
+    pub ch: Channel,
+    pub opts: SttOptions,
+    /// Where to go on: `Piece::upto` of the last piece that was saved, or 0.
+    pub from: u64,
+}
+
+/// A part of a recording that has been written down.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Piece {
+    /// Everything before this is done, in samples at 16 kHz.
+    pub upto: u64,
+    /// Of the whole recording, 0 to 1.
+    pub progress: f32,
+    pub segments: Vec<TimedText>,
+}
+
+/// What a meeting needs from the speech worker.
 #[async_trait::async_trait]
 pub trait SpeechEngine: Send + Sync {
-    async fn load(&self, spec: &ModelSpec, path: &Path, compute: ComputePref) -> Result<EngineInfo>;
-    async fn begin(&self, s: SessionId, opts: SttOptions) -> Result<()>;
-    /// While held: VAD cuts, finished segments decode now.
-    async fn push(&self, s: SessionId, pcm16k: Vec<f32>) -> Result<()>;
-    /// On release: decode only the tail.
-    async fn finish(&self, s: SessionId) -> Result<SttResult>;
-    async fn cancel(&self, s: SessionId);
+    /// Sends each piece as it is ready. The result holds the segments of them all. Dropping the future stops the job.
     async fn transcribe_file(
         &self,
-        wav: &Path,
-        ch: Channel,
-        opts: SttOptions,
-        progress: tokio::sync::mpsc::Sender<f32>,
+        job: FileJob,
+        pieces: tokio::sync::mpsc::UnboundedSender<Piece>,
     ) -> Result<SttResult>;
-    fn partials(&self) -> tokio::sync::broadcast::Receiver<(SessionId, String)>;
 }
 
 /// 16 kHz mono f32.

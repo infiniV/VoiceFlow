@@ -139,15 +139,9 @@ async fn transcribe(core: &Core, rec: &mut DictationRecord) -> anyhow::Result<Ou
         log::warn!("saving a dictation's loudness: {e:#}");
     }
     let opts = decode::options(core, rec, &s);
-    let mut r = decode::redo(core, &wav, &rec.stt_model, s.stt.compute, opts.clone()).await?;
+    let r = decode::redo(core, &wav, &rec.stt_model, s.stt.compute, opts, vf_stt::Lane::Batch).await?;
     if r.text.trim().is_empty() {
-        let why = heard.nothing();
-        if why == Empty::MissedSpeech {
-            r = decode::ungated(core, &wav, &rec.stt_model, s.stt.compute, opts).await?;
-        }
-        if r.text.trim().is_empty() {
-            return Ok(Outcome::Empty { why });
-        }
+        return Ok(Outcome::Empty { why: heard.nothing() });
     }
     let (text, _) = decode::after_rules(core, &s, rec.app.as_ref(), &r.text);
     rec.t_stt_ms = r.timings.decode_ms;

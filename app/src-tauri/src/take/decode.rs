@@ -6,13 +6,13 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use vf_core::{
     AppId, Channel, ComputePref, DictationId, DictationRecord, Kept, Language, ModelId, Outcome, Pause, Provider,
-    RulePhase, SessionId, Settings, SpeechEngine, SttOptions, SttResult, TimedText,
+    RulePhase, SessionId, Settings, SttOptions, SttResult, TimedText,
 };
-use vf_stt::Supervisor;
+use vf_stt::{Lane, TakeFile};
 
 /// The transcript the dictation worker builds while the user talks.
 pub struct Live {
@@ -45,7 +45,7 @@ pub fn live(
         if stopped() {
             anyhow::bail!("cancelled");
         }
-        if !core.load_model(&core.stt, &model, compute).await? {
+        if !core.load_model(&model, compute).await? {
             return Err(Retry::ModelMissing(model).into());
         }
         core.stt.begin(s, opts).await?;
@@ -53,10 +53,15 @@ pub fn live(
             if stopped() {
                 break;
             }
-            core.stt.push(s, pcm).await?;
+            if let Err(e) = core.stt.push(s, pcm) {
+                // The file has this take. A new worker can be ready by the time the user stops talking.
+                let stt = core.stt.clone();
+                tokio::spawn(async move { stt.ready().await });
+                return Err(e);
+            }
         }
         if stopped() {
-            core.stt.cancel(s).await;
+            core.stt.cancel(s);
             anyhow::bail!("cancelled");
         }
         core.stt.finish(s).await
@@ -64,55 +69,23 @@ pub fn live(
     Live { cancelled, task }
 }
 
-/// A speech worker for second tries. It runs only while there is one, so a hung dictation worker or a meeting that is
-/// being transcribed never blocks it.
-pub struct Redo {
-    engine: Supervisor,
-    turn: Mutex<()>,
-}
-
-impl Redo {
-    pub fn new(exe: std::path::PathBuf) -> Redo {
-        Redo { engine: Supervisor::new(exe), turn: Mutex::new(()) }
-    }
-}
-
+/// Decodes the recording of a take. `Lane::Live` is for one whose text still goes to the cursor: its live transcript
+/// failed or hangs, so this one runs on the CPU.
 pub async fn redo(
     core: &Core,
     wav: &Path,
     model: &ModelId,
     compute: ComputePref,
     opts: SttOptions,
+    lane: Lane,
 ) -> anyhow::Result<SttResult> {
-    let _turn = core.redo.turn.lock().await;
-    let engine = &core.redo.engine;
-    let result = match core.load_model(engine, model, compute).await {
-        Ok(true) => file(engine, wav, opts).await,
-        Ok(false) => Err(Retry::ModelMissing(model.clone()).into()),
-        Err(e) => Err(e),
+    let Some((spec, model_path)) = core.on_disk(model)? else {
+        return Err(Retry::ModelMissing(model.clone()).into());
     };
-    engine.unload().await;
-    result
-}
-
-/// Decodes the whole file. The dictation worker does it when it has the take's model loaded.
-pub async fn ungated(
-    core: &Core,
-    wav: &Path,
-    model: &ModelId,
-    compute: ComputePref,
-    opts: SttOptions,
-) -> anyhow::Result<SttResult> {
-    let opts = SttOptions { no_vad: true, ..opts };
-    if core.stt.info().is_some_and(|i| i.model == *model) {
-        return file(&core.stt, wav, opts).await;
+    if lane == Lane::Live {
+        core.stt.give_up();
     }
-    redo(core, wav, model, compute, opts).await
-}
-
-async fn file(engine: &Supervisor, wav: &Path, opts: SttOptions) -> anyhow::Result<SttResult> {
-    let (progress, _) = mpsc::channel(1);
-    engine.transcribe_file(wav, Channel::Mono, opts, progress).await
+    core.stt.take_file(TakeFile { model: spec, model_path, compute, wav: wav.to_path_buf(), opts, lane }).await
 }
 
 /// The text after rules, and the replacement rules that were used.
@@ -216,8 +189,7 @@ pub async fn retry(core: &Core, id: DictationId, model: Option<ModelId>) -> anyh
     let wav = core.store.dictation_audio(id)?.filter(|p| p.is_file()).ok_or(Retry::NoAudio)?;
     let s = core.settings();
     let model = model.unwrap_or(s.stt.model.clone());
-    let opts = SttOptions { no_vad: true, ..options(core, &rec, &s) };
-    let r = redo(core, &wav, &model, s.stt.compute, opts).await?;
+    let r = redo(core, &wav, &model, s.stt.compute, options(core, &rec, &s), Lane::Batch).await?;
     let (text, _) = after_rules(core, &s, rec.app.as_ref(), &r.text);
     log::info!("dictation {} tried again with {}: {} chars", id.0, model.0, text.chars().count());
     if text.trim().is_empty() {

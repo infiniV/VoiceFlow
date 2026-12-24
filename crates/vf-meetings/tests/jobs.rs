@@ -1,66 +1,52 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use vf_core::{
-    Channel, ComputePref, EngineInfo, JobKind, JobState, LlmRequest, MeetingSegment, ModelSpec, RecordingId, Result,
-    SessionId, Speaker, SpeechEngine, SttOptions, SttResult, SttTimings, TextGenerator, TimedText,
+    Channel, ComputePref, FileJob, JobKind, JobState, LlmRequest, MeetingSegment, ModelFamily, ModelId, ModelRole,
+    ModelSpec, Piece, RecordingId, Result, Speaker, SpeechEngine, SttOptions, SttResult, TextGenerator, TimedText,
 };
-use vf_meetings::{Job, JobOutput, JobQueue, JobUpdate};
+use vf_meetings::{Job, JobOutput, JobQueue, JobUpdate, Speech, forget_pieces};
 
 #[derive(Default)]
 struct FakeEngine {
     calls: Mutex<Vec<(PathBuf, Channel)>>,
     active: AtomicUsize,
     max_active: AtomicUsize,
+    /// The `from` of every call.
+    from: Mutex<Vec<u64>>,
+    /// Fails once, after this piece.
+    dies_after: Mutex<Option<(Channel, u64)>>,
 }
 
 #[async_trait::async_trait]
 impl SpeechEngine for FakeEngine {
-    async fn load(&self, _: &ModelSpec, _: &Path, _: ComputePref) -> Result<EngineInfo> {
-        unimplemented!()
-    }
-    async fn begin(&self, _: SessionId, _: SttOptions) -> Result<()> {
-        unimplemented!()
-    }
-    async fn push(&self, _: SessionId, _: Vec<f32>) -> Result<()> {
-        unimplemented!()
-    }
-    async fn finish(&self, _: SessionId) -> Result<SttResult> {
-        unimplemented!()
-    }
-    async fn cancel(&self, _: SessionId) {}
-    async fn transcribe_file(
-        &self,
-        wav: &Path,
-        ch: Channel,
-        _: SttOptions,
-        progress: mpsc::Sender<f32>,
-    ) -> Result<SttResult> {
-        self.calls.lock().unwrap().push((wav.to_path_buf(), ch));
+    async fn transcribe_file(&self, job: FileJob, pieces: mpsc::UnboundedSender<Piece>) -> Result<SttResult> {
+        self.calls.lock().unwrap().push((job.wav.clone(), job.ch));
+        self.from.lock().unwrap().push(job.from);
         let n = self.active.fetch_add(1, Ordering::SeqCst) + 1;
         self.max_active.fetch_max(n, Ordering::SeqCst);
         let _guard = Leave(&self.active);
-        let name = wav.file_name().unwrap().to_str().unwrap();
+        let name = job.wav.file_name().unwrap().to_str().unwrap();
         let (steps, pause) = if name.starts_with("slow") { (10_000, 10) } else { (40, 20) };
-        for i in 0..=steps {
-            let _ = progress.send(i as f32 / steps as f32).await;
+        let all = match job.ch {
+            Channel::Left => vec![tt(0, 1_000, "hello from me"), tt(4_000, 5_000, "bye")],
+            Channel::Right => vec![tt(500, 2_000, "hello from them")],
+            Channel::Mono => vec![tt(0, 9_000, "just text")],
+        };
+        for i in job.from..=steps {
+            let segments = all.get((i as usize).wrapping_sub(1)).cloned().into_iter().collect();
+            let _ = pieces.send(Piece { upto: i, progress: i as f32 / steps as f32, segments });
+            if self.dies_after.lock().unwrap().take_if(|at| *at == (job.ch, i)).is_some() {
+                anyhow::bail!("the speech worker stopped");
+            }
             tokio::time::sleep(Duration::from_millis(pause)).await;
         }
         if name.starts_with("broken") {
             anyhow::bail!("decoder exploded");
         }
-        let segments = match ch {
-            Channel::Left => vec![tt(0, 1_000, "hello from me"), tt(4_000, 5_000, "bye")],
-            Channel::Right => vec![tt(500, 2_000, "hello from them")],
-            Channel::Mono => vec![],
-        };
-        let text = if ch == Channel::Mono { "just text".into() } else { String::new() };
-        Ok(SttResult { text, language: None, segments, timings: SttTimings { audio_ms: 9_000, ..Default::default() } })
-    }
-    fn partials(&self) -> tokio::sync::broadcast::Receiver<(SessionId, String)> {
-        tokio::sync::broadcast::channel(1).1
+        Ok(SttResult { text: String::new(), language: None, segments: all, timings: Default::default() })
     }
 }
 
@@ -95,6 +81,26 @@ fn tt(start_ms: u64, end_ms: u64, text: &str) -> TimedText {
     TimedText { start_ms, end_ms, text: text.into() }
 }
 
+/// The queue writes pieces into the folder. In one that does not exist it must go on without them.
+fn speech(pieces: PathBuf) -> Speech {
+    let model = ModelSpec {
+        id: ModelId("custom:fake".into()),
+        name: "fake".into(),
+        family: ModelFamily::Whisper,
+        file: "fake.gguf".into(),
+        url: String::new(),
+        mirror: None,
+        bytes: 0,
+        sha256: String::new(),
+        languages: vec![],
+        vocabulary: false,
+        word_timestamps: false,
+        role: ModelRole::Default,
+        gpu_recommended: false,
+    };
+    Speech { model, model_path: "fake.gguf".into(), compute: ComputePref::Cpu, pieces }
+}
+
 fn job(id: i64, kind: JobKind, file: &str, channels: u8) -> Job {
     Job {
         id: RecordingId(id),
@@ -102,6 +108,7 @@ fn job(id: i64, kind: JobKind, file: &str, channels: u8) -> Job {
         audio_path: PathBuf::from(file),
         channels,
         opts: SttOptions::default(),
+        speech: Some(speech(std::env::temp_dir().join("vf-jobs-no-such-folder"))),
         transcript: None,
         summary_prompt: None,
         want_title: false,
@@ -170,7 +177,7 @@ fn stereo_transcription_merges_channels_with_throttled_progress() {
 }
 
 #[test]
-fn mono_without_segments_falls_back_to_the_full_text() {
+fn one_channel_has_no_known_speaker() {
     let (_, q, mut rx) = setup(None);
     q.enqueue(job(2, JobKind::Transcribe, "mono.wav", 1));
     let done = until_terminal(&mut rx, 2, &mut Vec::new());
@@ -212,6 +219,33 @@ fn one_job_at_a_time_and_cancel_running_or_queued() {
     let files: Vec<PathBuf> = engine.calls.lock().unwrap().iter().map(|c| c.0.clone()).collect();
     assert_eq!(files, vec![PathBuf::from("slow-1.wav"), PathBuf::from("fast-3.wav")]);
     assert_eq!(engine.active.load(Ordering::SeqCst), 0, "the cancelled transcription was dropped");
+}
+
+#[test]
+fn a_transcript_goes_on_from_its_last_saved_piece() {
+    let dir = std::env::temp_dir().join(format!("vf-jobs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (engine, q, mut rx) = setup(None);
+    let mut j = job(8, JobKind::Transcribe, "meeting.wav", 2);
+    j.speech = Some(speech(dir.clone()));
+    // Stops in the left channel, then in the right one, then nowhere.
+    for dies_after in [Some((Channel::Left, 1)), Some((Channel::Right, 1)), None] {
+        *engine.dies_after.lock().unwrap() = dies_after;
+        q.enqueue(j.clone());
+        let end = until_terminal(&mut rx, 8, &mut Vec::new());
+        let Some(_) = dies_after else {
+            let Some(JobOutput::Transcript(segments)) = end.output else { panic!("{:?}", end.state) };
+            let texts: Vec<&str> = segments.iter().map(|s| s.text.as_str()).collect();
+            assert_eq!(texts, ["hello from me", "hello from them", "bye"], "every piece once");
+            break;
+        };
+        assert!(matches!(end.state, JobState::Failed { .. }));
+    }
+    assert_eq!(*engine.from.lock().unwrap(), [0, 1, 0, 1], "left, left again, right, right again");
+
+    forget_pieces(&dir, RecordingId(8));
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

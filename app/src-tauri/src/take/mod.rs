@@ -11,7 +11,7 @@ mod mic;
 pub mod recover;
 
 pub use actor::spawn;
-pub use decode::{Redo, Retry, retry};
+pub use decode::{Retry, retry};
 pub use mic::mics;
 
 use crate::core::{Core, now_iso};

@@ -217,6 +217,23 @@ unset VOICEFLOW_FACTS
 call allow_paste >/dev/null
 is pasting_was_allowed "$(pasting) $(token)" "Ok token-$MARK"
 is the_next_start_tells_of_the_crash "$(call crashed_before | tr -d ' ')" '{"ok":true}'
+# A transcript that is not finished keeps its words in a file beside the audio.
+python3 -I -c "
+import sys,wave
+with wave.open(sys.argv[1]) as r: p, pcm = r.getparams(), r.readframes(r.getnframes())
+with wave.open(sys.argv[2],'wb') as w: w.setparams(p); [w.writeframes(pcm) for _ in range(60)]" "$JFK" "$work/long.wav"
+unfinished() { # unfinished: starts a long transcript and waits for its first words; prints the meeting's id
+  local id
+  id=$(call recording_import "{\"path\":\"$work/long.wav\"}" | py 'print(d["ok"]["id"])')
+  call recording_transcribe "{\"id\":$id,\"model\":null}" >/dev/null
+  for _ in $(seq 300); do grep -q fellow "$D/recordings/$id.pieces" 2>/dev/null && break; sleep 0.2; done
+  echo "$id"
+}
+words_of() { grep -l fellow "$D/recordings/$1".pieces* 2>/dev/null | wc -l; }
+id=$(unfinished); cp "$D/recordings/$id.pieces" "$D/recordings/$id.pieces-new"; got=$(words_of "$id")
+call recording_delete "{\"id\":$id}" >/dev/null; sleep 2
+is deleting_a_meeting_takes_its_words "$got then $(words_of "$id")" "2 then 0"
+id=$(unfinished)
 is a_report_is_read_first "$(call report_save "{\"path\":\"$res/early.txt\"}" | code) $(ls "$res/early.txt" 2>/dev/null)" "not_shown "
 call report_text | py 'sys.stdout.write(d["ok"])' >"$res/shown.txt"
 call report_save "{\"path\":\"$res/report.txt\"}" >/dev/null
@@ -239,6 +256,8 @@ m=$("$A" mark); "$A" ptt start --audio-file "$CLIP" >/dev/null
 "$A" wait PhaseEvent --contains Recording --since "$m" --timeout 20 >/dev/null
 is erase_waits_for_a_take "$(call reset_all '{"confirm":"RESET","models":false}' | code)" busy
 "$A" ptt cancel >/dev/null; "$A" wait TakeEvent --since "$m" --timeout 60 >/dev/null
+cp "$D/recordings/$id.pieces" "$D/recordings/$id.pieces-new"
+is erase_finds_a_transcript_under_way "$(words_of "$id") $(call recording_get "{\"id\":$id}" | grep -c Running)" "2 1"
 got=$(call reset_all '{"confirm":"RESET","models":false}')
 is erase_says_what_a_link_led_to "$(py 'print(len(d["ok"]["left"]), all("links to another place" in l for l in d["ok"]["left"]))' <<<"$got")" "2 True" "$got"
 is outside_is_untouched "$(cat "$work/outside/mine.wav")" mine

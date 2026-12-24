@@ -1,405 +1,397 @@
-use crate::protocol::{self, Request, Response};
-use anyhow::{Context, anyhow, bail};
+//! The one speech worker of the app: starts it, replaces it when it stops, and finds the processor it can work on.
+use crate::process::{Answer, End, File, Limits, NotLoaded, Process, Using};
+use crate::protocol::{JobId, Lane, What};
+use anyhow::{Context, Result, anyhow, bail};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
-use std::time::{Duration, Instant};
-use tokio::io::AsyncWriteExt;
-use tokio::process::{Child, ChildStdin, Command};
-use tokio::sync::{Mutex, broadcast, mpsc};
-use vf_core::{Channel, ComputePref, EngineInfo, ModelSpec, Result, SessionId, SpeechEngine, SttOptions, SttResult};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Instant;
+use tokio::runtime::Handle;
+use tokio::sync::{broadcast, mpsc};
+use vf_core::{ComputePref, EngineInfo, FileJob, ModelSpec, Piece, SessionId, SpeechEngine, SttOptions, SttResult};
 
-const LOAD_TIMEOUT: Duration = Duration::from_secs(180);
-const FINISH_TIMEOUT: Duration = Duration::from_secs(120);
-const UNLOAD_GRACE: Duration = Duration::from_secs(1);
+/// More time for a second try, in case the computer was only slow.
+const SECOND_TRY: f32 = 3.0;
 
-/// Spawns `exe stt-worker` and restarts it on crash. A GPU fault costs one take on the CPU; the next tries the GPU.
+/// Runs `exe stt-worker` for takes, meetings and files. A take whose worker stops is lost to it: the caller decodes its
+/// file with [`Supervisor::take_file`]. A meeting goes on by itself from its last piece.
 pub struct Supervisor {
     exe: PathBuf,
+    rt: Handle,
+    limits: Limits,
     partials: broadcast::Sender<(SessionId, String)>,
     state: Mutex<State>,
-    info: std::sync::Mutex<Option<EngineInfo>>,
+    jobs: AtomicU64,
 }
 
-struct Worker {
-    child: Child,
-    stdin: ChildStdin,
-    replies: mpsc::UnboundedReceiver<Response>,
-    /// The take this process was given. A worker that replaced another one starts without it.
-    holds: Option<SessionId>,
+#[derive(Debug, Clone, PartialEq)]
+struct Model {
+    spec: ModelSpec,
+    path: PathBuf,
+    compute: ComputePref,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum OnCpu {
+    #[default]
+    No,
+    /// For one take: the GPU failed, most often because another program holds its memory.
+    Once,
+    /// Until another model or processor is chosen: the GPU hung twice, or it crashed before it ever loaded a model.
+    Always,
 }
 
 #[derive(Default)]
 struct State {
-    worker: Option<Worker>,
-    model: Option<(ModelSpec, PathBuf, ComputePref)>,
-    /// Until the next `load`: the GPU hung, or it crashed before it ever loaded this model.
-    cpu_only: bool,
-    /// For one take: the GPU failed, most often because another program holds its memory.
-    cpu_once: bool,
-    backend_gpu: bool,
-    /// The GPU has loaded this model before, so a crash is worth another try.
+    /// The model for dictation.
+    main: Option<Model>,
+    process: Option<Arc<Process>>,
+    cpu: OnCpu,
     gpu_worked: bool,
-    session: Option<(SessionId, SttOptions, Vec<f32>)>,
-    spawns: u32,
-    loads: u32,
-    /// Set by `unload`; the next `ensure` respawn is a reload, not a crash restart.
-    unloaded: bool,
+    gpu_hung: bool,
+    /// The process that has the take, until its end.
+    holds: Option<(SessionId, Arc<Process>)>,
+    restarts: u32,
 }
 
-enum Failure {
-    /// The worker died or faulted on the GPU; a retry on a fresh worker may succeed.
-    Retry(anyhow::Error),
-    Fatal(anyhow::Error),
+impl State {
+    /// Forgets a process that ended, and draws the conclusion from how.
+    fn bury(&mut self) {
+        let Some((how, gpu)) = self.process.as_ref().and_then(|p| Some((p.over()?, p.on_gpu()))) else { return };
+        self.process = None;
+        if how == End::Asked {
+            return;
+        }
+        self.restarts += 1;
+        log::warn!("stt: {how}{}", if gpu { ", on the GPU" } else { "" });
+        if !gpu {
+            return;
+        }
+        let always = match how {
+            End::Hung => std::mem::replace(&mut self.gpu_hung, true),
+            End::Crashed => !self.gpu_worked,
+            End::Fault | End::Asked => false,
+        };
+        if always {
+            log::warn!("stt: the CPU does it until another model or processor is chosen");
+            self.cpu = OnCpu::Always;
+        } else if self.cpu == OnCpu::No {
+            log::warn!("stt: this take runs on the CPU");
+            self.cpu = OnCpu::Once;
+        }
+    }
+
+    fn process(&mut self) -> Option<&Arc<Process>> {
+        self.bury();
+        self.process.as_ref()
+    }
+
+    /// Before new work: leaves the CPU that a failure of the GPU forced on the last take.
+    fn try_gpu_again(&mut self) {
+        if self.cpu != OnCpu::Once || self.process().is_some_and(|p| p.live()) {
+            return;
+        }
+        self.cpu = OnCpu::No;
+        if let Some(p) = &self.process {
+            log::info!("stt: trying the GPU again");
+            p.end(End::Asked);
+        }
+    }
+}
+
+/// The recording of one take.
+#[derive(Debug, Clone)]
+pub struct TakeFile {
+    pub model: ModelSpec,
+    pub model_path: PathBuf,
+    /// Counts while no model for dictation is chosen.
+    pub compute: ComputePref,
+    pub wav: PathBuf,
+    pub opts: SttOptions,
+    /// `Live` when it goes to the cursor.
+    pub lane: Lane,
 }
 
 impl Supervisor {
-    /// `exe` is normally `std::env::current_exe()`.
-    pub fn new(exe: PathBuf) -> Supervisor {
-        Supervisor {
-            exe,
-            partials: broadcast::channel(64).0,
-            state: Mutex::new(State::default()),
-            info: std::sync::Mutex::new(None),
-        }
+    /// `exe` is normally `std::env::current_exe()`. The worker is looked after on `rt`, whoever calls.
+    pub fn new(exe: PathBuf, rt: Handle) -> Supervisor {
+        Supervisor::with_limits(exe, rt, Limits::default())
     }
 
+    #[doc(hidden)]
+    pub fn with_limits(exe: PathBuf, rt: Handle, limits: Limits) -> Supervisor {
+        let (partials, state) = (broadcast::channel(64).0, Mutex::default());
+        Supervisor { exe, rt, limits, partials, state, jobs: AtomicU64::new(1) }
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The model for dictation as it is loaded now, with the processor it really runs on.
     pub fn info(&self) -> Option<EngineInfo> {
-        self.info.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        let mut st = self.state();
+        let main = st.main.as_ref()?.spec.id.clone();
+        st.process()?.info(&main)
     }
 
-    pub async fn worker_pid(&self) -> Option<u32> {
-        let st = self.state.lock().await;
-        st.worker.as_ref().and_then(|w| w.child.id())
+    pub fn is_running(&self) -> bool {
+        self.state().process().is_some()
     }
 
-    /// How many times a worker has been respawned after dying or faulting.
-    pub async fn restarts(&self) -> u32 {
-        let st = self.state.lock().await;
-        st.spawns.saturating_sub(st.loads)
+    pub fn worker_pid(&self) -> Option<u32> {
+        self.state().process()?.pid()
     }
 
-    fn set_info(&self, info: Option<EngineInfo>) {
-        *self.info.lock().unwrap_or_else(|e| e.into_inner()) = info;
+    /// How many times a worker stopped that nobody told to.
+    pub fn restarts(&self) -> u32 {
+        let mut st = self.state();
+        st.bury();
+        st.restarts
     }
 
-    fn spawn(&self) -> Result<Worker> {
-        let mut child = Command::new(&self.exe)
-            .arg("stt-worker")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .kill_on_drop(true)
-            .spawn()
-            .with_context(|| format!("spawn {} stt-worker", self.exe.display()))?;
-        let stdin = child.stdin.take().context("worker stdin")?;
-        let mut stdout = child.stdout.take().context("worker stdout")?;
-        let (tx, replies) = mpsc::unbounded_channel();
-        let partials = self.partials.clone();
-        tokio::spawn(async move {
-            while let Ok(Some(body)) = protocol::read_frame_async(&mut stdout).await {
-                match protocol::decode::<Response>(&body) {
-                    Ok(Response::Partial { s, text }) => {
-                        let _ = partials.send((s, text));
-                    }
-                    Ok(r) => {
-                        if tx.send(r).is_err() {
-                            return;
-                        }
-                    }
-                    Err(e) => {
-                        log::error!("stt supervisor: bad frame from worker: {e}");
-                        return;
-                    }
-                }
-            }
-        });
-        Ok(Worker { child, stdin, replies, holds: None })
+    pub fn partials(&self) -> broadcast::Receiver<(SessionId, String)> {
+        self.partials.subscribe()
     }
 
-    async fn ensure(&self, st: &mut State) -> std::result::Result<(), Failure> {
-        if let Some(w) = st.worker.as_mut()
-            && w.child.try_wait().ok().flatten().is_none()
+    /// Chooses the model for dictation and loads it. Does nothing if it is loaded. Another model or processor replaces
+    /// the worker: a take in it fails, a meeting goes on in the new one.
+    pub async fn load(&self, spec: &ModelSpec, path: &Path, compute: ComputePref) -> Result<EngineInfo> {
+        let model = Model { spec: spec.clone(), path: path.into(), compute };
         {
-            return Ok(());
-        }
-        if st.worker.take().is_some() && st.backend_gpu {
-            log::warn!("stt worker died on the GPU; this take runs on the CPU");
-            st.cpu_once = true;
-        }
-        st.worker = Some(self.spawn().map_err(Failure::Fatal)?);
-        st.spawns += 1;
-        if std::mem::take(&mut st.unloaded) {
-            st.loads += 1;
-        }
-        let Some((spec, path, compute)) = st.model.clone() else { return Ok(()) };
-        let compute = if st.cpu_only || st.cpu_once { ComputePref::Cpu } else { compute };
-        let info = self.call(st, &Request::Load { spec, path, compute }, LOAD_TIMEOUT, None).await?;
-        let Response::Loaded(info) = info else { return Err(Failure::Fatal(anyhow!("unexpected reply to Load"))) };
-        st.backend_gpu = info.backend != "cpu";
-        st.gpu_worked |= st.backend_gpu;
-        self.set_info(Some(info));
-        Ok(())
-    }
-
-    /// Before a new take: leaves the CPU that a GPU fault forced on the last one.
-    async fn retry_gpu(&self, st: &mut State) {
-        if std::mem::take(&mut st.cpu_once) && st.worker.is_some() {
-            log::info!("stt: trying the GPU again");
-            self.kill(st).await;
-            st.loads += 1;
-        }
-    }
-
-    /// `ensure`, falling back to the CPU when the GPU fails to load the model.
-    async fn ensure_or_cpu(&self, st: &mut State) -> std::result::Result<(), Failure> {
-        match self.ensure(st).await {
-            Err(Failure::Retry(e)) => {
-                log::warn!("stt worker did not start ({e}); trying once more");
-                self.ensure(st).await
+            let mut st = self.state();
+            if st.main.as_ref() != Some(&model) {
+                st.main = Some(model);
+                if let Some(p) = st.process.take() {
+                    p.end(End::Asked);
+                }
+                (st.cpu, st.gpu_worked, st.gpu_hung) = (OnCpu::No, false, false);
             }
-            r => r,
+            st.try_gpu_again();
         }
+        self.ready().await
     }
 
-    async fn send(st: &mut State, req: &Request) -> std::result::Result<(), Failure> {
-        let w = st.worker.as_mut().ok_or_else(|| Failure::Retry(anyhow!("no worker")))?;
-        let frame = protocol::encode(req).map_err(|e| Failure::Fatal(e.into()))?;
-        let r = async {
-            w.stdin.write_all(&frame).await?;
-            w.stdin.flush().await
-        }
-        .await;
-        r.map_err(|e| Failure::Retry(anyhow!("worker pipe: {e}")))
+    /// Starts the worker and loads the model for dictation, if that is not done.
+    pub async fn ready(&self) -> Result<EngineInfo> {
+        Ok(self.main().await?.1)
     }
 
-    async fn call(
-        &self,
-        st: &mut State,
-        req: &Request,
-        timeout: Duration,
-        progress: Option<&mpsc::Sender<f32>>,
-    ) -> std::result::Result<Response, Failure> {
-        if let Some(w) = st.worker.as_mut() {
-            while w.replies.try_recv().is_ok() {}
-        }
-        Self::send(st, req).await?;
-        let deadline = tokio::time::Instant::now() + timeout;
-        loop {
-            let w = st.worker.as_mut().ok_or_else(|| Failure::Retry(anyhow!("no worker")))?;
-            let reply = tokio::time::timeout_at(deadline, w.replies.recv()).await;
-            match reply {
-                Ok(Some(Response::Progress(p))) => {
-                    if let Some(tx) = progress {
-                        let _ = tx.try_send(p);
-                    }
-                }
-                Ok(Some(Response::Error { message, gpu_fault })) => {
-                    if gpu_fault {
-                        log::warn!("stt worker GPU fault: {message}; this take runs on the CPU");
-                        st.cpu_once = true;
-                        st.backend_gpu = false;
-                        self.kill(st).await;
-                        return Err(Failure::Retry(anyhow!(message)));
-                    }
-                    return Err(Failure::Fatal(anyhow!(message)));
-                }
-                Ok(Some(r)) => return Ok(r),
-                Ok(None) => {
-                    let _ = w.child.wait().await;
-                    if matches!(req, Request::Load { compute, .. } if *compute != ComputePref::Cpu) {
-                        log::warn!("stt worker died while loading the model on the GPU");
-                        if st.gpu_worked {
-                            st.cpu_once = true;
-                        } else {
-                            st.cpu_only = true;
-                        }
-                    }
-                    return Err(Failure::Retry(anyhow!("stt worker exited")));
-                }
-                Err(_) => {
-                    if st.backend_gpu {
-                        st.cpu_only = true;
-                    }
-                    self.kill(st).await;
-                    return Err(Failure::Retry(anyhow!("stt worker timed out")));
-                }
+    async fn main(&self) -> Result<(Using, EngineInfo)> {
+        let main = self.state().main.clone().context("no model loaded")?;
+        self.with(&main).await
+    }
+
+    /// The worker, started if there is none, and the processor for a model that wants `compute`.
+    fn process(&self, compute: ComputePref) -> Result<(Arc<Process>, ComputePref, bool)> {
+        let mut st = self.state();
+        let process = match st.process() {
+            Some(p) => p.clone(),
+            None => {
+                let main = st.main.as_ref().map(|m| m.spec.id.clone());
+                let p = Process::spawn(&self.exe, &self.rt, self.limits, main, self.partials.clone())?;
+                let p = Arc::new(p);
+                st.process = Some(p.clone());
+                p
             }
-        }
-    }
-
-    /// Stops the worker to return its memory: asks it to shut down, kills it after 1 s. The model choice is
-    /// kept, so the next `begin`, `transcribe_file` or `load` respawns and reloads it. Waits for any call in
-    /// flight, since calls hold the state lock.
-    pub async fn unload(&self) {
-        let mut st = self.state.lock().await;
-        self.set_info(None);
-        let Some(mut w) = st.worker.take() else { return };
-        // A held session survives: `finish` replays it onto a fresh worker.
-        st.unloaded = st.model.is_some();
-        let pid = w.child.id();
-        if let Ok(frame) = protocol::encode(&Request::Shutdown) {
-            let _ = w.stdin.write_all(&frame).await;
-            let _ = w.stdin.flush().await;
-        }
-        drop(w.stdin);
-        match tokio::time::timeout(UNLOAD_GRACE, w.child.wait()).await {
-            Ok(_) => log::info!("stt worker {pid:?} unloaded"),
-            Err(_) => {
-                log::warn!("stt worker {pid:?} did not exit within {UNLOAD_GRACE:?}; killing it");
-                let _ = w.child.kill().await;
-            }
-        }
-    }
-
-    async fn kill(&self, st: &mut State) {
-        if let Some(mut w) = st.worker.take() {
-            let _ = w.child.kill().await;
-        }
-    }
-
-    async fn replay_and_finish(&self, st: &mut State, s: SessionId) -> std::result::Result<SttResult, Failure> {
-        self.ensure(st).await?;
-        let Some((sid, opts, pcm)) = st.session.clone() else {
-            return Err(Failure::Fatal(anyhow!("no session {}", s.0)));
         };
-        if sid != s {
-            return Err(Failure::Fatal(anyhow!("no session {}", s.0)));
-        }
-        Self::begin_on(st, s, opts).await?;
-        for chunk in pcm.chunks(16_000 * 10) {
-            Self::send(st, &Request::Push { s, pcm: chunk.to_vec() }).await?;
-        }
-        self.finish_reply(st, s).await
+        let wanted = st.main.as_ref().map_or(compute, |m| m.compute);
+        let compute = if st.cpu == OnCpu::No { wanted } else { ComputePref::Cpu };
+        Ok((process, compute, !st.gpu_worked))
     }
 
-    async fn begin_on(st: &mut State, s: SessionId, opts: SttOptions) -> std::result::Result<(), Failure> {
-        Self::send(st, &Request::Begin { s, opts }).await?;
-        if let Some(w) = st.worker.as_mut() {
-            w.holds = Some(s);
+    /// A worker with `model` loaded. Tries twice.
+    async fn with(&self, model: &Model) -> Result<(Using, EngineInfo)> {
+        let mut last = anyhow!("the speech worker did not start");
+        // Being replaced is no failure, so it does not count.
+        let mut tries = 0;
+        while tries < 2 {
+            let (process, compute, shaders) = self.process(model.compute)?;
+            let using = Using::new(process.clone(), model.spec.id.clone());
+            let mut loaded = process.load(&model.spec, &model.path, compute, shaders).await;
+            let is_main = self.state().main.as_ref().is_some_and(|m| m.spec.id == model.spec.id);
+            if let Err(NotLoaded::Failed { message, gpu: true }) = &loaded {
+                log::warn!("stt: {} does not load on the GPU: {message}", model.spec.id.0);
+                if is_main {
+                    process.end(End::Fault);
+                } else {
+                    // The dictation model stays where it is.
+                    loaded = process.load(&model.spec, &model.path, ComputePref::Cpu, false).await;
+                }
+            }
+            match loaded {
+                Ok(info) => {
+                    self.state().gpu_worked |= info.backend != "cpu";
+                    return Ok((using, info));
+                }
+                Err(NotLoaded::Failed { message, gpu: false }) => bail!(message),
+                Err(NotLoaded::Failed { message, gpu: true }) => (last, tries) = (anyhow!(message), tries + 1),
+                Err(NotLoaded::Ended(End::Asked)) => {}
+                Err(NotLoaded::Ended(end)) => (last, tries) = (anyhow!("{end}"), tries + 1),
+            }
         }
-        Ok(())
+        Err(last)
     }
 
-    async fn finish_reply(&self, st: &mut State, s: SessionId) -> std::result::Result<SttResult, Failure> {
-        match self.call(st, &Request::Finish { s }, FINISH_TIMEOUT, None).await? {
-            Response::Final(r) => Ok(r),
-            _ => Err(Failure::Fatal(anyhow!("unexpected reply to Finish"))),
+    pub async fn begin(&self, s: SessionId, opts: SttOptions) -> Result<()> {
+        self.state().try_gpu_again();
+        // An unload may end the process between the two steps.
+        for _ in 0..3 {
+            let (using, info) = self.main().await?;
+            if using.process().begin(s, &info.model, opts.clone()).is_ok() {
+                self.state().holds = Some((s, using.process().clone()));
+                return Ok(());
+            }
+        }
+        bail!("the speech worker keeps stopping")
+    }
+
+    fn holder(&self, s: SessionId) -> Result<Arc<Process>> {
+        let st = self.state();
+        let held = st.holds.as_ref().filter(|(held, _)| *held == s);
+        Ok(held.with_context(|| format!("no take {}", s.0))?.1.clone())
+    }
+
+    /// Never waits. An error means the worker with this take is gone.
+    pub fn push(&self, s: SessionId, pcm16k: Vec<f32>) -> Result<()> {
+        self.holder(s)?.push(s, pcm16k)
+    }
+
+    pub async fn finish(&self, s: SessionId) -> Result<SttResult> {
+        let released = Instant::now();
+        let process = self.holder(s)?;
+        self.state().holds = None;
+        let mut answers = process.finish(s)?;
+        match answers.recv().await {
+            Some(Answer::Final(mut r)) => {
+                r.timings.tail_ms = released.elapsed().as_millis() as u64;
+                Ok(r)
+            }
+            Some(Answer::Failed { message, .. }) => bail!(message),
+            Some(_) => bail!("unexpected answer to a take"),
+            None => bail!("{}", process.over().unwrap_or(End::Crashed)),
+        }
+    }
+
+    pub fn cancel(&self, s: SessionId) {
+        if let Ok(process) = self.holder(s) {
+            process.cancel(s);
+            self.state().holds = None;
+        }
+    }
+
+    /// Before a take is decoded again: gives up on a decode that is still running, and leaves the GPU for this take. A
+    /// newer take that is being recorded is left alone.
+    pub fn give_up(&self) {
+        let mut st = self.state();
+        let Some(p) = st.process().cloned() else { return };
+        if p.holds() {
+            return;
+        }
+        if p.live() {
+            p.end(End::Hung);
+            st.bury();
+        } else if p.on_gpu() {
+            p.end(End::Asked);
+            if st.cpu == OnCpu::No {
+                st.cpu = OnCpu::Once;
+            }
+        }
+    }
+
+    fn job(&self) -> JobId {
+        JobId(self.jobs.fetch_add(1, Ordering::Relaxed))
+    }
+
+    /// Decodes the recording of a take, the way it is decoded while it is recorded.
+    pub async fn take_file(&self, f: TakeFile) -> Result<SttResult> {
+        let model = Model { spec: f.model, path: f.model_path, compute: f.compute };
+        // Someone waits for a live one, and the take machine gives it no time for more.
+        let tries = if f.lane == Lane::Live { 1 } else { 2 };
+        let mut last = End::Asked;
+        let mut tried = 0;
+        while tried < tries {
+            let (using, _) = self.with(&model).await?;
+            let file = using.file(self.job(), f.wav.clone(), What::Take, f.lane, f.opts.clone(), SECOND_TRY);
+            last = match file {
+                Ok(mut file) => match last_answer(&mut file, |_| {}).await? {
+                    Ok(r) => return Ok(r),
+                    Err(end) => end,
+                },
+                Err(end) => end,
+            };
+            tried += u32::from(last != End::Asked);
+        }
+        bail!("{last}")
+    }
+
+    /// Ends an idle worker to give its memory back, and waits until it is gone. The choice of model stays, and the next
+    /// use loads it. Beside a meeting only the model for dictation goes, if the meeting does not use it.
+    pub async fn unload(&self) {
+        let Some(p) = self.state().process().cloned() else { return };
+        if !p.unload() {
+            return;
+        }
+        if p.over().is_some() {
+            p.gone().await;
+            log::info!("stt worker {:?} unloaded", p.pid());
+        } else {
+            log::info!("stt: the model for dictation is unloaded beside a job");
         }
     }
 }
 
-fn into_err(f: Failure) -> anyhow::Error {
-    match f {
-        Failure::Retry(e) | Failure::Fatal(e) => e,
+/// Reads answers to the last one. `Err(End)`: the process ended first.
+async fn last_answer(file: &mut File, mut piece: impl FnMut(Piece)) -> Result<Result<SttResult, End>> {
+    loop {
+        match file.answers.recv().await {
+            Some(Answer::Piece(p)) => piece(p),
+            Some(Answer::Final(r)) => return Ok(Ok(r)),
+            Some(Answer::Failed { message, .. }) => bail!(message),
+            Some(Answer::Loaded(_)) => bail!("unexpected answer to a file"),
+            None => return Ok(Err(file.over())),
+        }
     }
 }
 
 #[async_trait::async_trait]
 impl SpeechEngine for Supervisor {
-    async fn load(&self, spec: &ModelSpec, path: &Path, compute: ComputePref) -> Result<EngineInfo> {
-        let mut st = self.state.lock().await;
-        st.model = Some((spec.clone(), path.to_path_buf(), compute));
-        (st.cpu_only, st.cpu_once) = (compute == ComputePref::Cpu, false);
-        (st.backend_gpu, st.gpu_worked) = (false, false);
-        self.set_info(None);
-        self.kill(&mut st).await;
-        st.loads += 1;
-        if let Err(f) = self.ensure_or_cpu(&mut st).await {
-            self.kill(&mut st).await;
-            return Err(into_err(f));
-        }
-        self.info().context("worker loaded no model")
-    }
-
-    async fn begin(&self, s: SessionId, opts: SttOptions) -> Result<()> {
-        let mut st = self.state.lock().await;
-        if st.model.is_none() {
-            bail!("no model loaded");
-        }
-        st.session = Some((s, opts.clone(), Vec::new()));
-        self.retry_gpu(&mut st).await;
-        if self.ensure_or_cpu(&mut st).await.is_ok() && Self::begin_on(&mut st, s, opts).await.is_err() {
-            self.kill(&mut st).await;
-        }
-        Ok(())
-    }
-
-    async fn push(&self, s: SessionId, pcm16k: Vec<f32>) -> Result<()> {
-        let mut st = self.state.lock().await;
-        match st.session.as_mut() {
-            Some((sid, _, buf)) if *sid == s => buf.extend_from_slice(&pcm16k),
-            _ => bail!("no session {}", s.0),
-        }
-        let held = st.worker.as_ref().is_some_and(|w| w.holds == Some(s));
-        if held && Self::send(&mut st, &Request::Push { s, pcm: pcm16k }).await.is_err() {
-            self.kill(&mut st).await;
-        }
-        Ok(())
-    }
-
-    async fn finish(&self, s: SessionId) -> Result<SttResult> {
-        let released = Instant::now();
-        let mut st = self.state.lock().await;
-        let first = if st.worker.as_ref().is_some_and(|w| w.holds == Some(s)) {
-            self.finish_reply(&mut st, s).await
-        } else {
-            Err(Failure::Retry(anyhow!("the stt worker does not hold this take")))
-        };
-        let r = match first {
-            Err(Failure::Retry(e)) => {
-                log::warn!("stt finish failed ({e}); replaying the session on a fresh worker");
-                self.replay_and_finish(&mut st, s).await
-            }
-            other => other,
-        };
-        st.session = None;
-        let mut r = r.map_err(into_err)?;
-        r.timings.tail_ms = released.elapsed().as_millis() as u64;
-        Ok(r)
-    }
-
-    async fn cancel(&self, s: SessionId) {
-        let mut st = self.state.lock().await;
-        if st.session.as_ref().is_some_and(|(sid, _, _)| *sid == s) {
-            st.session = None;
-        }
-        if st.worker.is_some() && Self::send(&mut st, &Request::Cancel { s }).await.is_err() {
-            self.kill(&mut st).await;
-        }
-    }
-
-    async fn transcribe_file(
-        &self,
-        wav: &Path,
-        ch: Channel,
-        opts: SttOptions,
-        progress: mpsc::Sender<f32>,
-    ) -> Result<SttResult> {
-        let mut st = self.state.lock().await;
-        if st.model.is_none() {
-            bail!("no model loaded");
-        }
-        if st.session.is_none() {
-            self.retry_gpu(&mut st).await;
-        }
-        let req = Request::File { wav: wav.to_path_buf(), ch, opts };
-        let mut last = None;
-        for _ in 0..2 {
-            let r = match self.ensure(&mut st).await {
-                Ok(()) => self.call(&mut st, &req, Duration::from_secs(24 * 3600), Some(&progress)).await,
-                Err(f) => Err(f),
+    async fn transcribe_file(&self, job: FileJob, pieces: mpsc::UnboundedSender<Piece>) -> Result<SttResult> {
+        let model = Model { spec: job.model, path: job.model_path, compute: job.compute };
+        let (mut upto, mut stops) = (job.from, 0);
+        let mut segments = Vec::new();
+        self.state().try_gpu_again();
+        loop {
+            let (using, _) = self.with(&model).await?;
+            let what = What::Meeting { ch: job.ch, from: upto };
+            let patience = if stops == 0 { 1.0 } else { SECOND_TRY };
+            let end = match using.file(self.job(), job.wav.clone(), what, Lane::Batch, job.opts.clone(), patience) {
+                Ok(mut file) => {
+                    let got = last_answer(&mut file, |p| {
+                        if p.upto > upto {
+                            (upto, stops) = (p.upto, 0);
+                        }
+                        segments.extend(p.segments.iter().cloned());
+                        let _ = pieces.send(p);
+                    });
+                    match got.await? {
+                        Ok(mut r) => {
+                            let text: Vec<&str> = segments.iter().map(|t| t.text.as_str()).collect();
+                            (r.text, r.segments) = (text.join(" "), segments);
+                            return Ok(r);
+                        }
+                        Err(end) => end,
+                    }
+                }
+                Err(end) => end,
             };
-            match r {
-                Ok(Response::Final(r)) => return Ok(r),
-                Ok(_) => bail!("unexpected reply to File"),
-                Err(Failure::Retry(e)) => last = Some(e),
-                Err(Failure::Fatal(e)) => return Err(e),
+            // A worker that we replaced is not a failure.
+            if end != End::Asked {
+                stops += 1;
+            }
+            if stops == 2 {
+                bail!("{end}, twice at the same place");
             }
         }
-        Err(last.unwrap_or_else(|| anyhow!("transcription failed")))
-    }
-
-    fn partials(&self) -> broadcast::Receiver<(SessionId, String)> {
-        self.partials.subscribe()
     }
 }
