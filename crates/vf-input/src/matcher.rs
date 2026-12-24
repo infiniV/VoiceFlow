@@ -69,7 +69,6 @@ mod tests {
             fix_last: None,
             paste_last: None,
             language_hold: None,
-            command: None,
             method: MethodPref::Auto,
         }
     }

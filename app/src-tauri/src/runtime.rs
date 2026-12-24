@@ -30,7 +30,6 @@ struct Session {
     draft: Arc<Mutex<DictationRecord>>,
     rule_hits: Arc<Mutex<Vec<i64>>>,
     pcm: Arc<Mutex<Vec<f32>>>,
-    command: Option<crate::command::Ctx>,
 }
 
 struct Actor {
@@ -48,6 +47,18 @@ pub fn spawn(core: Arc<Core>, mut rx: mpsc::UnboundedReceiver<Input>) {
             actor.handle(input);
         }
     });
+}
+
+/// For the log, which never holds dictated text (`Phase::Cleaning` carries some).
+fn phase_name(p: &Phase) -> &'static str {
+    match p {
+        Phase::Idle => "idle",
+        Phase::Recording { .. } => "recording",
+        Phase::Transcribing { .. } => "transcribing",
+        Phase::Cleaning { .. } => "cleaning",
+        Phase::Delivering { .. } => "delivering",
+        Phase::Failed { .. } => "failed",
+    }
 }
 
 fn policy(core: &Core, app: Option<&AppId>) -> Policy {
@@ -85,12 +96,8 @@ fn empty_draft(model: ModelId, app: Option<AppId>) -> DictationRecord {
 impl Actor {
     fn handle(&mut self, input: Input) {
         let app = self.session.as_ref().and_then(|s| s.app.clone());
-        let mut pol = policy(&self.core, app.as_ref());
-        let command = self.session.as_ref().is_some_and(|s| s.command.is_some());
-        crate::command::apply_policy(&mut pol, command);
-        let input = crate::command::gate(input, command, || crate::command::provider_ready(&self.core));
+        let pol = policy(&self.core, app.as_ref());
         let now_ms = self.epoch.elapsed().as_millis() as u64;
-        log::debug!("input {input:?} in {:?}", self.phase);
         let (phase, effects) = step(&self.phase, input, &pol, self.next, now_ms);
         if phase.session() == Some(self.next) {
             self.next = self.next.next();
@@ -113,26 +120,17 @@ impl Actor {
                         p.abort();
                     }
                 }
-                crate::media::on_end(&core);
                 tauri::async_runtime::spawn(async move { core.stt.cancel(s).await });
             }
             Effect::Cleanup { s, text } => {
                 let Some(sess) = self.session.as_ref().filter(|x| x.s == s) else { return };
-                if let Some(ctx) = sess.command.clone() {
-                    let (app, draft, hits) = (sess.app.clone(), sess.draft.clone(), sess.rule_hits.clone());
-                    tauri::async_runtime::spawn(async move {
-                        let input = crate::command::run(&core, s, &ctx, &text, app.as_ref(), &draft, &hits).await;
-                        core.send(input);
-                    });
-                    return;
-                }
                 let (app, vocabulary, draft, hits) =
                     (sess.app.clone(), sess.vocabulary.clone(), sess.draft.clone(), sess.rule_hits.clone());
                 tauri::async_runtime::spawn(async move {
                     let input = match cleanup(&core, &text, app.as_ref(), vocabulary, &draft, &hits).await {
                         Ok(text) => Input::CleanupDone { s, text },
                         Err(e) => {
-                            log::warn!("cleanup failed, delivering the after-rules text: {e:#}");
+                            log::warn!("cleanup failed, delivering the after-rules text: {}", vf_llm::log_reason(&e));
                             Input::CleanupFailed { s }
                         }
                     };
@@ -165,7 +163,6 @@ impl Actor {
                 });
             }
             Effect::Persist { s } => {
-                crate::media::on_end(&core);
                 let Some(sess) = self.session.take().filter(|x| x.s == s) else { return };
                 let draft = lock(&sess.draft).clone();
                 let hits = lock(&sess.rule_hits).clone();
@@ -193,10 +190,7 @@ impl Actor {
                 }
             }
             Effect::Emit(phase) => {
-                log::info!("phase {phase:?}");
-                if matches!(phase, Phase::Idle) {
-                    crate::media::on_end(&core); // also covers an empty or too-short dictation
-                }
+                log::info!("phase {}", phase_name(&phase));
                 crate::idle::set_idle(matches!(phase, Phase::Idle));
                 crate::tray::set_phase(&core.app, &phase);
                 crate::windows::on_phase(&core, &phase);
@@ -208,7 +202,6 @@ impl Actor {
                 }
             }
             Effect::ClearErrorAfter { ms } => {
-                crate::media::on_end(&core);
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(Duration::from_millis(ms)).await;
                     core.send(Input::ClearError);
@@ -220,9 +213,7 @@ impl Actor {
     fn begin(&mut self, s: SessionId, key: TalkKey) {
         let core = self.core.clone();
         let settings = core.settings();
-        crate::media::on_begin(&core);
         let app = crate::core::focused_app();
-        let command = crate::command::capture(key);
         let vocabulary = match core.model(&settings.stt.model) {
             Some(spec) if spec.vocabulary => {
                 vf_text::vocab::select(&core.store.dictionary().unwrap_or_default(), app.as_ref(), 50)
@@ -272,7 +263,6 @@ impl Actor {
             draft,
             rule_hits: Arc::new(Mutex::new(Vec::new())),
             pcm,
-            command,
         });
     }
 
@@ -423,12 +413,7 @@ async fn cleanup(
     let llm = vf_llm::generator(&provider, &c.model)?;
     let over = app.and_then(|a| settings.output.per_app.iter().find(|o| o.app.0.eq_ignore_ascii_case(&a.0)));
     let style = over.and_then(|o| o.style).unwrap_or(c.style);
-    let prompt = over
-        .and_then(|o| o.prompt.as_ref())
-        .or(c.prompt.as_ref())
-        .and_then(|id| c.prompts.iter().find(|p| &p.id == id))
-        .map(|p| p.template.clone());
-    let ctx = vf_llm::CleanupCtx { style, app: app.cloned(), vocabulary, prompt };
+    let ctx = vf_llm::CleanupCtx { style, app: app.cloned(), vocabulary, instruction: c.instruction.clone() };
     let t = Instant::now();
     let cleaned = vf_llm::cleanup(llm.as_ref(), text, &ctx).await?;
     let t_llm = t.elapsed().as_millis() as u64;

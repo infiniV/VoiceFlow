@@ -34,8 +34,8 @@ fn gnome() -> Capabilities {
     let mut c = caps(
         wayland(Compositor::Gnome),
         &[HotkeyMethod::Portal, HotkeyMethod::CompositorBind],
-        &[InjectMethod::RemoteDesktop],
-        &[ClipboardMethod::Portal, ClipboardMethod::X11],
+        &[],
+        &[ClipboardMethod::X11],
     );
     c.overlay = OverlayMethod::None;
     c.tray = false;
@@ -46,8 +46,8 @@ fn kde() -> Capabilities {
     caps(
         wayland(Compositor::Kde),
         &[HotkeyMethod::Portal, HotkeyMethod::CompositorBind],
-        &[InjectMethod::RemoteDesktop, InjectMethod::Uinput],
-        &[ClipboardMethod::DataControl, ClipboardMethod::Portal, ClipboardMethod::X11],
+        &[InjectMethod::Uinput],
+        &[ClipboardMethod::DataControl, ClipboardMethod::X11],
     )
 }
 

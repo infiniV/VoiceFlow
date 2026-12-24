@@ -21,13 +21,6 @@ pub trait ClipboardSink: Send + Sync {
     fn copy(&self, text: &str) -> Result<()>;
 }
 
-/// Types text as keystrokes into the focused window without touching the clipboard.
-pub trait Typer: Send + Sync {
-    /// Types `text` exactly (a newline only where the text has one, never an added Enter) and returns the method
-    /// that worked, or why none did.
-    fn type_text(&self, text: &str) -> Result<InjectMethod>;
-}
-
 pub trait Injector: Send + Sync {
     fn method(&self) -> InjectMethod;
     /// Sends `chord` (never `Auto`) to the focused window. Only the chord's keys, never Enter.
@@ -38,7 +31,6 @@ pub trait Injector: Send + Sync {
 pub(crate) struct Pipeline {
     pub clipboard: Arc<dyn ClipboardSink>,
     pub injectors: Vec<Arc<dyn Injector>>,
-    pub typer: Option<Arc<dyn Typer>>,
     pub probe: Option<ModifierProbe>,
     pub platform_block: fn() -> Option<String>,
 }
@@ -58,16 +50,6 @@ impl Pipeline {
         if !self.hands_off() {
             self.clipboard.copy(&text)?;
             return Ok(Delivery::Copied { reason: "the hotkey was still held down".into() });
-        }
-        if settings.mode == OutputMode::Type {
-            let typed = match &self.typer {
-                Some(typer) => typer.type_text(&text),
-                None => Err(anyhow::anyhow!("no typing method on this platform")),
-            };
-            match typed {
-                Ok(method) => return Ok(Delivery::Typed { method }),
-                Err(e) => log::warn!("typing unavailable: {e:#}"),
-            }
         }
         let chord = crate::resolve_chord(settings, app);
         self.clipboard.set_transient(&text, settings.restore_clipboard)?;
@@ -125,7 +107,6 @@ mod tests {
     use super::*;
     use anyhow::anyhow;
     use std::sync::Mutex;
-    use std::sync::atomic::{AtomicBool, Ordering};
     use vf_core::AppOverride;
 
     #[derive(Default)]
@@ -173,7 +154,7 @@ mod tests {
     }
 
     fn pipeline(clip: Arc<FakeClip>, injectors: Vec<Arc<dyn Injector>>) -> Pipeline {
-        Pipeline { clipboard: clip, injectors, typer: None, probe: None, platform_block: || None }
+        Pipeline { clipboard: clip, injectors, probe: None, platform_block: || None }
     }
 
     fn log(clip: &FakeClip) -> Vec<String> {
@@ -260,7 +241,6 @@ mod tests {
                 chord: Some(PasteChord::CtrlShiftV),
                 cleanup: None,
                 style: None,
-                prompt: None,
             }],
             ..Default::default()
         };
@@ -295,86 +275,6 @@ mod tests {
         assert_eq!(log(&clip), vec!["copy:x"]);
     }
 
-    struct FakeTyper {
-        works: bool,
-        typed: Mutex<Vec<String>>,
-    }
-
-    impl FakeTyper {
-        fn new(works: bool) -> Arc<FakeTyper> {
-            Arc::new(FakeTyper { works, typed: Mutex::new(Vec::new()) })
-        }
-    }
-
-    impl Typer for FakeTyper {
-        fn type_text(&self, text: &str) -> Result<InjectMethod> {
-            self.typed.lock().unwrap().push(text.to_owned());
-            if self.works {
-                Ok(InjectMethod::VirtualKeyboard)
-            } else {
-                Err(anyhow!("compositor lacks virtual keyboard"))
-            }
-        }
-    }
-
-    fn type_mode() -> vf_core::Output {
-        vf_core::Output { mode: OutputMode::Type, ..Default::default() }
-    }
-
-    #[test]
-    fn type_mode_types_without_touching_clipboard() {
-        let clip = Arc::new(FakeClip::default());
-        let inj = FakeInjector::new(InjectMethod::VirtualKeyboard, true);
-        let typer = FakeTyper::new(true);
-        let mut p = pipeline(clip.clone(), vec![inj.clone()]);
-        p.typer = Some(typer.clone());
-        let d = p.deliver("héllo", None, &type_mode()).unwrap();
-        assert_eq!(d, Delivery::Typed { method: InjectMethod::VirtualKeyboard });
-        assert_eq!(*typer.typed.lock().unwrap(), vec!["héllo"]);
-        assert!(log(&clip).is_empty(), "clipboard untouched");
-        assert!(inj.sent.lock().unwrap().is_empty());
-    }
-
-    #[test]
-    fn type_mode_falls_back_to_paste_on_error() {
-        let clip = Arc::new(FakeClip::default());
-        let inj = FakeInjector::new(InjectMethod::WtypeBin, true);
-        let typer = FakeTyper::new(false);
-        let mut p = pipeline(clip.clone(), vec![inj.clone()]);
-        p.typer = Some(typer.clone());
-        let d = p.deliver("hi", None, &type_mode()).unwrap();
-        assert_eq!(d, Delivery::Pasted { method: InjectMethod::WtypeBin });
-        assert_eq!(typer.typed.lock().unwrap().len(), 1);
-        assert_eq!(log(&clip), vec!["set:hi:true", "arm"], "clipboard path ran");
-        assert_eq!(inj.sent.lock().unwrap().len(), 1);
-    }
-
-    #[test]
-    fn type_mode_without_typer_pastes() {
-        let clip = Arc::new(FakeClip::default());
-        let p = pipeline(clip.clone(), vec![FakeInjector::new(InjectMethod::XTest, true)]);
-        let d = p.deliver("hi", None, &type_mode()).unwrap();
-        assert_eq!(d, Delivery::Pasted { method: InjectMethod::XTest });
-        assert_eq!(log(&clip), vec!["set:hi:true", "arm"]);
-    }
-
-    #[test]
-    fn type_mode_waits_for_modifiers_before_typing() {
-        let held = Arc::new(AtomicBool::new(true));
-        let h = held.clone();
-        let mut p = pipeline(Arc::new(FakeClip::default()), vec![]);
-        p.typer = Some(FakeTyper::new(true));
-        p.probe = Some(Arc::new(move || h.load(Ordering::SeqCst)));
-        let releaser = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(60));
-            held.store(false, Ordering::SeqCst);
-        });
-        let start = Instant::now();
-        p.deliver("x", None, &type_mode()).unwrap();
-        assert!(start.elapsed() >= Duration::from_millis(55));
-        releaser.join().unwrap();
-    }
-
     #[test]
     fn append_space_once() {
         let both = vf_core::Output { prepend_space: true, append_space: true, ..Default::default() };
@@ -387,12 +287,6 @@ mod tests {
         assert_eq!(spaced("hi", &append), "hi ");
         assert_eq!(spaced("hi", &vf_core::Output::default()), "hi");
 
-        let typer = FakeTyper::new(true);
-        let mut p = pipeline(Arc::new(FakeClip::default()), vec![]);
-        p.typer = Some(typer.clone());
-        let settings = vf_core::Output { mode: OutputMode::Type, ..both.clone() };
-        p.deliver("hi", None, &settings).unwrap();
-        assert_eq!(*typer.typed.lock().unwrap(), vec![" hi "]);
         let clip = Arc::new(FakeClip::default());
         pipeline(clip.clone(), vec![FakeInjector::new(InjectMethod::VirtualKeyboard, true)])
             .deliver("hi", None, &both)

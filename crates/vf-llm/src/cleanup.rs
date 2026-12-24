@@ -62,19 +62,28 @@ fn fill_template(template: &str, app: &str, vocabulary: &str) -> String {
     out
 }
 
-/// The request `cleanup` sends: the static instructions first (cacheable prefix), then style or the user's prompt,
+/// The request `cleanup` sends: the static instructions first (cacheable prefix), then style, the user's instruction,
 /// app and vocabulary.
 pub fn cleanup_request(text: &str, ctx: &crate::CleanupCtx) -> LlmRequest {
     let vocab: Vec<&str> =
         ctx.vocabulary.iter().map(|v| v.trim()).filter(|v| !v.is_empty()).take(MAX_VOCABULARY).collect();
-    let middle = match ctx.prompt.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-        Some(template) => {
-            let app = ctx.app.as_ref().map_or("unknown", |a| a.0.as_str());
-            format!("Additional instructions from the user:\n{}", fill_template(template, app, &vocab.join(", ")))
-        }
-        None => style_line(ctx.style).to_owned(),
-    };
-    let mut system = format!("{CLEANUP_SYSTEM}\n\n{middle}");
+    let mut system = format!(
+        "{CLEANUP_SYSTEM}
+
+{}",
+        style_line(ctx.style)
+    );
+    let instruction = ctx.instruction.trim();
+    if !instruction.is_empty() {
+        let app = ctx.app.as_ref().map_or("unknown", |a| a.0.as_str());
+        let filled = fill_template(instruction, app, &vocab.join(", "));
+        system.push_str(&format!(
+            "
+
+Additional instructions from the user:
+{filled}"
+        ));
+    }
     if let Some(app) = &ctx.app {
         system.push_str(&format!("\nThe text will be typed into the app \"{}\".", app.0));
     }
@@ -124,41 +133,41 @@ mod tests {
     use crate::CleanupCtx;
     use vf_core::AppId;
 
-    fn ctx(prompt: Option<&str>) -> CleanupCtx {
+    fn ctx(instruction: &str) -> CleanupCtx {
         CleanupCtx {
             style: Style::Formal,
             app: Some(AppId("slack".into())),
             vocabulary: vec!["Kubernetes".into(), " ".into(), "VoiceFlow".into()],
-            prompt: prompt.map(Into::into),
+            instruction: instruction.into(),
         }
     }
 
     #[test]
-    fn cleanup_request_uses_template() {
-        let r = cleanup_request("hello there", &ctx(Some("Write for ${app}. Terms: ${vocabulary}.\n\n${output}")));
+    fn the_instruction_follows_the_style() {
+        let r = cleanup_request("hello there", &ctx("Write for ${app}. Terms: ${vocabulary}.\n\n${output}"));
         let want = format!(
-            "{CLEANUP_SYSTEM}\n\nAdditional instructions from the user:\nWrite for slack. Terms: Kubernetes, VoiceFlow.\n\n\
+            "{CLEANUP_SYSTEM}\n\n{}\n\nAdditional instructions from the user:\nWrite for slack. Terms: Kubernetes, VoiceFlow.\n\n\
              the transcript between <transcript> tags in the user message\n\
              The text will be typed into the app \"slack\".\n\
-             Spell these terms exactly like this when they occur: Kubernetes, VoiceFlow."
+             Spell these terms exactly like this when they occur: Kubernetes, VoiceFlow.",
+            style_line(Style::Formal)
         );
         assert_eq!(r.system, want);
-        assert!(!r.system.contains("Style:"));
         assert_eq!(r.user, "<transcript>\nhello there\n</transcript>");
     }
 
     #[test]
     fn template_without_output_sends_text_as_user() {
-        let r = cleanup_request("hello there", &ctx(Some("Make it a commit message.")));
+        let r = cleanup_request("hello there", &ctx("Make it a commit message."));
         assert!(r.system.contains("\nAdditional instructions from the user:\nMake it a commit message.\n"));
         assert!(!r.system.contains("hello there"));
         assert_eq!(r.user, "<transcript>\nhello there\n</transcript>");
     }
 
     #[test]
-    fn no_prompt_keeps_style_line() {
-        for prompt in [None, Some("   ")] {
-            let r = cleanup_request("hello there", &ctx(prompt));
+    fn a_blank_instruction_adds_nothing() {
+        for blank in ["", "   "] {
+            let r = cleanup_request("hello there", &ctx(blank));
             let want = format!(
                 "{CLEANUP_SYSTEM}\n\nStyle: formal. Use complete sentences and professional wording, without slang.\n\
                  The text will be typed into the app \"slack\".\n\
@@ -171,7 +180,7 @@ mod tests {
     #[test]
     fn template_variables_expand_once() {
         assert_eq!(fill_template("${app}|${vocabulary}|${x}|${", "a${app}", "b"), "a${app}|b|${x}|${");
-        let r = cleanup_request("hi", &CleanupCtx { app: None, ..ctx(Some("For ${app}")) });
+        let r = cleanup_request("hi", &CleanupCtx { app: None, ..ctx("For ${app}") });
         assert!(r.system.contains("For unknown\n"), "{}", r.system);
     }
 

@@ -3,7 +3,7 @@ use std::ffi::{CStr, c_char, c_void};
 use anyhow::bail;
 use vf_core::{AppId, InjectMethod, PasteChord, Result};
 
-use crate::pipeline::{Injector, Typer};
+use crate::pipeline::Injector;
 
 type CGEventRef = *mut c_void;
 type CGEventSourceRef = *mut c_void;
@@ -12,7 +12,6 @@ const KCG_EVENT_SOURCE_STATE_HID_SYSTEM: i32 = 1;
 const KCG_SESSION_EVENT_TAP: u32 = 1;
 const KCG_EVENT_FLAG_MASK_COMMAND: u64 = 0x0010_0000;
 const KVK_ANSI_V: u16 = 0x09;
-const KVK_RETURN: u16 = 0x24;
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
@@ -20,7 +19,6 @@ unsafe extern "C" {
     fn CGEventCreateKeyboardEvent(source: CGEventSourceRef, key: u16, down: bool) -> CGEventRef;
     fn CGEventSetFlags(event: CGEventRef, flags: u64);
     fn CGEventPost(tap: u32, event: CGEventRef);
-    fn CGEventKeyboardSetUnicodeString(event: CGEventRef, length: usize, string: *const u16);
     fn AXIsProcessTrusted() -> bool;
 }
 
@@ -61,51 +59,6 @@ impl Injector for CgEventInjector {
             }
         }
         Ok(())
-    }
-}
-
-/// Types text as Unicode keyboard events (`CGEventKeyboardSetUnicodeString`), one character per key event pair.
-pub(crate) struct CgEventTyper;
-
-impl Typer for CgEventTyper {
-    fn type_text(&self, text: &str) -> Result<InjectMethod> {
-        // SAFETY: plain CoreGraphics calls; every created object is released once; `units` outlives each call.
-        unsafe {
-            if !AXIsProcessTrusted() {
-                bail!("Accessibility permission not granted");
-            }
-            let source = CGEventSourceCreate(KCG_EVENT_SOURCE_STATE_HID_SYSTEM);
-            let mut failed = false;
-            'chars: for c in text.chars() {
-                if c != '\n' && c.is_control() {
-                    continue;
-                }
-                let mut buf = [0u16; 2];
-                let units = c.encode_utf16(&mut buf);
-                for down in [true, false] {
-                    let key = if c == '\n' { KVK_RETURN } else { 0 };
-                    let event = CGEventCreateKeyboardEvent(source, key, down);
-                    if event.is_null() {
-                        failed = true;
-                        break 'chars;
-                    }
-                    CGEventSetFlags(event, 0);
-                    if c != '\n' {
-                        CGEventKeyboardSetUnicodeString(event, units.len(), units.as_ptr());
-                    }
-                    CGEventPost(KCG_SESSION_EVENT_TAP, event);
-                    CFRelease(event);
-                }
-                std::thread::sleep(std::time::Duration::from_millis(2));
-            }
-            if !source.is_null() {
-                CFRelease(source);
-            }
-            if failed {
-                bail!("CGEventCreateKeyboardEvent failed");
-            }
-        }
-        Ok(InjectMethod::MacCgEvent)
     }
 }
 

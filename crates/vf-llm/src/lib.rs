@@ -1,19 +1,15 @@
 mod anthropic;
 mod cleanup;
-pub mod command;
 mod http;
 mod openai;
 pub mod secrets;
-mod summary;
 pub mod text;
 
 pub use anthropic::{ANTHROPIC_VERSION, Anthropic};
 pub use cleanup::{CLEANUP_TIMEOUT_MS, CleanupRejected, cleanup_request};
-pub use command::edit_selection;
 pub use http::LlmError;
 pub use openai::OpenAiCompatible;
-pub use summary::{CHUNK_TOKENS, DEFAULT_SUMMARY_PROMPT, summarize_chunked};
-pub use text::{chunk_text, estimate_tokens, validate_cleanup_with};
+pub use text::validate_cleanup_with;
 
 use std::time::Instant;
 use vf_core::{AppId, LlmRequest, Provider, ProviderId, ProviderKind, Result, Style, TextGenerator};
@@ -119,8 +115,8 @@ pub struct CleanupCtx {
     pub style: Style,
     pub app: Option<AppId>,
     pub vocabulary: Vec<String>,
-    /// The selected prompt template; `None` uses the built-in prompt with `style`.
-    pub prompt: Option<String>,
+    /// The user's own instruction; empty means none.
+    pub instruction: String,
 }
 
 /// Cleans `text`; rejects output whose word count differs by more than 40% or that adds content.
@@ -133,13 +129,13 @@ pub fn validate_cleanup(input: &str, output: &str) -> std::result::Result<(), St
     text::validate_cleanup_with(input, output, &[])
 }
 
-/// Map-reduce over 12k-token chunks.
-pub async fn summarize(llm: &dyn TextGenerator, transcript: &str, prompt: Option<&str>) -> Result<String> {
-    summary::summarize_chunked(llm, transcript, prompt, CHUNK_TOKENS).await
-}
-
-pub async fn title(llm: &dyn TextGenerator, transcript: &str) -> Result<String> {
-    summary::title(llm, transcript).await
+/// What went wrong, without words from the dictation or the reply: the log never holds dictated text.
+pub fn log_reason(e: &anyhow::Error) -> String {
+    match (e.downcast_ref::<LlmError>(), e.downcast_ref::<CleanupRejected>()) {
+        (Some(LlmError::Http { status, .. }), _) => format!("HTTP {status}"),
+        (_, Some(_)) => "the reply changed more than cleanup may".into(),
+        _ => format!("{e:#}"),
+    }
 }
 
 /// Round-trip time of a minimal completion, in ms.

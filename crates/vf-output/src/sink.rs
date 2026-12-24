@@ -1,4 +1,4 @@
-//! `file-sink` feature (the app's `e2e` builds): the clipboard, paste chord and typing all write to one file instead
+//! `file-sink` feature (the app's `e2e` builds): the clipboard, and paste chord write to one file instead
 //! of the desktop, so a headless instance runs the real delivery pipeline (spacing, modifier wait, timings)
 //! without touching the user's clipboard or sending a key.
 
@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use vf_core::{InjectMethod, PasteChord, Result};
 
-use crate::pipeline::{ClipboardSink, Injector, ModifierProbe, Typer};
+use crate::pipeline::{ClipboardSink, Injector, ModifierProbe};
 
 /// What a terminal prints for a paste chord mixed with held modifiers.
 pub(crate) const ESCAPE: &str = "\x1b[2;8~";
@@ -63,17 +63,6 @@ impl Injector for FileInjector {
     }
 }
 
-pub(crate) struct FileTyper {
-    pub path: PathBuf,
-}
-
-impl Typer for FileTyper {
-    fn type_text(&self, text: &str) -> Result<InjectMethod> {
-        append(&self.path, text)?;
-        Ok(InjectMethod::FileSink)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use crate::Output;
@@ -106,18 +95,6 @@ mod tests {
         let out = Output::file_sink(&path, Some(std::sync::Arc::new(|| true)));
         rt().block_on(out.deliver("hello", None, &vf_core::Output::default())).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), super::ESCAPE);
-        std::fs::remove_file(&path).unwrap();
-    }
-
-    #[test]
-    fn type_mode_types_into_the_file() {
-        let path = std::env::temp_dir().join(format!("vf-sink-{}-type.txt", std::process::id()));
-        let _ = std::fs::remove_file(&path);
-        let out = Output::file_sink(&path, None);
-        let settings = vf_core::Output { mode: OutputMode::Type, ..Default::default() };
-        let d = rt().block_on(out.deliver("héllo 東京", None, &settings)).unwrap();
-        assert_eq!(d, Delivery::Typed { method: InjectMethod::FileSink });
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "héllo 東京");
         std::fs::remove_file(&path).unwrap();
     }
 

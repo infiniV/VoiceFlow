@@ -3,12 +3,11 @@ use std::collections::BTreeMap;
 use vf_core::{Capabilities, ClipboardMethod, Compositor, HotkeyMethod, InjectMethod, Os, OverlayMethod, Session};
 
 /// Wayland globals the probe records (research 04 §2.1 step 2).
-pub const WAYLAND_GLOBALS: [&str; 7] = [
+pub const WAYLAND_GLOBALS: [&str; 6] = [
     "zwlr_layer_shell_v1",
     "ext_data_control_manager_v1",
     "zwlr_data_control_manager_v1",
     "zwp_virtual_keyboard_manager_v1",
-    "xx_hotkey_manager_v1",
     "zwp_primary_selection_device_manager_v1",
     "zwlr_foreign_toplevel_manager_v1",
 ];
@@ -33,7 +32,6 @@ pub struct Facts {
     pub keyboards_readable: u32,
     pub pipewire: bool,
     pub pulse: bool,
-    pub remote_desktop_token: bool,
     pub wtype_bin: bool,
     pub wl_copy_bin: bool,
 }
@@ -43,9 +41,6 @@ pub struct Facts {
 pub struct PortalFacts {
     pub running: bool,
     pub global_shortcuts: Option<u32>,
-    pub remote_desktop: Option<u32>,
-    pub remote_desktop_keyboard: bool,
-    pub clipboard: Option<u32>,
     pub background: Option<u32>,
     pub host_registry: Option<u32>,
 }
@@ -95,15 +90,11 @@ fn compositor(desktop: &str) -> Compositor {
 pub fn capabilities(f: &Facts, layer_shell_built: bool) -> Capabilities {
     let session = f.session();
     let wayland = matches!(session, Session::Wayland { .. });
-    let rd_keyboard = f.portal.remote_desktop.is_some() && f.portal.remote_desktop_keyboard;
 
     let mut hotkey = Vec::new();
     let mut inject = Vec::new();
     let mut clipboard = Vec::new();
     if wayland {
-        if f.has("xx_hotkey_manager_v1") {
-            hotkey.push(HotkeyMethod::XxHotkey);
-        }
         if f.portal.global_shortcuts.is_some() {
             hotkey.push(HotkeyMethod::Portal);
         }
@@ -112,9 +103,6 @@ pub fn capabilities(f: &Facts, layer_shell_built: bool) -> Capabilities {
         }
         hotkey.push(HotkeyMethod::CompositorBind);
 
-        if rd_keyboard {
-            inject.push(InjectMethod::RemoteDesktop);
-        }
         if f.has("zwp_virtual_keyboard_manager_v1") {
             inject.push(InjectMethod::VirtualKeyboard);
         }
@@ -127,9 +115,6 @@ pub fn capabilities(f: &Facts, layer_shell_built: bool) -> Capabilities {
 
         if f.has("ext_data_control_manager_v1") || f.has("zwlr_data_control_manager_v1") {
             clipboard.push(ClipboardMethod::DataControl);
-        }
-        if rd_keyboard && f.portal.clipboard.is_some() {
-            clipboard.push(ClipboardMethod::Portal);
         }
         if f.x11_display {
             clipboard.push(ClipboardMethod::X11);
@@ -261,15 +246,6 @@ mod tests {
     #[test]
     fn layer_shell_needs_the_feature() {
         assert_eq!(capabilities(&this_machine(), false).overlay, OverlayMethod::None);
-    }
-
-    #[test]
-    fn remote_desktop_needs_keyboard_devices() {
-        let mut f = this_machine();
-        f.portal.remote_desktop = Some(2);
-        assert!(!capabilities(&f, true).inject.contains(&InjectMethod::RemoteDesktop));
-        f.portal.remote_desktop_keyboard = true;
-        assert_eq!(capabilities(&f, true).inject[0], InjectMethod::RemoteDesktop);
     }
 
     #[test]

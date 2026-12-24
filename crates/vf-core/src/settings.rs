@@ -49,8 +49,6 @@ pub struct Hotkeys {
     pub paste_last: Option<Chord>,
     /// Second hold key that dictates in `stt.alt_language`.
     pub language_hold: Option<Chord>,
-    /// Command mode: hold, speak an instruction, and the selection is rewritten (F9).
-    pub command: Option<Chord>,
     pub method: MethodPref<HotkeyMethod>,
 }
 
@@ -66,7 +64,6 @@ pub enum MethodPref<T> {
 pub struct Audio {
     pub input: Option<DeviceKey>,
     pub cues: bool,
-    pub pause_media: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
@@ -75,7 +72,6 @@ pub struct Stt {
     pub model: ModelId,
     pub language: Language,
     pub compute: ComputePref,
-    pub incremental: bool,
     /// Language forced while the `hotkeys.language_hold` key is held.
     pub alt_language: Language,
     pub unload_after: UnloadAfter,
@@ -112,9 +108,8 @@ pub struct Cleanup {
     pub provider: Option<ProviderId>,
     pub model: String,
     pub style: Style,
-    pub prompts: Vec<CleanupPrompt>,
-    /// Selected prompt id; `None` uses the built-in prompt with `style`.
-    pub prompt: Option<String>,
+    /// The user's own words added to the built-in prompt. May use `${output}`, `${app}` and `${vocabulary}`.
+    pub instruction: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, specta::Type)]
@@ -140,9 +135,10 @@ pub struct Output {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, specta::Type)]
 pub enum OutputMode {
+    /// Documents written before Type mode was removed say `Type`.
     #[default]
+    #[serde(alias = "Type")]
     Paste,
-    Type,
     ClipboardOnly,
 }
 
@@ -162,9 +158,6 @@ pub struct AppOverride {
     pub chord: Option<PasteChord>,
     pub cleanup: Option<bool>,
     pub style: Option<Style>,
-    /// Prompt id for this app; `None` uses `Cleanup.prompt`.
-    #[serde(default)]
-    pub prompt: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
@@ -253,15 +246,7 @@ impl UnloadAfter {
     }
 }
 
-/// A named cleanup prompt. `template` may use `${output}`, `${app}` and `${vocabulary}`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
-pub struct CleanupPrompt {
-    pub id: String,
-    pub name: String,
-    pub template: String,
-}
-
-pub const MAX_PROMPT_CHARS: usize = 8_000;
+pub const MAX_INSTRUCTION_CHARS: usize = 8_000;
 
 impl Default for Settings {
     fn default() -> Self {
@@ -294,7 +279,6 @@ impl Default for Hotkeys {
             fix_last: None,
             paste_last: None,
             language_hold: None,
-            command: None,
             method: MethodPref::Auto,
         }
     }
@@ -302,7 +286,7 @@ impl Default for Hotkeys {
 
 impl Default for Audio {
     fn default() -> Self {
-        Audio { input: None, cues: true, pause_media: false }
+        Audio { input: None, cues: true }
     }
 }
 
@@ -312,7 +296,6 @@ impl Default for Stt {
             model: ModelId(DEFAULT_MODEL.into()),
             language: Language::Auto,
             compute: ComputePref::Auto,
-            incremental: true,
             alt_language: Language::Code("en".into()),
             unload_after: UnloadAfter::Never,
         }
@@ -366,6 +349,13 @@ pub struct FieldError {
 }
 
 impl Settings {
+    /// Reads a stored document, including ones older versions wrote.
+    pub fn from_json(json: &str) -> serde_json::Result<Settings> {
+        let mut doc: serde_json::Value = serde_json::from_str(json)?;
+        carry_selected_prompt(&mut doc);
+        serde_json::from_value(doc)
+    }
+
     /// Normalizes chords and rejects duplicate chords across bindings (R13) and unknown model ids.
     pub fn validate(mut self) -> Result<Settings, Vec<FieldError>> {
         let mut errors = Vec::new();
@@ -377,7 +367,6 @@ impl Settings {
             ("hotkeys.fix_last", &mut h.fix_last),
             ("hotkeys.paste_last", &mut h.paste_last),
             ("hotkeys.language_hold", &mut h.language_hold),
-            ("hotkeys.command", &mut h.command),
         ] {
             let Some(chord) = slot.take() else { continue };
             match chord.normalize() {
@@ -398,38 +387,27 @@ impl Settings {
         if !KNOWN_MODELS.contains(&model) && !model.starts_with(CUSTOM_MODEL_PREFIX) {
             errors.push(FieldError { field: "stt.model".into(), message: format!("unknown model '{model}'") });
         }
-        validate_prompts(&self, &mut errors);
+        if self.text.cleanup.instruction.chars().count() > MAX_INSTRUCTION_CHARS {
+            errors.push(FieldError {
+                field: "text.cleanup.instruction".into(),
+                message: format!("longer than {MAX_INSTRUCTION_CHARS} characters"),
+            });
+        }
         if errors.is_empty() { Ok(self) } else { Err(errors) }
     }
 }
 
-fn validate_prompts(s: &Settings, errors: &mut Vec<FieldError>) {
-    let c = &s.text.cleanup;
-    let mut err = |field: &str, message: String| errors.push(FieldError { field: field.into(), message });
-    for (i, p) in c.prompts.iter().enumerate() {
-        if p.id.trim().is_empty() {
-            err("text.cleanup.prompts", format!("prompt '{}' has no id", p.name));
-        } else if c.prompts[..i].iter().any(|q| q.id == p.id) {
-            err("text.cleanup.prompts", format!("duplicate prompt id '{}'", p.id));
-        }
-        if p.template.trim().is_empty() {
-            err("text.cleanup.prompts", format!("prompt '{}' is empty", p.name));
-        } else if p.template.chars().count() > MAX_PROMPT_CHARS {
-            err("text.cleanup.prompts", format!("prompt '{}' is longer than {MAX_PROMPT_CHARS} characters", p.name));
-        }
+/// The prompt library became one instruction: the prompt that was selected.
+fn carry_selected_prompt(doc: &mut serde_json::Value) {
+    let Some(cleanup) = doc.pointer_mut("/text/cleanup").and_then(|c| c.as_object_mut()) else { return };
+    if cleanup.contains_key("instruction") {
+        return;
     }
-    let exists = |id: &str| c.prompts.iter().any(|p| p.id == id);
-    if let Some(id) = &c.prompt
-        && !exists(id)
-    {
-        err("text.cleanup.prompt", format!("unknown prompt '{id}'"));
-    }
-    for o in &s.output.per_app {
-        if let Some(id) = &o.prompt
-            && !exists(id)
-        {
-            err("output.per_app", format!("unknown prompt '{id}' for {}", o.app.0));
-        }
+    let selected = cleanup.get("prompt").filter(|id| id.is_string()).and_then(|id| {
+        cleanup.get("prompts")?.as_array()?.iter().find(|p| p.get("id") == Some(id))?.get("template").cloned()
+    });
+    if let Some(template) = selected {
+        cleanup.insert("instruction".into(), template);
     }
 }
 
@@ -448,15 +426,13 @@ mod tests {
                 fix_last: Some("Super+F".parse().unwrap()),
                 paste_last: Some("Super+V".parse().unwrap()),
                 language_hold: Some("Ctrl+Alt".parse().unwrap()),
-                command: Some("Super+E".parse().unwrap()),
                 method: MethodPref::Force(HotkeyMethod::Portal),
             },
-            audio: Audio { input: Some(DeviceKey("usb-mic".into())), cues: false, pause_media: true },
+            audio: Audio { input: Some(DeviceKey("usb-mic".into())), cues: false },
             stt: Stt {
                 model: ModelId("parakeet-v3-q8".into()),
                 language: Language::Code("de".into()),
                 compute: ComputePref::Gpu,
-                incremental: false,
                 alt_language: Language::Code("fr".into()),
                 unload_after: UnloadAfter::Min15,
             },
@@ -469,16 +445,11 @@ mod tests {
                     provider: Some(ProviderId("groq".into())),
                     model: "llama".into(),
                     style: Style::Code,
-                    prompts: vec![CleanupPrompt {
-                        id: "email".into(),
-                        name: "Email".into(),
-                        template: "Rewrite as an email: ${output}".into(),
-                    }],
-                    prompt: Some("email".into()),
+                    instruction: "Rewrite as an email".into(),
                 },
             },
             output: Output {
-                mode: OutputMode::Type,
+                mode: OutputMode::ClipboardOnly,
                 chord: PasteChord::CtrlShiftV,
                 restore_clipboard: false,
                 prepend_space: true,
@@ -488,7 +459,6 @@ mod tests {
                     chord: Some(PasteChord::ShiftInsert),
                     cleanup: Some(false),
                     style: Some(Style::Casual),
-                    prompt: Some("email".into()),
                 }],
             },
             ui: Ui { theme: Theme::Dark, overlay: false, overlay_position: OverlayPosition::Top, reduced_motion: true },
@@ -577,15 +547,6 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_command_chord_rejected() {
-        let mut s = Settings::default();
-        s.hotkeys.command = Some(Chord(vec![Key::Super, Key::Ctrl]));
-        let errs = s.validate().unwrap_err();
-        assert_eq!(errs.len(), 1);
-        assert_eq!(errs[0].field, "hotkeys.command");
-    }
-
-    #[test]
     fn validate_normalizes_chords() {
         let mut s = Settings::default();
         s.hotkeys.hold = Some(Chord(vec![Key::Named(NamedKey::Space), Key::Alt]));
@@ -611,61 +572,33 @@ mod tests {
         assert_eq!(UnloadAfter::Hour1.duration(), Some(std::time::Duration::from_secs(3600)));
     }
 
-    fn prompt(id: &str) -> CleanupPrompt {
-        CleanupPrompt { id: id.into(), name: id.into(), template: "Clean ${output}".into() }
-    }
-
-    fn per_app(prompt: Option<&str>) -> AppOverride {
-        AppOverride {
-            app: AppId("slack".into()),
-            chord: None,
-            cleanup: None,
-            style: None,
-            prompt: prompt.map(Into::into),
-        }
-    }
-
     #[test]
-    fn prompt_must_exist() {
+    fn the_instruction_is_bounded() {
         let mut s = Settings::default();
-        s.text.cleanup.prompt = Some("email".into());
-        assert_eq!(s.clone().validate().unwrap_err()[0].field, "text.cleanup.prompt");
-        s.text.cleanup.prompts = vec![prompt("email")];
+        s.text.cleanup.instruction = "x".repeat(MAX_INSTRUCTION_CHARS);
         assert!(s.clone().validate().is_ok());
-        s.output.per_app = vec![per_app(Some("slack"))];
-        let errs = s.clone().validate().unwrap_err();
-        assert_eq!(errs.len(), 1);
-        assert_eq!(errs[0].field, "output.per_app");
-        s.output.per_app = vec![per_app(Some("email")), per_app(None)];
+        s.text.cleanup.instruction.push('x');
+        assert_eq!(s.validate().unwrap_err()[0].field, "text.cleanup.instruction");
+    }
+
+    /// Every removed setting at a non-default value, as the build before the removals wrote it.
+    #[test]
+    fn a_document_with_the_removed_settings_loads() {
+        let old = r#"{"version":1,
+            "hotkeys":{"command":["Super","E"],"method":{"Force":"XxHotkey"}},
+            "audio":{"cues":false,"pause_media":true},
+            "stt":{"incremental":false,"unload_after":"Min15"},
+            "text":{"cleanup":{"enabled":true,"style":"Formal","prompt":"b",
+                "prompts":[{"id":"a","name":"A","template":"one"},{"id":"b","name":"B","template":"two"}]}},
+            "output":{"mode":"Type","append_space":true,
+                "per_app":[{"app":"foot","chord":null,"cleanup":true,"style":null,"prompt":"a"}]}}"#;
+        let s = Settings::from_json(old).unwrap();
+        assert_eq!(s.output.mode, OutputMode::Paste);
+        assert_eq!(s.text.cleanup.instruction, "two");
+        assert_eq!(s.text.cleanup.style, Style::Formal);
+        assert_eq!(s.stt.unload_after, UnloadAfter::Min15);
+        assert_eq!(s.output.per_app[0].cleanup, Some(true));
+        assert!(!s.audio.cues && s.output.append_space);
         assert!(s.validate().is_ok());
-    }
-
-    #[test]
-    fn duplicate_prompt_ids_rejected() {
-        let mut s = Settings::default();
-        s.text.cleanup.prompts = vec![prompt("a"), prompt("b"), prompt("a")];
-        let errs = s.clone().validate().unwrap_err();
-        assert_eq!(errs.len(), 1);
-        assert_eq!(errs[0].field, "text.cleanup.prompts");
-        assert!(errs[0].message.contains("duplicate"), "{}", errs[0].message);
-    }
-
-    #[test]
-    fn prompt_template_must_be_non_empty_and_bounded() {
-        let mut s = Settings::default();
-        s.text.cleanup.prompts = vec![CleanupPrompt { template: "  ".into(), ..prompt("a") }];
-        assert_eq!(s.clone().validate().unwrap_err()[0].field, "text.cleanup.prompts");
-        s.text.cleanup.prompts = vec![CleanupPrompt { template: "x".repeat(MAX_PROMPT_CHARS + 1), ..prompt("a") }];
-        assert!(s.clone().validate().is_err());
-        s.text.cleanup.prompts = vec![CleanupPrompt { template: "x".repeat(MAX_PROMPT_CHARS), ..prompt("a") }];
-        assert!(s.validate().is_ok());
-    }
-
-    #[test]
-    fn old_per_app_rows_load_without_prompt() {
-        let s: Settings =
-            serde_json::from_str(r#"{"output":{"per_app":[{"app":"foot","chord":null,"cleanup":null,"style":null}]}}"#)
-                .unwrap();
-        assert_eq!(s.output.per_app[0].prompt, None);
     }
 }

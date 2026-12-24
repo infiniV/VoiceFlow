@@ -73,9 +73,6 @@ export const commands = {
 	historyRetranscribe: (id: DictationId, model: ModelId | null, options?: InvokeOptions) => __TAURI_INVOKE<string>("history_retranscribe", { id, model }, options),
 	/** The dictation's saved WAV, if it still exists on disk. */
 	historyAudio: (id: DictationId, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("history_audio", { id }, options),
-	promptsExport: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<number>("prompts_export", { path }, options),
-	/** The current prompts with the file's merged in. Does not save; the UI saves via `set_settings`. */
-	promptsImport: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<CleanupPrompt[]>("prompts_import", { path }, options),
 	openDashboard: (route: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_dashboard", { route }, options),
 	quit: (options?: InvokeOptions) => __TAURI_INVOKE<null>("quit", undefined, options),
 };
@@ -83,7 +80,7 @@ export const commands = {
 /** Events */
 export const events = {
 	capabilitiesEvent: makeEvent<CapabilitiesEvent_Serialize, CapabilitiesEvent_Deserialize>("capabilities-event"),
-	deliveredEvent: makeEvent<DeliveredEvent, DeliveredEvent>("delivered-event"),
+	deliveredEvent: makeEvent<DeliveredEvent_Serialize, DeliveredEvent_Deserialize>("delivered-event"),
 	jobEvent: makeEvent<JobEvent, JobEvent>("job-event"),
 	learnedEvent: makeEvent<LearnedEvent_Serialize, LearnedEvent_Deserialize>("learned-event"),
 	levelEvent: makeEvent<LevelEvent, LevelEvent>("level-event"),
@@ -144,8 +141,6 @@ export type AppOverride_Deserialize = {
 	chord?: PasteChord | null,
 	cleanup?: boolean | null,
 	style?: Style | null,
-	/**  Prompt id for this app; `None` uses `Cleanup.prompt`. */
-	prompt?: string | null,
 };
 
 export type AppOverride_Serialize = {
@@ -153,8 +148,6 @@ export type AppOverride_Serialize = {
 	chord: PasteChord | null,
 	cleanup: boolean | null,
 	style: Style | null,
-	/**  Prompt id for this app; `None` uses `Cleanup.prompt`. */
-	prompt: string | null,
 };
 
 export type Audio = Audio_Serialize | Audio_Deserialize;
@@ -162,13 +155,11 @@ export type Audio = Audio_Serialize | Audio_Deserialize;
 export type Audio_Deserialize = {
 	input?: DeviceKey | null,
 	cues?: boolean,
-	pause_media?: boolean,
 };
 
 export type Audio_Serialize = {
 	input: DeviceKey | null,
 	cues: boolean,
-	pause_media: boolean,
 };
 
 export type Capabilities = Capabilities_Serialize | Capabilities_Deserialize;
@@ -184,7 +175,7 @@ export type Capabilities_Deserialize = {
 	session: Session_Deserialize,
 	flatpak: boolean,
 	/**  Usable now, best first. */
-	hotkey: HotkeyMethod[],
+	hotkey: HotkeyMethod_Deserialize[],
 	inject: InjectMethod[],
 	clipboard: ClipboardMethod[],
 	overlay: OverlayMethod,
@@ -197,7 +188,7 @@ export type Capabilities_Serialize = {
 	session: Session_Serialize,
 	flatpak: boolean,
 	/**  Usable now, best first. */
-	hotkey: HotkeyMethod[],
+	hotkey: HotkeyMethod_Serialize[],
 	inject: InjectMethod[],
 	clipboard: ClipboardMethod[],
 	overlay: OverlayMethod,
@@ -242,21 +233,13 @@ export type Chord = Key[];
 
 export type Cleanup = Cleanup_Serialize | Cleanup_Deserialize;
 
-/**  A named cleanup prompt. `template` may use `${output}`, `${app}` and `${vocabulary}`. */
-export type CleanupPrompt = {
-	id: string,
-	name: string,
-	template: string,
-};
-
 export type Cleanup_Deserialize = {
 	enabled?: boolean,
 	provider?: ProviderId | null,
 	model?: string,
 	style?: Style,
-	prompts?: CleanupPrompt[],
-	/**  Selected prompt id; `None` uses the built-in prompt with `style`. */
-	prompt?: string | null,
+	/**  The user's own words added to the built-in prompt. May use `${output}`, `${app}` and `${vocabulary}`. */
+	instruction?: string,
 };
 
 export type Cleanup_Serialize = {
@@ -264,29 +247,49 @@ export type Cleanup_Serialize = {
 	provider: ProviderId | null,
 	model: string,
 	style: Style,
-	prompts: CleanupPrompt[],
-	/**  Selected prompt id; `None` uses the built-in prompt with `style`. */
-	prompt: string | null,
+	/**  The user's own words added to the built-in prompt. May use `${output}`, `${app}` and `${vocabulary}`. */
+	instruction: string,
 };
 
-export type ClipboardMethod = "DataControl" | "Portal" | "X11" | "MacPasteboard" | "WinClipboard" | "WlCopyBin";
+export type ClipboardMethod = "DataControl" | "X11" | "MacPasteboard" | "WinClipboard" | "WlCopyBin";
 
 export type Compositor = "Gnome" | "Kde" | "Hyprland" | "Sway" | "Niri" | "Cosmic" | { Other: string };
 
 export type ComputePref = "Auto" | "Cpu" | "Gpu";
 
-export type DeliveredEvent = {
+export type DeliveredEvent = DeliveredEvent_Serialize | DeliveredEvent_Deserialize;
+
+export type DeliveredEvent_Deserialize = {
 	text: string,
-	delivery: Delivery,
+	delivery: Delivery_Deserialize,
 };
 
-export type Delivery = ({ Pasted: {
+export type DeliveredEvent_Serialize = {
+	text: string,
+	delivery: Delivery_Serialize,
+};
+
+export type Delivery = Delivery_Serialize | Delivery_Deserialize;
+
+export type Delivery_Deserialize = 
+/**  Rows from before Type mode was removed say `Typed`. */
+({ Pasted: {
 	method: InjectMethod,
-} }) & { Copied?: never; Typed?: never } | ({ Typed: {
+} }) & { Copied?: never; Typed?: never } | 
+/**  Rows from before Type mode was removed say `Typed`. */
+({ Typed: {
 	method: InjectMethod,
 } }) & { Copied?: never; Pasted?: never } | ({ Copied: {
 	reason: string,
 } }) & { Pasted?: never; Typed?: never };
+
+export type Delivery_Serialize = 
+/**  Rows from before Type mode was removed say `Typed`. */
+({ Pasted: {
+	method: InjectMethod,
+} }) & { Copied?: never } | ({ Copied: {
+	reason: string,
+} }) & { Pasted?: never };
 
 export type DeviceInfo = {
 	key: DeviceKey,
@@ -321,7 +324,7 @@ export type DictationRecord_Deserialize = {
 	t_rules_ms: number,
 	t_llm_ms?: number | null,
 	t_paste_ms: number,
-	delivery: Delivery,
+	delivery: Delivery_Deserialize,
 	/**  Starred in history; the retention sweep keeps it. */
 	saved?: boolean,
 };
@@ -344,7 +347,7 @@ export type DictationRecord_Serialize = {
 	t_rules_ms: number,
 	t_llm_ms: number | null,
 	t_paste_ms: number,
-	delivery: Delivery,
+	delivery: Delivery_Serialize,
 	/**  Starred in history; the retention sweep keeps it. */
 	saved: boolean,
 };
@@ -457,7 +460,17 @@ export type History_Serialize = {
 	keep_audio: boolean,
 };
 
-export type HotkeyMethod = "XxHotkey" | "Portal" | "Evdev" | "X11" | "MacEventTap" | "WinHook" | "CompositorBind";
+export type HotkeyMethod = HotkeyMethod_Serialize | HotkeyMethod_Deserialize;
+
+export type HotkeyMethod_Deserialize = 
+/**  Documents from before 2.0 may name a protocol backend that never existed. */
+"Portal" | 
+/**  Documents from before 2.0 may name a protocol backend that never existed. */
+"XxHotkey" | "Evdev" | "X11" | "MacEventTap" | "WinHook" | "CompositorBind";
+
+export type HotkeyMethod_Serialize = 
+/**  Documents from before 2.0 may name a protocol backend that never existed. */
+"Portal" | "Evdev" | "X11" | "MacEventTap" | "WinHook" | "CompositorBind";
 
 export type Hotkeys = Hotkeys_Serialize | Hotkeys_Deserialize;
 
@@ -468,9 +481,7 @@ export type Hotkeys_Deserialize = {
 	paste_last?: Chord | null,
 	/**  Second hold key that dictates in `stt.alt_language`. */
 	language_hold?: Chord | null,
-	/**  Command mode: hold, speak an instruction, and the selection is rewritten (F9). */
-	command?: Chord | null,
-	method?: MethodPref<HotkeyMethod>,
+	method?: MethodPref<HotkeyMethod_Deserialize>,
 };
 
 export type Hotkeys_Serialize = {
@@ -480,12 +491,10 @@ export type Hotkeys_Serialize = {
 	paste_last: Chord | null,
 	/**  Second hold key that dictates in `stt.alt_language`. */
 	language_hold: Chord | null,
-	/**  Command mode: hold, speak an instruction, and the selection is rewritten (F9). */
-	command: Chord | null,
-	method: MethodPref<HotkeyMethod>,
+	method: MethodPref<HotkeyMethod_Serialize>,
 };
 
-export type InjectMethod = "RemoteDesktop" | "VirtualKeyboard" | "Uinput" | "XTest" | "WtypeBin" | "MacCgEvent" | "WinSendInput" | 
+export type InjectMethod = "VirtualKeyboard" | "Uinput" | "XTest" | "WtypeBin" | "MacCgEvent" | "WinSendInput" | 
 /**  Test builds only (`e2e`): the text was appended to a file, nothing reached the desktop. */
 "FileSink";
 
@@ -652,10 +661,20 @@ export type Os = "Linux" | "MacOs" | "Windows";
 
 export type Output = Output_Serialize | Output_Deserialize;
 
-export type OutputMode = "Paste" | "Type" | "ClipboardOnly";
+export type OutputMode = OutputMode_Serialize | OutputMode_Deserialize;
+
+export type OutputMode_Deserialize = 
+/**  Documents written before Type mode was removed say `Type`. */
+"Paste" | 
+/**  Documents written before Type mode was removed say `Type`. */
+"Type" | "ClipboardOnly";
+
+export type OutputMode_Serialize = 
+/**  Documents written before Type mode was removed say `Type`. */
+"Paste" | "ClipboardOnly";
 
 export type Output_Deserialize = {
-	mode?: OutputMode,
+	mode?: OutputMode_Deserialize,
 	chord?: PasteChord,
 	restore_clipboard?: boolean,
 	prepend_space?: boolean,
@@ -665,7 +684,7 @@ export type Output_Deserialize = {
 };
 
 export type Output_Serialize = {
-	mode: OutputMode,
+	mode: OutputMode_Serialize,
 	chord: PasteChord,
 	restore_clipboard: boolean,
 	prepend_space: boolean,
@@ -881,7 +900,6 @@ export type Stt_Deserialize = {
 	model?: ModelId,
 	language?: Language,
 	compute?: ComputePref,
-	incremental?: boolean,
 	/**  Language forced while the `hotkeys.language_hold` key is held. */
 	alt_language?: Language,
 	unload_after?: UnloadAfter,
@@ -891,7 +909,6 @@ export type Stt_Serialize = {
 	model: ModelId,
 	language: Language,
 	compute: ComputePref,
-	incremental: boolean,
 	/**  Language forced while the `hotkeys.language_hold` key is held. */
 	alt_language: Language,
 	unload_after: UnloadAfter,
@@ -1017,8 +1034,6 @@ export type MockCommandHandlers = {
     historyRetentionPreview: (args: { retention: Retention }) => number | Promise<number>,
     historyRetranscribe: (args: { id: DictationId; model: ModelId | null }) => string | Promise<string>,
     historyAudio: (args: { id: DictationId }) => string | null | Promise<string | null>,
-    promptsExport: (args: { path: string }) => number | Promise<number>,
-    promptsImport: (args: { path: string }) => CleanupPrompt[] | Promise<CleanupPrompt[]>,
     openDashboard: (args: { route: string }) => null | Promise<null>,
     quit: () => null | Promise<null>,
 };
@@ -1156,8 +1171,6 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): MockC
             case "history_retention_preview": calls.push({ command: "historyRetentionPreview", args }); return mockCommandHandler(mockHandlers.historyRetentionPreview, "history_retention_preview", args);
             case "history_retranscribe": calls.push({ command: "historyRetranscribe", args }); return mockCommandHandler(mockHandlers.historyRetranscribe, "history_retranscribe", args);
             case "history_audio": calls.push({ command: "historyAudio", args }); return mockCommandHandler(mockHandlers.historyAudio, "history_audio", args);
-            case "prompts_export": calls.push({ command: "promptsExport", args }); return mockCommandHandler(mockHandlers.promptsExport, "prompts_export", args);
-            case "prompts_import": calls.push({ command: "promptsImport", args }); return mockCommandHandler(mockHandlers.promptsImport, "prompts_import", args);
             case "open_dashboard": calls.push({ command: "openDashboard", args }); return mockCommandHandler(mockHandlers.openDashboard, "open_dashboard", args);
             case "quit": calls.push({ command: "quit", args }); return mockCommandHandler(mockHandlers.quit, "quit", args);
             default:

@@ -24,7 +24,7 @@ pub fn set_headless() {
     HEADLESS.store(true, Ordering::Relaxed);
 }
 
-/// Headless agent mode: no tray, windows, hotkeys, mic, cues, media pause, focus or selection reads, `.desktop` or
+/// Headless agent mode: no tray, windows, hotkeys, mic, cues, focus reads, `.desktop` or
 /// autostart writes; delivery goes to the e2e sink file. Always false without the `e2e` feature.
 pub fn headless() -> bool {
     cfg!(feature = "e2e") && HEADLESS.load(Ordering::Relaxed)
@@ -445,7 +445,6 @@ fn dictation_input(edge: vf_input::KeyEdge) -> Option<Input> {
     match edge {
         KeyEdge::Down(Action::Hold) => Some(Input::HoldDown { key: TalkKey::Main }),
         KeyEdge::Down(Action::LanguageHold) => Some(Input::HoldDown { key: TalkKey::Language }),
-        KeyEdge::Down(Action::Command) => Some(Input::HoldDown { key: TalkKey::Command }),
         KeyEdge::Down(Action::Toggle) => Some(Input::TogglePress),
         KeyEdge::Up { action, held } if action.is_held() => Some(Input::HoldUp { held_ms: held.as_millis() as u64 }),
         _ => None,

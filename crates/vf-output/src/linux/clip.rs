@@ -95,29 +95,6 @@ impl ClipboardSink for DataControlClipboard {
     }
 }
 
-/// Reads PRIMARY as text through a short-lived data-control connection (command mode). `None` when PRIMARY is
-/// empty, not text, marked as a password, or unreadable within `timeout`.
-pub(crate) fn read_primary(timeout: Duration) -> Option<String> {
-    let server = Server::connect().map_err(|e| log::debug!("PRIMARY: {e:#}")).ok()?;
-    if server.manager.version() < 2 {
-        log::debug!("PRIMARY: data-control v1 has no primary selection");
-        return None;
-    }
-    let offer = server.st.selection[Role::Primary.index()].clone()?;
-    let mimes = server.st.offers.get(&offer.id())?;
-    if mimes.iter().any(|m| m == SENSITIVE_MIME) {
-        return None;
-    }
-    let mime = TEXT_MIMES.iter().find(|t| mimes.iter().any(|m| m == *t))?;
-    match server.read_offer_within(&offer, &[mime.to_string()], timeout) {
-        Ok(data) => data.into_iter().next().map(|(_, bytes)| String::from_utf8_lossy(&bytes).into_owned()),
-        Err(e) => {
-            log::warn!("reading PRIMARY: {e:#}");
-            None
-        }
-    }
-}
-
 fn spawn() -> Result<Handle> {
     let (wake_r, wake_w) = pipe_with(PipeFlags::CLOEXEC | PipeFlags::NONBLOCK)?;
     let (tx, rx) = mpsc::channel();

@@ -40,19 +40,13 @@ fn rule(id: i64, pattern: String, mode: MatchMode, replace: String) -> Replaceme
     }
 }
 
-fn fixture(fuzzy_share: usize) -> (String, Vec<ReplacementRule>) {
+fn fixture() -> (String, Vec<ReplacementRule>) {
     let mut rng = Lcg(42);
     let mut set = Vec::with_capacity(500);
     let mut heard = Vec::new();
     for id in 0..500i64 {
         let len = 5 + (rng.next() % 6) as usize;
-        let mode = if (id as usize) < fuzzy_share {
-            MatchMode::Fuzzy
-        } else if id % 10 == 0 {
-            MatchMode::Exact
-        } else {
-            MatchMode::WordCi
-        };
+        let mode = if id % 10 == 0 { MatchMode::Exact } else { MatchMode::WordCi };
         let pattern = if mode == MatchMode::WordCi && id % 3 == 0 {
             format!("{} {} {}", rng.word(len), rng.word(3), rng.word(4))
         } else {
@@ -75,8 +69,8 @@ fn fixture(fuzzy_share: usize) -> (String, Vec<ReplacementRule>) {
     (words.join(" "), set)
 }
 
-fn run(label: &str, fuzzy_share: usize, iterations: usize) {
-    let (text, set) = fixture(fuzzy_share);
+fn run(iterations: usize) {
+    let (text, set) = fixture();
     let cfg = vf_core::Text::default();
     let mut samples = Vec::with_capacity(iterations);
     let mut hits = 0;
@@ -89,16 +83,11 @@ fn run(label: &str, fuzzy_share: usize, iterations: usize) {
         std::hint::black_box(out);
     }
     let count = |m: MatchMode| set.iter().filter(|r| r.mode == m).count();
-    let mix = format!(
-        "WordCi={} Exact={} Fuzzy={}",
-        count(MatchMode::WordCi),
-        count(MatchMode::Exact),
-        count(MatchMode::Fuzzy)
-    );
+    let mix = format!("WordCi={} Exact={}", count(MatchMode::WordCi), count(MatchMode::Exact));
     samples.sort_by(f64::total_cmp);
     let pct = |p: f64| samples[((samples.len() - 1) as f64 * p) as usize];
     println!(
-        "{label}: words=1000 rules=500 ({mix}) n={iterations} distinct_rule_hits={hits} \
+        "words=1000 rules=500 ({mix}) n={iterations} distinct_rule_hits={hits} \
          min={:.3}ms p50={:.3}ms p95={:.3}ms p99={:.3}ms max={:.3}ms",
         samples[0],
         pct(0.5),
@@ -110,6 +99,5 @@ fn run(label: &str, fuzzy_share: usize, iterations: usize) {
 
 fn main() {
     let iterations = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(1000);
-    run("mixed", 50, iterations);
-    run("all fuzzy", 500, iterations);
+    run(iterations);
 }

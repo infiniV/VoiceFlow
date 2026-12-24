@@ -93,3 +93,14 @@ Notes on U1:
 - A key press the app only hears as `voiceflow ptt stop` gets the same 150 ms.
 - Binds from before this unit keep working. After the first missing release the app stops waiting for one and pastes 600 ms after the press. System check asks for the new binds.
 - `scripts/check-hypr-binds.sh --judge` fails the operator's old binds and passes both Ctrl-first orders of the safe ones on the saved transcripts. Super-first needs the second press line, which the generated snippet has; the live run is a laptop check.
+
+| Unit | Commit | Verdict | Evidence |
+|---|---|---|---|
+| U2 removals | merge: v2n-u2-removals | VERIFIED; macOS and Windows branches NOT VERIFIED (no compiler here) | About 2,950 lines gone. `scripts/check.sh` exit 0, `scripts/agent-e2e.sh` PASS. Tests load a settings document and a history row, a rule and a prompt library in the old shape. `lint-repo.mjs` rule 7 bans the removed names. Cleanup against a local fake provider, once working and once answering 400 with the text echoed, leaves none of the words in `logs/`. |
+
+Notes on U2:
+- The selected prompt becomes the one custom instruction. Other saved prompts and per-app prompts are dropped. The instruction adds to the style instead of replacing it.
+- Old `Typed` rows show as pasted.
+- GNOME now says honestly that it has no way to paste without `/dev/uinput`. U17 builds the portal path.
+- The meeting summary stays. The unused second copy in `vf-llm` is gone, and the four desktop-takeover scripts too.
+- A provider's error text is no longer logged for a cleanup, only its HTTP status.

@@ -34,7 +34,7 @@ fn with(f: impl FnOnce(&mut ReplacementRule), mut base: ReplacementRule) -> Repl
 }
 
 fn rows() -> Vec<Row> {
-    use MatchMode::{Exact, Fuzzy, WordCi};
+    use MatchMode::{Exact, WordCi};
     let slack = |r: &mut ReplacementRule| r.apps = vec![app("slack")];
     vec![
         r("filler at start", "Um, I think it works.", "I think it works."),
@@ -201,36 +201,8 @@ fn rows() -> Vec<Row> {
             &[12, 13],
         ),
         rp(
-            "fuzzy catches a near spelling",
-            vec![rule(14, "Kubernetes", Fuzzy, "Kubernetes")],
-            "on cubernetes now",
-            "on Kubernetes now",
-            &[14],
-        ),
-        rp(
-            "fuzzy catches a split sound-alike",
-            vec![rule(14, "Kubernetes", Fuzzy, "Kubernetes")],
-            "the cooper netties cluster",
-            "the Kubernetes cluster",
-            &[14],
-        ),
-        rp(
-            "fuzzy leaves unrelated words",
-            vec![rule(14, "Kubernetes", Fuzzy, "Kubernetes")],
-            "governments and cucumbers",
-            "governments and cucumbers",
-            &[],
-        ),
-        rp(
-            "short fuzzy pattern matches exactly only",
-            vec![rule(15, "jon", Fuzzy, "Jon")],
-            "Jan and jon",
-            "Jan and Jon",
-            &[15],
-        ),
-        rp(
             "correct text is not a hit",
-            vec![rule(14, "Kubernetes", Fuzzy, "Kubernetes")],
+            vec![rule(14, "Kubernetes", WordCi, "Kubernetes")],
             "Kubernetes is up",
             "Kubernetes is up",
             &[],

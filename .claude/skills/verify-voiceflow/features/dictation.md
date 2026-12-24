@@ -38,5 +38,5 @@ Preconditions:
 - `ptt stop` before `AudioFileEnd` truncates the audio: the transcript is a prefix, not a failure of STT.
 - `ptt stop` and `ptt toggle` come from a key the app cannot see, so the paste waits until 150 ms after the command; `t_paste_ms` is what was left of that when the text was ready.
 - Default settings set `output.append_space`/`prepend_space` off; if a recipe turns them on, the sink gets the extra spaces too.
-- The global hotkey backends, the overlay and real paste injectors are not reachable headless. Report them NOT VERIFIED; `scripts/e2e-linux.sh` is the desktop-only path and needs the operator's explicit go.
+- The global hotkey backends, the overlay and real paste injectors are not reachable headless. Report them NOT VERIFIED and add the check to `docs/v2/LAPTOP-CHECKS.md`.
 - `ptt start --audio-file` exists only in `e2e` builds; a release binary rejects it with exit 2.

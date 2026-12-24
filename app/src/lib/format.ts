@@ -71,7 +71,6 @@ export function chordLabel(chord: Chord | null | undefined): string {
 
 export function deliveryLabel(d: Delivery): string {
   if ("Pasted" in d) return "pasted";
-  if ("Typed" in d) return "typed";
   return "copied";
 }
 

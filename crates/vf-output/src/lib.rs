@@ -1,6 +1,5 @@
 mod pipeline;
 mod restore;
-pub mod selection;
 #[cfg(feature = "file-sink")]
 mod sink;
 
@@ -17,9 +16,7 @@ use std::time::Duration;
 
 use vf_core::{AppId, Capabilities, Delivery, PasteChord, Result};
 
-#[cfg(target_os = "linux")]
-pub use linux::typing::{Chunk as TypingChunk, plan as typing_plan};
-pub use pipeline::{ClipboardSink, Injector, ModifierProbe, Typer};
+pub use pipeline::{ClipboardSink, Injector, ModifierProbe};
 
 /// Longest wait for the target to read the pasted text before the previous clipboard comes back.
 pub const RESTORE_CAP: Duration = Duration::from_millis(1500);
@@ -33,19 +30,12 @@ impl Output {
     pub fn new(caps: &Capabilities) -> Output {
         let (clipboard, injectors) = platform_parts(caps);
         Output {
-            inner: Arc::new(pipeline::Pipeline {
-                clipboard,
-                injectors,
-                typer: platform_typer(caps),
-                probe: None,
-                platform_block: platform_block(),
-            }),
+            inner: Arc::new(pipeline::Pipeline { clipboard, injectors, probe: None, platform_block: platform_block() }),
         }
     }
 
     /// `file-sink` only: delivers into `path` (appended) instead of the desktop. The clipboard is in-process, the
-    /// paste chord appends the clipboard text, `OutputMode::Type` appends directly; both report
-    /// `InjectMethod::FileSink`. A paste while `keys_down` is true writes an escape code, as a terminal would.
+    /// paste chord appends the clipboard text and reports `InjectMethod::FileSink`. A paste while `keys_down` is true writes an escape code, as a terminal would.
     #[cfg(feature = "file-sink")]
     pub fn file_sink(path: &std::path::Path, keys_down: Option<ModifierProbe>) -> Output {
         let clip = Arc::new(sink::MemClipboard::default());
@@ -54,7 +44,6 @@ impl Output {
             inner: Arc::new(pipeline::Pipeline {
                 clipboard: clip,
                 injectors: vec![Arc::new(injector)],
-                typer: Some(Arc::new(sink::FileTyper { path: path.to_path_buf() })),
                 probe: None,
                 platform_block: || None,
             }),
@@ -74,8 +63,7 @@ impl Output {
     }
 
     /// Waits for the hand to leave the hotkey, sets CLIPBOARD and PRIMARY, sends the paste chord through the first
-    /// working injector, then restores the previous clipboard. In `OutputMode::Type` it types the text instead and
-    /// pastes only if no typing method works. Never sends Enter (R17).
+    /// working injector, then restores the previous clipboard. Never sends Enter (R17).
     pub async fn deliver(&self, text: &str, app: Option<&AppId>, settings: &vf_core::Output) -> Result<Delivery> {
         let inner = self.inner.clone();
         let text = text.to_owned();
@@ -124,13 +112,6 @@ pub fn focused_app() -> Option<AppId> {
     None
 }
 
-/// The text the user has selected (PRIMARY on Linux), trimmed and capped at
-/// [`selection::MAX_CHARS`]; `None` when there is none or it takes longer than [`selection::TIMEOUT`].
-/// macOS and Windows return `None` for now.
-pub fn read_selection() -> Option<String> {
-    selection::read()
-}
-
 #[cfg(target_os = "linux")]
 fn platform_parts(caps: &Capabilities) -> (Arc<dyn ClipboardSink>, Vec<Arc<dyn Injector>>) {
     linux::parts(caps)
@@ -151,19 +132,6 @@ fn platform_parts(_caps: &Capabilities) -> (Arc<dyn ClipboardSink>, Vec<Arc<dyn 
     (Arc::new(arboard_clip::ArboardClipboard::new()), vec![])
 }
 
-/// Types text for `OutputMode::Type`; `None` where no typing method is built.
-fn platform_typer(caps: &Capabilities) -> Option<Arc<dyn Typer>> {
-    let _ = caps;
-    #[cfg(target_os = "linux")]
-    return Some(Arc::new(linux::typing::LinuxTyper::new(caps)));
-    #[cfg(target_os = "macos")]
-    return Some(Arc::new(macos::CgEventTyper));
-    #[cfg(target_os = "windows")]
-    return Some(Arc::new(windows::SendInputTyper));
-    #[allow(unreachable_code, reason = "fallback for targets without a cfg branch above")]
-    None
-}
-
 /// A reason the foreground window cannot receive injected keys (Windows UIPI).
 fn platform_block() -> fn() -> Option<String> {
     #[cfg(target_os = "windows")]
@@ -178,7 +146,7 @@ mod tests {
     use vf_core::AppOverride;
 
     fn over(app: &str, chord: Option<PasteChord>) -> AppOverride {
-        AppOverride { app: AppId(app.into()), chord, cleanup: None, style: None, prompt: None }
+        AppOverride { app: AppId(app.into()), chord, cleanup: None, style: None }
     }
 
     fn app(id: &str) -> AppId {

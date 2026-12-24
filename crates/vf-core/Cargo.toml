@@ -5,14 +5,13 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+serde_json.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 serde.workspace = true
 specta.workspace = true
 tokio.workspace = true
 
-[dev-dependencies]
-serde_json.workspace = true
 
 [lints]
 workspace = true
