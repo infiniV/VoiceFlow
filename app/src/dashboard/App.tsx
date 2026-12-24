@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { HashRouter, NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router";
-import { AudioLines, BookA, Boxes, Home, Settings as SettingsIcon, Stethoscope } from "lucide-react";
+import { AudioLines, BookA, Boxes, Home, Mic, Settings as SettingsIcon, Stethoscope } from "lucide-react";
 import { events } from "@/lib/bindings";
 import { chordLabel } from "@/lib/format";
 import { ToastProvider, useToast } from "@/dashboard/components/ui";
@@ -39,8 +39,9 @@ function Shell() {
     <div className="flex h-full">
       <aside className="flex w-60 shrink-0 flex-col border-r border-line bg-surface/60 px-3 py-6">
         <div className="mb-8 flex items-center gap-3 px-2">
-          <img src="/dark-logo.png" alt="" className="hidden h-9 w-9 rounded-lg dark:block" />
-          <img src="/light-logo.png" alt="" className="h-9 w-9 rounded-lg dark:hidden" />
+          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent text-black">
+            <Mic size={18} strokeWidth={2} />
+          </span>
           <div>
             <p className="font-display text-lg leading-none font-medium">VoiceFlow</p>
             <p className="mt-1 font-mono text-[11px] text-muted">Local dictation</p>

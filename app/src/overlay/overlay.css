@@ -193,3 +193,7 @@ body,
   animation: none !important;
   transition: none !important;
 }
+.pill[data-state="copied"] .label,
+.pill[data-state="failed"] .label {
+  display: none;
+}

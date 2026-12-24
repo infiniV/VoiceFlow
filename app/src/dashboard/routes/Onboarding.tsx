@@ -130,8 +130,9 @@ export function OnboardingPage() {
 function Welcome() {
   return (
     <div>
-      <img src="/dark-logo.png" alt="" className="mb-8 hidden h-14 w-14 rounded-xl dark:block" />
-      <img src="/light-logo.png" alt="" className="mb-8 h-14 w-14 rounded-xl dark:hidden" />
+      <span className="mb-8 flex h-14 w-14 items-center justify-center rounded-xl bg-accent text-black">
+        <Mic size={26} strokeWidth={2} />
+      </span>
       <p className="eyebrow mb-3">Welcome to VoiceFlow</p>
       <h1 className="font-display text-4xl leading-[1.05] font-medium tracking-tight md:text-5xl">Hold a key. Speak. Release.</h1>
       <p className="mt-4 text-[15px] text-muted">Your words appear wherever your cursor is, transcribed while you are still talking.</p>
