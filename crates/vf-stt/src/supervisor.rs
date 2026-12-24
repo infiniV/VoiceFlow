@@ -1,6 +1,5 @@
 use crate::protocol::{self, Request, Response};
 use anyhow::{Context, anyhow, bail};
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -15,7 +14,6 @@ const FINISH_TIMEOUT: Duration = Duration::from_secs(120);
 /// Spawns `exe stt-worker`, restarts it on crash, and restarts it CPU-only after a GPU fault.
 pub struct Supervisor {
     exe: PathBuf,
-    args: Vec<OsString>,
     partials: broadcast::Sender<(SessionId, String)>,
     state: Mutex<State>,
     info: std::sync::Mutex<Option<EngineInfo>>,
@@ -47,13 +45,8 @@ enum Failure {
 impl Supervisor {
     /// `exe` is normally `std::env::current_exe()`.
     pub fn new(exe: PathBuf) -> Supervisor {
-        Supervisor::with_args(exe, vec!["stt-worker".into()])
-    }
-
-    pub fn with_args(exe: PathBuf, args: Vec<OsString>) -> Supervisor {
         Supervisor {
             exe,
-            args,
             partials: broadcast::channel(64).0,
             state: Mutex::new(State::default()),
             info: std::sync::Mutex::new(None),
@@ -81,7 +74,7 @@ impl Supervisor {
 
     fn spawn(&self) -> Result<Worker> {
         let mut child = Command::new(&self.exe)
-            .args(&self.args)
+            .arg("stt-worker")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())

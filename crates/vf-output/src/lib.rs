@@ -28,11 +28,6 @@ pub struct Output {
 impl Output {
     pub fn new(caps: &Capabilities) -> Output {
         let (clipboard, injectors) = platform_parts(caps);
-        Output::from_parts(clipboard, injectors)
-    }
-
-    /// Builds an `Output` from explicit parts; the ladder is tried in `injectors` order.
-    pub fn from_parts(clipboard: Arc<dyn ClipboardSink>, injectors: Vec<Arc<dyn Injector>>) -> Output {
         Output {
             inner: Arc::new(pipeline::Pipeline {
                 clipboard,
