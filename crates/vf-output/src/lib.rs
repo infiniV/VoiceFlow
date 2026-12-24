@@ -141,7 +141,7 @@ mod tests {
     use vf_core::AppOverride;
 
     fn over(app: &str, chord: Option<PasteChord>) -> AppOverride {
-        AppOverride { app: AppId(app.into()), chord, cleanup: None, style: None }
+        AppOverride { app: AppId(app.into()), chord, cleanup: None, style: None, prompt: None }
     }
 
     fn app(id: &str) -> AppId {

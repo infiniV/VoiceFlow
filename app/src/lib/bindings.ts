@@ -59,6 +59,9 @@ export const commands = {
 	recordingCancelJob: (id: RecordingId, options?: InvokeOptions) => __TAURI_INVOKE<null>("recording_cancel_job", { id }, options),
 	recordingExport: (id: RecordingId, format: ExportFormat, options?: InvokeOptions) => __TAURI_INVOKE<string>("recording_export", { id, format }, options),
 	recordingImport: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<Recording_Serialize>("recording_import", { path }, options),
+	promptsExport: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<number>("prompts_export", { path }, options),
+	/** The current prompts with the file's merged in. Does not save; the UI saves via `set_settings`. */
+	promptsImport: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<CleanupPrompt[]>("prompts_import", { path }, options),
 	openDashboard: (route: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_dashboard", { route }, options),
 	quit: (options?: InvokeOptions) => __TAURI_INVOKE<null>("quit", undefined, options),
 };
@@ -127,6 +130,8 @@ export type AppOverride_Deserialize = {
 	chord?: PasteChord | null,
 	cleanup?: boolean | null,
 	style?: Style | null,
+	/**  Prompt id for this app; `None` uses `Cleanup.prompt`. */
+	prompt?: string | null,
 };
 
 export type AppOverride_Serialize = {
@@ -134,6 +139,8 @@ export type AppOverride_Serialize = {
 	chord: PasteChord | null,
 	cleanup: boolean | null,
 	style: Style | null,
+	/**  Prompt id for this app; `None` uses `Cleanup.prompt`. */
+	prompt: string | null,
 };
 
 export type Audio = Audio_Serialize | Audio_Deserialize;
@@ -219,11 +226,21 @@ export type Chord = Key[];
 
 export type Cleanup = Cleanup_Serialize | Cleanup_Deserialize;
 
+/**  A named cleanup prompt. `template` may use `${output}`, `${app}` and `${vocabulary}`. */
+export type CleanupPrompt = {
+	id: string,
+	name: string,
+	template: string,
+};
+
 export type Cleanup_Deserialize = {
 	enabled?: boolean,
 	provider?: ProviderId | null,
 	model?: string,
 	style?: Style,
+	prompts?: CleanupPrompt[],
+	/**  Selected prompt id; `None` uses the built-in prompt with `style`. */
+	prompt?: string | null,
 };
 
 export type Cleanup_Serialize = {
@@ -231,6 +248,9 @@ export type Cleanup_Serialize = {
 	provider: ProviderId | null,
 	model: string,
 	style: Style,
+	prompts: CleanupPrompt[],
+	/**  Selected prompt id; `None` uses the built-in prompt with `style`. */
+	prompt: string | null,
 };
 
 export type ClipboardMethod = "DataControl" | "Portal" | "X11" | "MacPasteboard" | "WinClipboard" | "WlCopyBin";
@@ -941,6 +961,8 @@ export type MockCommandHandlers = {
     recordingCancelJob: (args: { id: RecordingId }) => null | Promise<null>,
     recordingExport: (args: { id: RecordingId; format: ExportFormat }) => string | Promise<string>,
     recordingImport: (args: { path: string }) => Recording_Serialize | Promise<Recording_Serialize>,
+    promptsExport: (args: { path: string }) => number | Promise<number>,
+    promptsImport: (args: { path: string }) => CleanupPrompt[] | Promise<CleanupPrompt[]>,
     openDashboard: (args: { route: string }) => null | Promise<null>,
     quit: () => null | Promise<null>,
 };
@@ -1072,6 +1094,8 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): MockC
             case "recording_cancel_job": calls.push({ command: "recordingCancelJob", args }); return mockCommandHandler(mockHandlers.recordingCancelJob, "recording_cancel_job", args);
             case "recording_export": calls.push({ command: "recordingExport", args }); return mockCommandHandler(mockHandlers.recordingExport, "recording_export", args);
             case "recording_import": calls.push({ command: "recordingImport", args }); return mockCommandHandler(mockHandlers.recordingImport, "recording_import", args);
+            case "prompts_export": calls.push({ command: "promptsExport", args }); return mockCommandHandler(mockHandlers.promptsExport, "prompts_export", args);
+            case "prompts_import": calls.push({ command: "promptsImport", args }); return mockCommandHandler(mockHandlers.promptsImport, "prompts_import", args);
             case "open_dashboard": calls.push({ command: "openDashboard", args }); return mockCommandHandler(mockHandlers.openDashboard, "open_dashboard", args);
             case "quit": calls.push({ command: "quit", args }); return mockCommandHandler(mockHandlers.quit, "quit", args);
             default:

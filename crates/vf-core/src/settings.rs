@@ -94,6 +94,9 @@ pub struct Cleanup {
     pub provider: Option<ProviderId>,
     pub model: String,
     pub style: Style,
+    pub prompts: Vec<CleanupPrompt>,
+    /// Selected prompt id; `None` uses the built-in prompt with `style`.
+    pub prompt: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, specta::Type)]
@@ -139,6 +142,9 @@ pub struct AppOverride {
     pub chord: Option<PasteChord>,
     pub cleanup: Option<bool>,
     pub style: Option<Style>,
+    /// Prompt id for this app; `None` uses `Cleanup.prompt`.
+    #[serde(default)]
+    pub prompt: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
@@ -204,6 +210,16 @@ pub struct Meetings {
     pub summary_model: String,
     pub summary_prompt: Option<String>,
 }
+
+/// A named cleanup prompt. `template` may use `${output}`, `${app}` and `${vocabulary}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+pub struct CleanupPrompt {
+    pub id: String,
+    pub name: String,
+    pub template: String,
+}
+
+pub const MAX_PROMPT_CHARS: usize = 8_000;
 
 impl Default for Settings {
     fn default() -> Self {
@@ -333,7 +349,38 @@ impl Settings {
         if !KNOWN_MODELS.contains(&model) && !model.starts_with(CUSTOM_MODEL_PREFIX) {
             errors.push(FieldError { field: "stt.model".into(), message: format!("unknown model '{model}'") });
         }
+        validate_prompts(&self, &mut errors);
         if errors.is_empty() { Ok(self) } else { Err(errors) }
+    }
+}
+
+fn validate_prompts(s: &Settings, errors: &mut Vec<FieldError>) {
+    let c = &s.text.cleanup;
+    let mut err = |field: &str, message: String| errors.push(FieldError { field: field.into(), message });
+    for (i, p) in c.prompts.iter().enumerate() {
+        if p.id.trim().is_empty() {
+            err("text.cleanup.prompts", format!("prompt '{}' has no id", p.name));
+        } else if c.prompts[..i].iter().any(|q| q.id == p.id) {
+            err("text.cleanup.prompts", format!("duplicate prompt id '{}'", p.id));
+        }
+        if p.template.trim().is_empty() {
+            err("text.cleanup.prompts", format!("prompt '{}' is empty", p.name));
+        } else if p.template.chars().count() > MAX_PROMPT_CHARS {
+            err("text.cleanup.prompts", format!("prompt '{}' is longer than {MAX_PROMPT_CHARS} characters", p.name));
+        }
+    }
+    let exists = |id: &str| c.prompts.iter().any(|p| p.id == id);
+    if let Some(id) = &c.prompt
+        && !exists(id)
+    {
+        err("text.cleanup.prompt", format!("unknown prompt '{id}'"));
+    }
+    for o in &s.output.per_app {
+        if let Some(id) = &o.prompt
+            && !exists(id)
+        {
+            err("output.per_app", format!("unknown prompt '{id}' for {}", o.app.0));
+        }
     }
 }
 
@@ -369,6 +416,12 @@ mod tests {
                     provider: Some(ProviderId("groq".into())),
                     model: "llama".into(),
                     style: Style::Code,
+                    prompts: vec![CleanupPrompt {
+                        id: "email".into(),
+                        name: "Email".into(),
+                        template: "Rewrite as an email: ${output}".into(),
+                    }],
+                    prompt: Some("email".into()),
                 },
             },
             output: Output {
@@ -381,6 +434,7 @@ mod tests {
                     chord: Some(PasteChord::ShiftInsert),
                     cleanup: Some(false),
                     style: Some(Style::Casual),
+                    prompt: Some("email".into()),
                 }],
             },
             ui: Ui { theme: Theme::Dark, overlay: false, overlay_position: OverlayPosition::Top, reduced_motion: true },
@@ -452,5 +506,63 @@ mod tests {
         assert_eq!(s.clone().validate().unwrap_err()[0].field, "stt.model");
         s.stt.model = ModelId("custom:my-model".into());
         assert!(s.validate().is_ok());
+    }
+
+    fn prompt(id: &str) -> CleanupPrompt {
+        CleanupPrompt { id: id.into(), name: id.into(), template: "Clean ${output}".into() }
+    }
+
+    fn per_app(prompt: Option<&str>) -> AppOverride {
+        AppOverride {
+            app: AppId("slack".into()),
+            chord: None,
+            cleanup: None,
+            style: None,
+            prompt: prompt.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn prompt_must_exist() {
+        let mut s = Settings::default();
+        s.text.cleanup.prompt = Some("email".into());
+        assert_eq!(s.clone().validate().unwrap_err()[0].field, "text.cleanup.prompt");
+        s.text.cleanup.prompts = vec![prompt("email")];
+        assert!(s.clone().validate().is_ok());
+        s.output.per_app = vec![per_app(Some("slack"))];
+        let errs = s.clone().validate().unwrap_err();
+        assert_eq!(errs.len(), 1);
+        assert_eq!(errs[0].field, "output.per_app");
+        s.output.per_app = vec![per_app(Some("email")), per_app(None)];
+        assert!(s.validate().is_ok());
+    }
+
+    #[test]
+    fn duplicate_prompt_ids_rejected() {
+        let mut s = Settings::default();
+        s.text.cleanup.prompts = vec![prompt("a"), prompt("b"), prompt("a")];
+        let errs = s.clone().validate().unwrap_err();
+        assert_eq!(errs.len(), 1);
+        assert_eq!(errs[0].field, "text.cleanup.prompts");
+        assert!(errs[0].message.contains("duplicate"), "{}", errs[0].message);
+    }
+
+    #[test]
+    fn prompt_template_must_be_non_empty_and_bounded() {
+        let mut s = Settings::default();
+        s.text.cleanup.prompts = vec![CleanupPrompt { template: "  ".into(), ..prompt("a") }];
+        assert_eq!(s.clone().validate().unwrap_err()[0].field, "text.cleanup.prompts");
+        s.text.cleanup.prompts = vec![CleanupPrompt { template: "x".repeat(MAX_PROMPT_CHARS + 1), ..prompt("a") }];
+        assert!(s.clone().validate().is_err());
+        s.text.cleanup.prompts = vec![CleanupPrompt { template: "x".repeat(MAX_PROMPT_CHARS), ..prompt("a") }];
+        assert!(s.validate().is_ok());
+    }
+
+    #[test]
+    fn old_per_app_rows_load_without_prompt() {
+        let s: Settings =
+            serde_json::from_str(r#"{"output":{"per_app":[{"app":"foot","chord":null,"cleanup":null,"style":null}]}}"#)
+                .unwrap();
+        assert_eq!(s.output.per_app[0].prompt, None);
     }
 }

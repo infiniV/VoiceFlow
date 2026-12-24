@@ -185,7 +185,12 @@ async fn list_models_anthropic_paginates() {
 }
 
 fn cleanup_ctx() -> CleanupCtx {
-    CleanupCtx { style: Style::Formal, app: Some(AppId("slack".into())), vocabulary: vec!["Kubernetes".into()] }
+    CleanupCtx {
+        style: Style::Formal,
+        app: Some(AppId("slack".into())),
+        vocabulary: vec!["Kubernetes".into()],
+        prompt: None,
+    }
 }
 
 #[tokio::test]
@@ -206,6 +211,33 @@ async fn cleanup_request_goldens_for_both_kinds() {
     let reqs = mock.requests();
     assert_golden("openai_cleanup", &reqs[0].json());
     assert_golden("anthropic_cleanup", &reqs[1].json());
+}
+
+#[tokio::test]
+async fn cleanup_with_selected_prompt_sends_substituted_template() {
+    let text = "um we deploy it on cooper net ease tomorrow";
+    let mock = start(|r| {
+        if r.path.ends_with("/messages") {
+            messages_reply(json!([{ "type": "text", "text": "We deploy it on Kubernetes tomorrow." }]), "end_turn")
+        } else {
+            chat_reply("We deploy it on Kubernetes tomorrow.")
+        }
+    })
+    .await;
+    let ctx =
+        CleanupCtx { prompt: Some("Slack tone for ${app}; terms: ${vocabulary}. ${output}".into()), ..cleanup_ctx() };
+    let want = "Slack tone for slack; terms: Kubernetes. the transcript between <transcript> tags in the user message";
+    let an = Anthropic::new(&mock.url, "k".into(), "claude-haiku-5-5");
+    let oa = OpenAiCompatible::new(&mock.url, None, "llama3.2");
+    assert_eq!(vf_llm::cleanup(&an, text, &ctx).await.unwrap(), "We deploy it on Kubernetes tomorrow.");
+    assert_eq!(vf_llm::cleanup(&oa, text, &ctx).await.unwrap(), "We deploy it on Kubernetes tomorrow.");
+    let reqs = mock.requests();
+    let system = reqs[0].json()["system"].to_string();
+    assert!(system.contains(want), "{system}");
+    assert!(!system.contains("Style: formal"), "{system}");
+    let chat = reqs[1].json();
+    assert!(chat["messages"][0]["content"].as_str().unwrap().contains(want));
+    assert!(chat["messages"][1]["content"].as_str().unwrap().contains(text));
 }
 
 #[tokio::test]

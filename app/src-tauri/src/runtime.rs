@@ -374,11 +374,14 @@ async fn cleanup(
     let id = c.provider.as_ref().ok_or_else(|| anyhow::anyhow!("no cleanup provider"))?;
     let provider = core.provider(id).ok_or_else(|| anyhow::anyhow!("unknown provider {}", id.0))?;
     let llm = vf_llm::generator(&provider, &c.model)?;
-    let style = app
-        .and_then(|a| settings.output.per_app.iter().find(|o| o.app.0.eq_ignore_ascii_case(&a.0)))
-        .and_then(|o| o.style)
-        .unwrap_or(c.style);
-    let ctx = vf_llm::CleanupCtx { style, app: app.cloned(), vocabulary };
+    let over = app.and_then(|a| settings.output.per_app.iter().find(|o| o.app.0.eq_ignore_ascii_case(&a.0)));
+    let style = over.and_then(|o| o.style).unwrap_or(c.style);
+    let prompt = over
+        .and_then(|o| o.prompt.as_ref())
+        .or(c.prompt.as_ref())
+        .and_then(|id| c.prompts.iter().find(|p| &p.id == id))
+        .map(|p| p.template.clone());
+    let ctx = vf_llm::CleanupCtx { style, app: app.cloned(), vocabulary, prompt };
     let t = Instant::now();
     let cleaned = vf_llm::cleanup(llm.as_ref(), text, &ctx).await?;
     let t_llm = t.elapsed().as_millis() as u64;

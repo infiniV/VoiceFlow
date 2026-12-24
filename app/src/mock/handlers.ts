@@ -329,5 +329,11 @@ export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandH
     },
     openDashboard: () => null,
     quit: () => null,
+    promptsExport: () => settings.text.cleanup.prompts.length,
+    promptsImport: () => {
+      const imported = { id: "default_improve_transcriptions", name: "Improve Transcriptions", template: "Clean this transcript:\n${output}" };
+      const current = settings.text.cleanup.prompts;
+      return current.some((p) => p.id === imported.id) ? current : [...current, imported];
+    },
   };
 }
