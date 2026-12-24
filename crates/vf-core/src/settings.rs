@@ -314,7 +314,7 @@ impl Default for Text {
             fillers: true,
             spoken_punctuation: false,
             scratch_that: false,
-            file_names: false,
+            file_names: true,
             cleanup: Cleanup::default(),
         }
     }
@@ -571,7 +571,7 @@ mod tests {
                 fillers: false,
                 spoken_punctuation: true,
                 scratch_that: true,
-                file_names: true,
+                file_names: false,
                 cleanup: Cleanup {
                     enabled: true,
                     provider: Some(ProviderId("groq".into())),

@@ -54,6 +54,7 @@ end_setup() { # stops the second instance and keeps its evidence
 finish() {
   [ -n "${LLM_PID:-}" ] && kill "$LLM_PID" 2>/dev/null
   [ -n "${TERM_PID:-}" ] && kill "$TERM_PID" 2>/dev/null
+  [ -n "${SLOW_PID:-}" ] && kill "$SLOW_PID" 2>/dev/null
   end_setup
   if [ -n "$VF_AGENT_DATA" ]; then
     cp -f "$VF_AGENT_DATA"/e2e/{app.log,events.jsonl,delivered.txt,instance.json} "$RES/" 2>/dev/null
@@ -79,7 +80,15 @@ while read -r verdict name detail; do
 done < <("$ROOT/scripts/e2e-data.sh" "$RES/data" 2>"$RES/data.err")
 [ "$(grep -c ' data\.' "$SUMMARY")" -ge 25 ] || pred FAIL data.ran "$(tail -3 "$RES/data.err")"
 
-out=$("$A" start 2>&1)
+# The app finds this git first. It is the real one, and hangs while the file `slow` is there.
+mkdir -p "$RES/bin"
+cat >"$RES/bin/git" <<EOF
+#!/bin/sh
+[ -e "$RES/bin/slow" ] && { touch "$RES/bin/hung"; exec sleep 5; }
+exec "$(command -v git)" "\$@"
+EOF
+chmod +x "$RES/bin/git"
+out=$(PATH="$RES/bin:$PATH" "$A" start 2>&1)
 VF_AGENT_DATA=$(echo "$out" | sed -n 's/^DATA=//p')
 if [ -n "$VF_AGENT_DATA" ]; then
   pred PASS launch "$(echo "$out" | tail -1)"
@@ -348,12 +357,13 @@ mkdir -p "$PROJECT/web/src" "$PROJECT/dist"
 touch "$PROJECT"/web/src/{settingsFields.ts,main.tsx} "$PROJECT/dist/settingsFields.js"
 echo dist/ >"$PROJECT/.gitignore"
 GIT_CONFIG_GLOBAL=/dev/null git -C "$PROJECT" init -q
-python3 -I -c "
+OPEN_TERMINAL='
 import os, pty, sys
 pid, fd = pty.fork()
 if pid == 0:
-    os.chdir(sys.argv[1]); os.execvp('sleep', ['sleep', '600'])
-os.waitpid(pid, 0)" "$PROJECT/web/src" >/dev/null 2>&1 &
+    os.chdir(sys.argv[1]); os.execvp("sleep", ["sleep", "600"])
+os.waitpid(pid, 0)'
+python3 -I -c "$OPEN_TERMINAL" "$PROJECT/web/src" >/dev/null 2>&1 &
 TERM_PID=$!
 SAID="Look at settings fields dot ts, then open the main page."
 file_names() { # file_names <name> <switch> <app> <want>
@@ -366,8 +376,32 @@ file_names() { # file_names <name> <switch> <app> <want>
 file_names names.written_as_the_project_spells_them True foot "Look at settingsFields.ts, then open the main page."
 file_names names.switch_off False foot "$SAID"
 file_names names.not_outside_a_terminal True firefox "$SAID"
-kill "$TERM_PID"; TERM_PID=
-call set_settings "$(call get_settings | jq_py "s=d['ok']; s['text']['file_names']=False; print(json.dumps({'settings': s}))")" >/dev/null
+
+# A project no take has seen, whose listing hangs, and the user only clicks into it at the end: the text goes out as
+# said, and as soon as with the switch off.
+SLOW=$VF_AGENT_DATA/orrery-slow
+mkdir -p "$SLOW" && touch "$SLOW/settingsFields.ts" && GIT_CONFIG_GLOBAL=/dev/null git -C "$SLOW" init -q
+python3 -I -c "$OPEN_TERMINAL" "$SLOW" >/dev/null 2>&1 &
+SLOW_PID=$!
+late_click() { # late_click <switch>: prints the ms from the release to the end of the take
+  call set_settings "$(call get_settings | jq_py "s=d['ok']; s['text']['file_names']=$1; print(json.dumps({'settings': s}))")" >/dev/null
+  desktop '{"focus":{"id":"main","app":"firefox"}}' '' >/dev/null
+  call hear "{\"text\":\"$SAID\"}" >/dev/null
+  local m t; m=$("$A" mark)
+  "$A" ptt start --audio-file "$CLIP" >/dev/null
+  "$A" wait AudioFileEnd --contains Dictation --since "$m" --timeout 30 >/dev/null
+  desktop "{\"focus\":{\"id\":\"main\",\"app\":\"foot\",\"pid\":$SLOW_PID}}" '' >/dev/null
+  m=$("$A" mark); t=$(date +%s%3N)
+  "$A" ptt stop >/dev/null
+  "$A" wait TakeEvent --since "$m" --timeout 60 >/dev/null
+  echo $(($(date +%s%3N) - t))
+}
+off_ms=$(late_click False)
+touch "$RES/bin/slow"; n=$(sink_size); slow_ms=$(late_click True); got=$(tail -c +$((n + 1)) "$SINK"); rm -f "$RES/bin/slow"
+detail="$slow_ms ms from release to the end, $off_ms with the switch off, git hangs 5000: \"$got\""
+[ -e "$RES/bin/hung" ] && [ "$got" = "$SAID" ] && [ $((slow_ms - off_ms)) -lt 1000 ] && pred PASS names.a_slow_listing_delays_nothing "$detail" || pred FAIL names.a_slow_listing_delays_nothing "$detail"
+kill "$TERM_PID" "$SLOW_PID"; TERM_PID= SLOW_PID=
+call set_settings "$(call get_settings | jq_py "s=d['ok']; s['text']['file_names']=True; print(json.dumps({'settings': s}))")" >/dev/null
 desktop '{"focus":{"id":"main","app":null}}' '' >/dev/null
 
 NOISE=$VF_AGENT_DATA/noise.wav

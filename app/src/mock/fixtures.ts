@@ -36,7 +36,7 @@ export function settingsFixture(): Settings_Serialize {
       fillers: true,
       spoken_punctuation: false,
       scratch_that: false,
-      file_names: false,
+      file_names: true,
       cleanup: {
         enabled: false,
         provider: null,
