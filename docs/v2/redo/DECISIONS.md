@@ -71,3 +71,9 @@ Earlier: redo v2 on `v2-next` with Opus 5.6 at medium effort; keep `v2` and PR #
 - Aurora (22:55): the operator rejected the ray-shaped aurora as "spikey" and sent a reference picture: wide silky ribbons, green to
   teal to blue to violet, on deep indigo. `sky/aurora.js` now draws four folds that part and cross; loudness only widens and
   brightens them, smoothed. The old version is in `sky/spiky/`. Never draw loudness as bars, rays or a waveform.
+
+## After the build started (2026-12-24)
+- The operator approved the wide-ribbon aurora in `sky/aurora.js`.
+- The final speech-model report is in (`answers/models.md`). Keep Nano Q8, language Auto, style verbatim. The comparison with other
+  models was cut short, so nothing may claim it beat them. Never drop a take because of the speech gate. Learning asks first and
+  never learns an everyday word.

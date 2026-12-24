@@ -104,3 +104,17 @@ Notes on U2:
 - GNOME now says honestly that it has no way to paste without `/dev/uinput`. U17 builds the portal path.
 - The meeting summary stays. The unused second copy in `vf-llm` is gone, and the four desktop-takeover scripts too.
 - A provider's error text is no longer logged for a cleanup, only its HTTP status.
+
+| Unit | Commit | Verdict | Evidence |
+|---|---|---|---|
+| U4 look and shell | merge: v2n-u4-look | VERIFIED in Chromium; WebKitGTK NOT VERIFIED (`LAPTOP-CHECKS.md`) | Sky tokens, Jost bundled with its licence, four pages along the top, old routes redirect, `lucide-react` removed and banned. `contrast.test.ts` failed 3 of 20 on the old colours and passes now. Worst text pair 4.62 light, 4.56 dark; worst control edge 3.61 light, 3.58 dark. |
+| U5 text rules and learning | merge: v2n-u5-text | VERIFIED; local day on Linux only | Spoken punctuation and "scratch that" off for new installs, only clear fillers removed, dotfiles, units and acronyms kept. A correction is a suggestion until `suggestion_answer` says yes. Product review tables: 11 of 13 sentences and 12 of 14 edits failed before, 0 now (`vf-text/tests/no_harm.rs`). |
+
+Both together: `scripts/check.sh` exit 0, `scripts/agent-e2e.sh` PASS.
+
+Notes on U4 and U5:
+- Field edges, the dark selection colour and the Words and Settings light differ from the mockup, to reach the contrast bar.
+- Existing users keep their stored settings, so spoken punctuation stays on for them, and spellings learned before stay active.
+- "um" is still removed in Portuguese and German, where it is a word. The language has to be passed from `runtime.rs`.
+- Three wall-clock tests in `core.rs` flaked on a busy machine; `pasted_once` now allows 400 ms more.
+- Two e2e runs at once took the same broadway display. `vf-agent` now proves its own process owns the display.

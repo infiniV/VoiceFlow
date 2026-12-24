@@ -1,0 +1,7 @@
+https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/main/cohere-transcribe-2.0-nano-Q8_0.gguf models/cohere-transcribe-2.0-nano-Q8_0.gguf
+https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf/resolve/main/parakeet-tdt-0.6b-v3-Q8_0.gguf models/parakeet-tdt-0.6b-v3-Q8_0.gguf
+https://huggingface.co/handy-computer/parakeet-ultra-gguf/resolve/main/parakeet-ultra-Q8_0.gguf models/parakeet-ultra-Q8_0.gguf
+https://huggingface.co/handy-computer/parakeet-tdt_ctc-110m-gguf/resolve/main/parakeet-tdt_ctc-110m-Q8_0.gguf models/parakeet-tdt_ctc-110m-Q8_0.gguf
+https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf/resolve/main/cohere-transcribe-2.0-Q4_K_M.gguf models/cohere-transcribe-2.0-Q4_K_M.gguf
+https://huggingface.co/handy-computer/whisper-large-v3-turbo-gguf/resolve/main/whisper-large-v3-turbo-Q4_K_M.gguf models/whisper-large-v3-turbo-Q4_K_M.gguf
+https://huggingface.co/handy-computer/Nemotron-3-Diarization-gguf/resolve/main/Nemotron-3-Diarization-Q8_0.gguf models/Nemotron-3-Diarization-Q8_0.gguf

@@ -24,14 +24,16 @@ lands, in the right window, and none of it leaves the machine.
 | 1 | U1 dictation fix | alone |
 | 2 | U2 removals | alone: it touches every layer |
 | 3 | U3 nothing is lost · U4 look and shell · U5 text rules and learning | 3 in parallel |
-| 4 | U6 profiles and safe data · U7 delivery · U8 pill | 3 in parallel |
-| 5 | U9 microphone and sounds · U10 Dictation page · U11 Linux packages and CI | 3 in parallel |
-| 6 | U12 hotkeys without setup · U13 Settings · U14 Words and Meetings | 3 in parallel |
-| 7 | U15 one speech worker · U16 onboarding · U17 GNOME and KDE paste | 3 in parallel |
-| 8 | U18 privacy and reports · U19 repo names · U20 macOS and Windows basics | 3 in parallel |
-| 9 | U21 updater · U22 aurora | 2 in parallel |
-| 10 | U23 docs and cleanup | alone, last |
-| blocked | M1 speech models | waits for the operator to say the final models report is here |
+| 4 | U8 pill, with U22 aurora · M1 speech quality | 2 in parallel, while U3 finishes |
+| 5 | U6 profiles and safe data · U7 delivery | 2 in parallel, once U3 is merged |
+| 6 | U9 microphone and sounds · U10 Dictation page · U11 Linux packages and CI | 3 in parallel |
+| 7 | U12 hotkeys without setup · U13 Settings · U14 Words and Meetings | 3 in parallel |
+| 8 | U15 one speech worker · U16 onboarding · U17 GNOME and KDE paste | 3 in parallel |
+| 9 | U18 privacy and reports · U19 repo names · U20 macOS and Windows basics | 3 in parallel |
+| 10 | U21 updater | alone |
+| 11 | U23 docs and cleanup | alone, last |
+
+A unit starts as soon as nothing it touches is in progress; the waves are the default, not a barrier.
 
 ## Units
 
@@ -103,8 +105,7 @@ lands, in the right window, and none of it leaves the machine.
 
 ### U8. Pill
 - **User gets:** six outcomes they can tell apart without colour, and never a stale pill.
-- **Owns:** `app/src/overlay/`, `windows.rs`, overlay events. Draws the light through one component, `overlay/light.ts`, with a plain
-  level shape until U22.
+- **Owns:** `app/src/overlay/`, `windows.rs`, overlay events. Draws the light through one component, `overlay/light.ts`, on the aurora from U22.
 - **Check (devbox):** every state in greyscale is a different picture; a page loaded mid-recording shows recording; words from
   `design.md` Q5. **Laptop:** the pill on Hyprland, 5 minutes, no stutter.
 
@@ -183,7 +184,7 @@ lands, in the right window, and none of it leaves the machine.
 
 ### U22. Aurora
 - **User gets:** the ribbon. **Owns:** `app/src/lib/aurora.ts` only; the pill and pages already call it.
-- **Not approved yet.** Built last from `redo/sky/aurora.js` so a change stays in one file.
+- Approved 2026-12-24. Built from `redo/sky/aurora.js` by the U8 builder.
 - **Check (devbox):** deterministic frames; reduced motion stands still; under 5% of a core headless. **Laptop:** the operator's eye.
 
 ### U23. Docs and cleanup
@@ -191,9 +192,15 @@ lands, in the right window, and none of it leaves the machine.
 - `CONTRACTS.md` and `PLAN.md` go; a one-page `docs/architecture.md` replaces them.
 - **Check (devbox):** a linter finds every command the docs name; the steps work in a clean clone.
 
-### M1. Speech models (blocked)
-Voice gate, segment length, `clean` transcripts, truncated decodes, default model, catalog. Nothing starts until the operator says the
-final report is here. Until then U3's second decode without the voice gate covers takes the gate drops.
+### M1. Speech quality
+- **User gets:** every whisper comes back as text, and sentences don't break where they paused.
+- **Owns:** `vf-stt/` (worker, segmenting, `tc.rs`), `catalog.json`, the everyday-word gate in `vf-text`, `bench/stt`,
+  `crates/vf-bench`. Starts from `laptop/q-models`.
+- **Rules:** `redo/answers/models.md` §3. Keep Nano Q8, Auto, verbatim. The gate finds pauses and never drops a take. At 28 s without a
+  pause, cut at the quietest point. Keep the text of a decode that was cut off. A GPU memory error costs one take on the CPU.
+- **Check (devbox, CPU):** the `hush` set is run before the gate changes, and the text it produces is counted. Whispered windows: 0 empty.
+  Cut settings are picked from measured WER and false sentence ends (near 10 per 1,000 words). An everyday word is never learned.
+  **Laptop:** release to text on the operator's GPU.
 
 ## Not doing
 

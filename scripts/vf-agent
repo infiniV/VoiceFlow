@@ -35,6 +35,13 @@ pidof_key() { sed -n "s/^$1=//p" "$D/e2e/pids" 2>/dev/null; }
 alive() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null; }
 # ours <pid> <cmdline substring>: alive AND still the process we recorded (guards against PID reuse or a wrong $!).
 ours() { alive "$1" && tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null | grep -qF -- "$2"; }
+# owns_display <pid> <n>: that process itself listens on display n. The socket is abstract (no file to test for), and
+# another run may hold the same display, so match the listening socket's inode against the process's own descriptors.
+owns_display() {
+  local ino
+  ino=$(awk -v s="broadway$(($2 + 1)).socket" '$6 == "01" && index($8, "@") == 1 && substr($8, length($8) - length(s) + 1) == s { print $7 }' /proc/net/unix)
+  [ -n "$ino" ] && find "/proc/$1/fd" -lname "socket:\\[$ino\\]" 2>/dev/null | grep -q .
+}
 vf() { VOICEFLOW_DATA_DIR=$D "$BIN" "$@"; }
 
 guard_default_dir() {
@@ -62,12 +69,21 @@ cmd_start() {
     [ -e "$D/models/$SPEECH_FILE" ] || ln -s "$SPEECH_MODEL" "$D/models/$SPEECH_FILE"
     [ -e "$D/models/$VAD_FILE" ] || ln -s "$VAD_MODEL" "$D/models/$VAD_FILE"
   fi
-  local rt=${XDG_RUNTIME_DIR:-/tmp} n
-  for n in $(seq 40 99); do [ -e "$rt/broadway$((n + 1)).socket" ] || break; done
-  broadwayd -u "$D/e2e/broadway-http.sock" ":$n" >"$D/e2e/broadwayd.log" 2>&1 &
-  local bw=$!
-  for _ in $(seq 1 50); do [ -S "$rt/broadway$((n + 1)).socket" ] && break; sleep 0.1; done
-  alive "$bw" || die "broadwayd :$n failed ($(cat "$D/e2e/broadwayd.log"))"
+  local n bw got=
+  for n in $(seq 40 99); do
+    rm -f "$D/e2e/broadway-http.sock"
+    broadwayd -u "$D/e2e/broadway-http.sock" ":$n" >"$D/e2e/broadwayd.log" 2>&1 &
+    bw=$!
+    for _ in $(seq 1 50); do
+      owns_display "$bw" "$n" && { got=1; break; }
+      alive "$bw" || break
+      sleep 0.1
+    done
+    [ -n "$got" ] && break
+    alive "$bw" && kill "$bw"
+    grep -q "Address already in use" "$D/e2e/broadwayd.log" || break
+  done
+  [ -n "$got" ] || die "broadwayd :$n failed ($(cat "$D/e2e/broadwayd.log"))"
   echo "broadwayd=$bw" >"$D/e2e/pids"
   setsid env -u WAYLAND_DISPLAY -u DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE -u SWAYSOCK -u NIRI_SOCKET \
     -u XDG_CURRENT_DESKTOP -u DBUS_SESSION_BUS_ADDRESS XDG_SESSION_TYPE=tty \
