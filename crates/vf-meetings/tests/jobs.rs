@@ -119,7 +119,6 @@ fn next(rx: &mut mpsc::Receiver<JobUpdate>) -> JobUpdate {
     }
 }
 
-/// Collects updates for `id` until it reaches a terminal state.
 fn until_terminal(rx: &mut mpsc::Receiver<JobUpdate>, id: i64, seen: &mut Vec<JobUpdate>) -> JobUpdate {
     loop {
         let u = next(rx);

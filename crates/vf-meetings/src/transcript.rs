@@ -17,7 +17,6 @@ pub(crate) fn tag(texts: &[TimedText], speaker: Speaker) -> impl Iterator<Item =
     })
 }
 
-/// Which channels a recording with `channels` needs transcribed.
 pub fn channels_for(channels: u8) -> Vec<Channel> {
     match channels {
         2 => vec![Channel::Left, Channel::Right],
