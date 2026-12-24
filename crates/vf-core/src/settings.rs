@@ -304,7 +304,7 @@ impl Default for Stt {
 
 impl Default for Text {
     fn default() -> Self {
-        Text { fillers: true, spoken_punctuation: true, scratch_that: true, cleanup: Cleanup::default() }
+        Text { fillers: true, spoken_punctuation: false, scratch_that: false, cleanup: Cleanup::default() }
     }
 }
 
@@ -438,8 +438,8 @@ mod tests {
             },
             text: Text {
                 fillers: false,
-                spoken_punctuation: false,
-                scratch_that: false,
+                spoken_punctuation: true,
+                scratch_that: true,
                 cleanup: Cleanup {
                     enabled: true,
                     provider: Some(ProviderId("groq".into())),
@@ -521,6 +521,19 @@ mod tests {
         assert_eq!(s.ui.theme, Theme::Dark);
         assert!(s.ui.overlay);
         assert_eq!(s.stt.model.0, DEFAULT_MODEL);
+    }
+
+    #[test]
+    fn spoken_commands_are_off_unless_the_stored_document_turns_them_on() {
+        let text = |json: &str| {
+            let t = Settings::from_json(json).unwrap().text;
+            (t.fillers, t.spoken_punctuation, t.scratch_that)
+        };
+        assert_eq!(text("{}"), (true, false, false));
+        assert_eq!(
+            text(r#"{"text":{"fillers":false,"spoken_punctuation":true,"scratch_that":true}}"#),
+            (false, true, true)
+        );
     }
 
     #[test]

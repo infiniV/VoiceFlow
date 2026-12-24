@@ -44,7 +44,7 @@ pub fn app(name: &str) -> AppId {
 }
 
 pub fn text_all() -> vf_core::Text {
-    vf_core::Text::default()
+    vf_core::Text { fillers: true, spoken_punctuation: true, scratch_that: true, ..Default::default() }
 }
 
 pub fn text_none() -> vf_core::Text {

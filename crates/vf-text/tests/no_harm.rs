@@ -28,6 +28,22 @@ const SENTENCES: &[(&str, &str)] = &[
     ),
     ("Uh, I think, um, we should, you know, ship it.", "I think, we should, you know, ship it."),
     ("Add a question mark icon to the toolbar.", "Add a question mark icon to the toolbar."),
+    // Developer speech and other words the rules could take for a filler or for loose punctuation.
+    ("Make the column a period instead of a semicolon.", "Make the column a period instead of a semicolon."),
+    ("Escape the newline and the colon in the YAML key.", "Escape the newline and the colon in the YAML key."),
+    ("Edit the .env file and the .github folder.", "Edit the .env file and the .github folder."),
+    ("Port it to .NET and listen on :8080.", "Port it to .NET and listen on :8080."),
+    ("Run cd .. and then git add . again.", "Run cd .. and then git add . again."),
+    ("Mark the rule !important, then use ::before.", "Mark the rule !important, then use ::before."),
+    ("The gap is 5 um wide.", "The gap is 5 um wide."),
+    ("Train the HMM on the UM data set.", "Train the HMM on the UM data set."),
+    ("The battery holds 100 Ah.", "The battery holds 100 Ah."),
+    ("Uh oh, the build is red.", "Uh oh, the build is red."),
+    ("Um, useState is wrong here.", "useState is wrong here."),
+    ("So, uh, npm install fails, um.", "So, npm install fails."),
+    ("I think um... we should wait.", "I think we should wait."),
+    ("Umm, the er diagram is stale.", "The er diagram is stale."),
+    ("He typed \"well uh\" and left.", "He typed \"well uh\" and left."),
 ];
 
 /// (pasted, corrected to, said next). The next dictation must come out as said.
