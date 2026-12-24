@@ -84,7 +84,7 @@ function Setup({ settings, dir }: { settings: Settings_Serialize; dir: string })
           />
         )}
       </main>
-      <Light scene="onboarding" className="light fill" />
+      <Light scene="onboarding" className={`light fill ${["", "voice", ""][step]}`} />
       <DownloadBar download={download} />
     </div>
   );

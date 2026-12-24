@@ -46,7 +46,10 @@ const saved = (calls: Parameters<typeof callsOf>[0]) =>
   callsOf(calls, "setSettings").filter((c) => (c.args as { settings: { general: { onboarding_done: boolean } } }).settings.general.onboarding_done);
 
 beforeEach(() => localStorage.clear());
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 describe("setup, step 1", () => {
   it("says what it does, and starts the one download when asked", async () => {
@@ -127,6 +130,13 @@ describe("setup, step 2", () => {
     fireEvent.click(next);
     await tryIt();
     await waitFor(() => expect(callsOf(calls, "micTest").at(-1)?.args).toEqual({ on: false }));
+  });
+
+  it("does not point at a moving light when motion is off", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("reduced-motion"), addEventListener: () => {}, removeEventListener: () => {} }));
+    open(1);
+    expect(await screen.findByText("The button lights up when VoiceFlow hears you.")).toBeInTheDocument();
+    expect(screen.queryByText(/What you see below/)).not.toBeInTheDocument();
   });
 
   it("names a silent microphone, and starts over with another one", async () => {

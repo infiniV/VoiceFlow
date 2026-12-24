@@ -3,6 +3,7 @@ import { commands } from "@/lib/bindings";
 import type { DeviceKey, Settings_Deserialize, Settings_Serialize } from "@/lib/bindings";
 import { Action, Button } from "@/dashboard/components/ui";
 import { useLoad } from "@/dashboard/hooks";
+import { reducedMotion } from "@/lib/aurora";
 import { Microphone, micInUse } from "@/dashboard/routes/settings/Microphone";
 import { useMic } from "@/dashboard/routes/settings/MicTest";
 
@@ -52,7 +53,9 @@ export function Speak({ settings, save, onNext, onBack }: { settings: Settings_S
             ? `${name[0].toUpperCase()}${name.slice(1)} couldn't be opened. ${others ? "Try another one, or connect it again." : "Connect it again, then look again."}`
             : silent && !hears
               ? `Nothing yet from ${name}. ${others ? "Try another one, or check" : "Check"} that it isn't muted.`
-              : "What you see below is your voice. Louder is wider."}
+              : reducedMotion()
+                ? "The button lights up when VoiceFlow hears you."
+                : "What you see below is your voice. Louder is wider."}
       </p>
       <div className="acts">
         {none || (error && !hears) ? (

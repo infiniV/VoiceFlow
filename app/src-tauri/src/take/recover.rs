@@ -6,7 +6,7 @@ use crate::core::{Core, now_iso};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
-use vf_core::{DictationRecord, Empty, HistoryQuery, Kept, MIN_TAKE_MS, ModelStatus, Outcome, SAMPLE_RATE};
+use vf_core::{DictationRecord, Empty, HistoryQuery, Kept, MIN_TAKE_MS, ModelId, ModelStatus, Outcome, SAMPLE_RATE};
 use vf_store::NewTake;
 
 const SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
@@ -98,7 +98,7 @@ fn waits_for_model(rec: &DictationRecord) -> bool {
 /// Writes down the takes that were recorded while the speech model was still downloading, oldest first. The text goes to
 /// history, and to the box in setup if that is open. Call it when a model has arrived; without one it does nothing.
 pub async fn write_waiting(core: &Core) {
-    let ready = |id| core.model(id).is_some_and(|m| core.downloader.status(&m) == ModelStatus::Ready);
+    let ready = |id: &ModelId| core.model(id).is_some_and(|m| core.downloader.status(&m) == ModelStatus::Ready);
     if !ready(&core.settings().stt.model) {
         return;
     }
@@ -177,7 +177,6 @@ pub fn sweep(core: &Arc<Core>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vf_core::ModelId;
 
     #[test]
     fn only_a_take_with_audio_and_no_model_waits_for_one() {

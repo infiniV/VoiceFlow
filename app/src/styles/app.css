@@ -691,6 +691,10 @@
   .ob .light.fill {
     margin-bottom: 0;
   }
+  /* Step 2 is about looking at the light. Lower than 140 px it draws nothing. */
+  .ob .light.fill.voice {
+    min-height: 150px;
+  }
   /* The download, under the light and never on it. */
   .ob footer {
     display: grid;
@@ -763,6 +767,20 @@
     }
     .hero {
       font-size: 44px;
+    }
+    .ob header {
+      padding-top: var(--s4);
+    }
+    .ob main {
+      gap: var(--s4);
+      padding-block: var(--s5) var(--s4);
+    }
+    .ob main select {
+      max-width: 320px;
+      text-overflow: ellipsis;
+    }
+    .ob footer {
+      grid-template-columns: 1fr 130px;
     }
     .row {
       grid-template-columns: 44px minmax(0, 1fr);

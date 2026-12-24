@@ -250,10 +250,14 @@ pub async fn download_model(app: AppHandle, id: ModelId) -> Res<()> {
     let core = core::get(&app);
     let spec = core.model(&id).ok_or_else(|| not_found("model"))?;
     tauri::async_runtime::spawn(async move {
-        if let Err(e) = download(core.clone(), spec).await {
+        if let Err(e) = download(core.clone(), spec.clone()).await {
             log::error!("download {}: {e:#}", id.0);
-            // The voice detector comes first. When that one fails, the model the user asked for has failed too.
-            ModelEvent { id, status: ModelStatus::Failed { error: format!("{e:#}") } }.emit(&core.app).ok();
+            // The voice detector comes first. When that one fails, the model the user asked for has failed too, unless
+            // this was a second press while the first is still under way.
+            let busy = |s| matches!(core.downloader.status(s), ModelStatus::Downloading { .. });
+            if !busy(&vf_stt::catalog::vad()) && !busy(&spec) {
+                ModelEvent { id, status: ModelStatus::Failed { error: format!("{e:#}") } }.emit(&core.app).ok();
+            }
             return;
         }
         let s = core.settings();

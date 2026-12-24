@@ -2,7 +2,7 @@
 # Headless end-to-end loop for agents (no window, tray, focus change, keystroke, clipboard or sound): dictate the JFK
 # clip into the file sink, correct it and accept the suggested spelling, dictate again, drive the hotkey (tap, hold, slow
 # press), lose takes in every way (noise, cancel, missed speech, a kill) and find them in history, record a file-backed meeting (mic = silence,
-# loopback = JFK) and transcribe it.
+# loopback = JFK) and transcribe it. Last, a second instance where setup is not done and the speech model comes late.
 #
 # Env: VF_AGENT_SKIP_BUILD=1 reuse the binary; VF_AGENT_KEEP=1 keep the data dir; VF_AGENT_RESULTS results root
 # (default /tmp/vf-agent-results); plus scripts/vf-agent's (CARGO_TARGET_DIR, VF_AGENT_PROFILE, models).
@@ -36,8 +36,20 @@ call() { # call <command> [json]: prints the reply and keeps a copy in $RES
   "$A" call "$@" | tee "$RES/call-$CALLN-$1.json"
 }
 
+SETUP_DATA=""
+end_setup() { # stops the second instance and keeps its evidence
+  [ -n "$SETUP_DATA" ] || return 0
+  mkdir -p "$RES/setup"
+  cp -f "$SETUP_DATA"/e2e/{app.log,events.jsonl,delivered.txt} "$RES/setup/" 2>/dev/null
+  local out
+  if out=$("$A" stop "$SETUP_DATA" 2>&1); then pred PASS setup.teardown "$out"; else pred FAIL setup.teardown "$out"; fi
+  [ "${VF_AGENT_KEEP:-0}" = 1 ] && say "INFO kept data dir $SETUP_DATA" || rm -rf "$SETUP_DATA"
+  SETUP_DATA=""
+}
+
 finish() {
   [ -n "${LLM_PID:-}" ] && kill "$LLM_PID" 2>/dev/null
+  end_setup
   if [ -n "$VF_AGENT_DATA" ]; then
     cp -f "$VF_AGENT_DATA"/e2e/{app.log,events.jsonl,delivered.txt,instance.json} "$RES/" 2>/dev/null
     local stopped
@@ -407,3 +419,46 @@ print(round(difflib.SequenceMatcher(None, n(sys.argv[1]), n(sys.argv[2])).ratio(
 fi
 
 grep -E "ERROR|panicked" "$VF_AGENT_DATA/e2e/app.log" | head -5 | sed 's/^/INFO app.log: /' | tee -a "$SUMMARY"
+
+# Setup, step 3, on a data dir where setup is not done: the key works before the speech model is there, that take is
+# kept, and it is written down when the model arrives. Then a dictation through the key gives its text. This does not cover
+# the page (vitest and scripts/setup-shots.mjs do), a real download, a real microphone or a real paste (LAPTOP-CHECKS.md).
+MAIN_DATA=$VF_AGENT_DATA
+MODELS_FROM=$MAIN_DATA/models
+out=$(VF_AGENT_MODELS=0 "$A" start 2>&1)
+SETUP_DATA=$(echo "$out" | sed -n 's/^DATA=//p')
+if [ -z "$SETUP_DATA" ]; then
+  pred FAIL setup.launch "$out"
+else
+  VF_AGENT_DATA=$SETUP_DATA
+  SINK=$SETUP_DATA/e2e/delivered.txt
+  # set_settings and not select_model, which would download from the network.
+  s=$(call get_settings)
+  call set_settings "$(echo "$s" | jq_py "s=d['ok']; s['stt'].update(model='$MODEL_ID', compute='Cpu'); print(json.dumps({'settings': s}))")" >/dev/null
+  here=$(call list_models | jq_py 'print(*[r["status"] for r in d["ok"] if r["selected"]])')
+  [ "$(echo "$s" | jq_py 'print(d["ok"]["general"]["onboarding_done"])')" = False ] && [ "$here" = Missing ] &&
+    pred PASS setup.not_done_and_no_model || pred FAIL setup.not_done_and_no_model "model $here"
+
+  n=$(sink_size); m=$("$A" mark)
+  key true "\"audio\":\"$CLIP\""
+  "$A" wait AudioFileEnd --contains Dictation --since "$m" --timeout 20 >/dev/null || say "INFO the clip never ended"
+  key false
+  "$A" wait TakeEvent --since "$m" --timeout 30 >/dev/null || say "INFO no TakeEvent without a model"
+  row_is setup.kept_while_the_model_is_missing "$(newest)" "is not downloaded" 3300 "$n"
+
+  # The model arrives. Both files are there before the call, so nothing is fetched.
+  cp -P "$MODELS_FROM"/*.gguf "$SETUP_DATA/models/"
+  if [ "$(call list_models | jq_py 'print(*[r["status"] for r in d["ok"] if r["selected"]])')" = Ready ]; then
+    m=$("$A" mark)
+    call download_model "{\"id\":\"$MODEL_ID\"}" >/dev/null
+    "$A" wait TakeEvent --contains Retry --since "$m" --timeout 60 >/dev/null || say "INFO no TakeEvent after the model arrived"
+    late=$(newest)
+    [[ $(field "$late" pasted) == *"fellow Ameri"[ck]ans* ]] && row_is setup.written_when_the_model_arrives "$late" Retry 3300 "$n" ||
+      pred FAIL setup.written_when_the_model_arrives "$late"
+    hotkey_take setup.key_voice_text hold 0
+  else
+    pred FAIL setup.written_when_the_model_arrives "the linked model is not Ready"
+  fi
+  end_setup
+  VF_AGENT_DATA=$MAIN_DATA
+fi

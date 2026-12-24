@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Setup in a real browser, headless, on the mock backend: one picture of every state, in light, dark and at the smallest
 // window. Fails when a page scrolls sideways, throws, cuts off a button, or puts words on the bright light.
-// Usage: scripts/setup-shots.mjs <dir>    needs app/node_modules and a Chromium (VF_CHROMIUM, or one on PATH)
+// Usage: scripts/setup-shots.mjs <dir> [state, or how it starts]    needs app/node_modules and a Chromium (VF_CHROMIUM, or one on PATH)
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
@@ -48,6 +48,7 @@ const STATES = {
   "4-done-only-copied": ["desktop=copy", 2, wrote({ Copied: { reason: "no paste injector available" } })],
   "4-skipped": ["nomodel", 2, [loading(391), press("Skip")]],
 };
+const only = process.argv[3];
 const LOOKS = { light: [974, 661, "light"], dark: [974, 661, "dark"], "small-light": [713, 487, "light"], "small-dark": [713, 487, "dark"] };
 
 /** What a person could not use: sideways scrolling, a control outside the page, words over the light. */
@@ -60,6 +61,12 @@ const JUDGE = `(() => {
     if (r.width && (r.left < 0 || r.right > innerWidth + 1)) bad.push("cut off: " + what);
     if (light.height > 1 && r.bottom > light.top + 1 && r.top < light.bottom - 1) bad.push("on the light: " + what);
   }
+  // The light draws nothing in a low strip, and step 2 is about looking at it.
+  if (document.body.innerText.includes("What you see below") && document.querySelector(".ob canvas").width < 2) bad.push("no light to look at");
+  for (const acts of document.querySelectorAll(".ob main .acts")) {
+    const middles = [...acts.querySelectorAll("button, select")].map((c) => { const r = c.getBoundingClientRect(); return r.top + r.height / 2; });
+    if (Math.max(...middles) - Math.min(...middles) > 12) bad.push("a button fell to the next line");
+  }
   return bad;
 })()`;
 
@@ -67,18 +74,20 @@ const vite = await import(pathToFileURL(createRequire(join(app, "package.json"))
 process.env.VITE_MOCK = "1";
 const server = await vite.createServer({ root: app, configFile: join(app, "vite.config.ts"), logLevel: "error", server: { port: 0, strictPort: false, host: "127.0.0.1" } });
 await server.listen();
-const base = `http://127.0.0.1:${server.httpServer.address().port}/`;
+const { port } = server.httpServer.address();
 const browser = await launch();
 let failed = 0;
 try {
   const warm = await browser.page(974, 661);
-  await warm.open(`${base}?fresh&still`);
+  await warm.open(`http://127.0.0.1:${port}/?fresh&still`);
   await warm.until(`document.querySelector(".ob h1")`, 40_000);
   await warm.close();
   const shoot = async ([look, [w, h, scheme]]) => {
     const page = await browser.page(w, h);
+    const base = `http://${look}.localhost:${port}/`;
     await page.media({ "prefers-color-scheme": scheme });
     for (const [name, [query, step, acts]] of Object.entries(STATES)) {
+      if (only && !name.startsWith(only)) continue;
       await page.open(`${base}?fresh&still&${query.includes("desktop") ? "" : "desktop=ready&"}${query}&at=${name}`);
       await page.until(`location.search.endsWith("at=${name}") && document.querySelector(".ob h1")`);
       if (step) {
@@ -99,8 +108,11 @@ try {
     }
     await page.close();
   };
-  // One look after the other: they share the browser's storage.
-  for (const look of Object.entries(LOOKS)) await shoot(look);
+  // Two at a time. Each look has its own host name, so they do not share the browser's storage.
+  const looks = Object.entries(LOOKS);
+  await Promise.all([0, 1].map(async () => {
+    for (let look; (look = looks.shift()); ) await shoot(look);
+  }));
 } finally {
   await browser.close();
   await server.close();
