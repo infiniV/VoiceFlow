@@ -235,6 +235,14 @@ row_is takes.switch_off_drops_delivered_audio "$(take "$CLIP" stop)" Delivered 0
 row_is takes.switch_off_keeps_cancelled_audio "$(take "$CLIP" cancel)" Cancelled 3300
 set_history "keep_audio=True"
 
+# The audio file cannot be made: the take fails at once, says so, and the next one works.
+chmod 500 "$VF_AGENT_DATA/takes"; m=$("$A" mark)
+"$A" ptt start --audio-file "$CLIP" >/dev/null
+"$A" wait TakeEvent --contains Failed --contains notice --since "$m" --timeout 10 >/dev/null
+chmod 700 "$VF_AGENT_DATA/takes"
+row_is takes.no_audio_file_fails_at_once "$(newest)" Failed 0
+row_is takes.next_take_after_a_failure "$(take "$CLIP" stop)" Delivered 3300
+
 # The second press of take 1 is still down when its text is ready; take 2 starts with the other talk key.
 n=$(sink_size); m=$("$A" mark)
 key true "\"audio\":\"$CLIP\""; sleep 0.1; key false
@@ -265,7 +273,7 @@ m=$("$A" mark)
 lost=$(newest)
 [[ $(field "$lost" pasted) == *"fellow Ameri"[ck]ans* ]] && row_is takes.killed_after_8_s "$lost" Restart 7000 "$n" ||
   pred FAIL takes.killed_after_8_s "$lost"
-running=$(call history_list '{"query":{"search":null,"offset":0,"limit":0}}' | jq_py 'print(sum(x.get("outcome","?") is None for x in d["ok"]["items"]))')
+running=$(call history_list '{"query":{"search":null,"offset":0,"limit":0}}' | jq_py 'print(sum(x.get("outcome") is None for x in d["ok"]["items"]))')
 [ "$running" = 0 ] && pred PASS takes.every_row_has_an_outcome || pred FAIL takes.every_row_has_an_outcome "$running rows without one"
 
 leaks=$(grep -rniE "fellow|ameri[ck]ans" "$VF_AGENT_DATA/logs" "$VF_AGENT_DATA/e2e/app.log" | cut -c1-200 | head -3)

@@ -222,7 +222,8 @@ impl Actor {
             return;
         }
         let core = self.core.clone();
-        let Some(take) = self.takes.get_mut(&s) else { return };
+        // No file means the take has already failed; `JournalFailed` is in the queue.
+        let Some(take) = self.takes.get_mut(&s).filter(|t| t.wav.is_some()) else { return };
         let (tx, rx) = mpsc::channel::<PcmChunk>(2048);
         let capture = if let Some(path) = lock(&core.pending_audio).take() {
             let stop = Arc::new(AtomicBool::new(false));
@@ -250,7 +251,6 @@ impl Actor {
             }
         };
         take.capture = Some(capture);
-        // No file means the take has already failed; `JournalFailed` is in the queue.
         let Some(wav) = take.wav.take() else { return };
         let (to_stt, from_mic) = mpsc::unbounded_channel();
         take.recording = Some(record(core.clone(), s, wav, rx, to_stt));
