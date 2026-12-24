@@ -16,8 +16,9 @@ describe("FixLast", () => {
     fireEvent.keyDown(box, { key: "Enter" });
     await waitFor(() => expect(callsOf(calls, "fixLastApply")[0]?.args).toEqual({ id: 12, fin: FIXED }));
     expect((await screen.findAllByText(/“Kubernetes”/)).length).toBeGreaterThan(0);
-    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
-    await waitFor(() => expect(callsOf(calls, "dictionarySetStatus")[0]?.args).toMatchObject({ status: "Rejected" }));
+    expect(callsOf(calls, "suggestionAnswer")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "No" }));
+    await waitFor(() => expect(callsOf(calls, "suggestionAnswer")[0]?.args).toMatchObject({ yes: false }));
   });
 
   it("multi-line text needs Ctrl+Enter", async () => {

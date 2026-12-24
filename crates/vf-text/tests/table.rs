@@ -41,7 +41,7 @@ fn rows() -> Vec<Row> {
         r("filler mid sentence", "So, uh, we went home.", "So, we went home."),
         r("filler before final period", "It works, um.", "It works."),
         r("lowercase filler", "uh hello there", "hello there"),
-        r("filler-like words kept", "umbrella and hummus, er, hmmm", "umbrella and hummus, hmmm"),
+        r("filler-like words kept", "umbrella and hummus, er, erm, hmmm", "umbrella and hummus, er, hmmm"),
         off("fillers off", "Um, hello."),
         r("spoken comma", "hello comma world", "hello, world"),
         r("spoken comma replaces stt comma", "Hello, comma, world.", "Hello, world."),

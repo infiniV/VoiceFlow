@@ -77,6 +77,17 @@ pub struct ReplacementRule {
     pub last_hit_at: Option<String>,
 }
 
+/// A spelling the user has not said yes or no to: write `term` where `heard` was transcribed. It is a `Candidate`
+/// rule, so nothing uses it yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct Suggestion {
+    /// The rule's id.
+    pub id: i64,
+    pub entry: EntryId,
+    pub heard: String,
+    pub term: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub enum EditOp {
     Sub { from: String, to: String, at: u32 },

@@ -50,6 +50,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             dictionary_upsert,
             dictionary_set_status,
             dictionary_delete,
+            suggestions_list,
+            suggestion_answer,
             providers_list,
             provider_upsert,
             provider_delete,

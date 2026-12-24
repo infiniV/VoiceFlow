@@ -394,6 +394,108 @@ fn dictionary_and_rules_round_trip() {
     assert_eq!(s.dictionary().unwrap().len(), 1);
 }
 
+fn heard(s: &Store) -> Vec<(String, String, EntryStatus)> {
+    s.rules().unwrap().into_iter().map(|r| (r.pattern, r.replace, r.status)).collect()
+}
+
+#[test]
+fn saving_a_word_keeps_one_rule_per_heard_form() {
+    let s = Store::open_in_memory().unwrap();
+    let mut e = entry("Kubernetes");
+    e.status = EntryStatus::Active;
+    e.heard_as = vec!["cuber netties".into(), " Cuber Netties ".into(), "".into(), "cube ernetes".into()];
+    let mut e = s.save_entry(&e).unwrap();
+    assert_eq!(e.heard_as, ["cuber netties", "cube ernetes"]);
+    let kept = s.rules().unwrap()[1].clone();
+    s.record_rule_hits(&[kept.id], "now").unwrap();
+
+    e.heard_as = vec!["Cube Ernetes".into()];
+    e.term = "K8s".into();
+    s.save_entry(&e).unwrap();
+    let rules = s.rules().unwrap();
+    assert_eq!(heard(&s), [("Cube Ernetes".into(), "K8s".into(), EntryStatus::Active)], "the removed form is gone");
+    assert_eq!((rules[0].id, rules[0].hit_count), (kept.id, 1), "the kept form is the same rule");
+
+    e.heard_as.clear();
+    s.save_entry(&e).unwrap();
+    assert!(s.rules().unwrap().is_empty());
+}
+
+#[test]
+fn saving_a_word_leaves_open_suggestions_and_typing_one_in_accepts_it() {
+    let s = Store::open_in_memory().unwrap();
+    let mut e = entry("Kubernetes");
+    e.status = EntryStatus::Active;
+    e.heard_as.clear();
+    let mut e = s.save_entry(&e).unwrap();
+    s.upsert_rule(&ReplacementRule { status: EntryStatus::Candidate, ..rule(Some(e.id), "cooper net ease", 0) })
+        .unwrap();
+    s.save_entry(&e).unwrap();
+    assert_eq!(s.suggestions().unwrap().len(), 1);
+    e.heard_as.push("cooper net ease".into());
+    s.save_entry(&e).unwrap();
+    assert!(s.suggestions().unwrap().is_empty());
+    assert_eq!(heard(&s), [("cooper net ease".into(), "Kubernetes".into(), EntryStatus::Active)]);
+}
+
+#[test]
+fn typing_in_a_suggested_word_takes_over_its_entry() {
+    let s = Store::open_in_memory().unwrap();
+    let id = s.upsert_entry(&entry("Kubernetes")).unwrap();
+    s.upsert_rule(&ReplacementRule { status: EntryStatus::Candidate, ..rule(Some(id), "cuber netties", 0) }).unwrap();
+    let mut typed = entry("Kubernetes");
+    typed.status = EntryStatus::Active;
+    typed.source = EntrySource::Manual;
+    typed.heard_as.clear();
+    assert_eq!(s.save_entry(&typed).unwrap().id, id);
+    assert_eq!(s.dictionary().unwrap().len(), 1);
+    assert_eq!(s.suggestions().unwrap().len(), 1, "its heard form still waits for a yes");
+}
+
+#[test]
+fn a_suggestion_is_answered_once() {
+    let s = Store::open_in_memory().unwrap();
+    let id = s.upsert_entry(&entry("Kubernetes")).unwrap();
+    for heard in ["cuber netties", "cube ernetes"] {
+        s.upsert_rule(&ReplacementRule { status: EntryStatus::Candidate, ..rule(Some(id), heard, 0) }).unwrap();
+    }
+    let open = s.suggestions().unwrap();
+    assert_eq!(open.iter().map(|x| x.heard.as_str()).collect::<Vec<_>>(), ["cube ernetes", "cuber netties"]);
+    assert_eq!((open[0].entry, open[0].term.as_str()), (id, "Kubernetes"));
+    let e = s.answer_suggestion(open[0].id, false).unwrap();
+    assert_eq!((e.status, e.heard_as), (EntryStatus::Candidate, vec!["cuber netties".to_string()]));
+    assert!(s.answer_suggestion(open[0].id, true).is_err(), "already answered");
+    let e = s.answer_suggestion(open[1].id, true).unwrap();
+    assert_eq!((e.status, e.heard_as), (EntryStatus::Active, vec!["cuber netties".to_string()]));
+
+    s.set_entry_status(id, EntryStatus::Rejected).unwrap();
+    assert!(s.rules().unwrap().iter().all(|r| r.status == EntryStatus::Rejected));
+    s.set_entry_status(id, EntryStatus::Active).unwrap();
+    let active: Vec<_> = heard(&s).into_iter().filter(|r| r.2 == EntryStatus::Active).map(|r| r.0).collect();
+    assert_eq!(active, ["cuber netties"], "restoring a word does not revive a refused form");
+}
+
+/// SQLite reads the time zone from the process, so the check runs in a child 13 hours ahead of UTC.
+#[test]
+fn today_is_the_users_day_not_the_utc_day() {
+    const CHILD: &str = "VF_TEST_LOCAL_DAY";
+    if std::env::var_os(CHILD).is_none() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "today_is_the_users_day_not_the_utc_day"])
+            .env(CHILD, "1")
+            .env("TZ", "AAA-13")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+        return;
+    }
+    let s = Store::open_in_memory().unwrap();
+    s.insert_dictation(&dictation("2026-12-24T10:59:00.000Z", "late last night"), None).unwrap();
+    s.insert_dictation(&dictation("2026-12-24T11:01:00.000Z", "just past midnight today"), None).unwrap();
+    s.insert_dictation(&dictation("2026-12-25T01:00:00.000Z", "same day"), None).unwrap();
+    assert_eq!(s.words_on_local_day("2026-12-24T23:30:00.000Z").unwrap(), 6);
+}
+
 #[test]
 fn corrections_round_trip_newest_first() {
     let s = Store::open_in_memory().unwrap();

@@ -1,4 +1,5 @@
-const FILLERS: &[&str] = &["um", "umm", "uh", "uhh", "uhm", "erm", "er", "ah", "hmm", "hm", "mm"];
+/// Sounds that are never a word. "er", "ah", "mm" and "hm" are left out: ER, Ah and mm mean something.
+const FILLERS: &[&str] = &["um", "umm", "uh", "uhh", "uhm", "erm", "hmm"];
 const STT_PUNCT: &[char] = &[',', '.', ';', ':', '?', '!'];
 
 enum Spoken {
@@ -80,19 +81,19 @@ pub fn apply(text: &str, cfg: &vf_core::Text) -> String {
             continue;
         }
 
-        if !out.is_empty() {
-            let leading = lead.len() - lead.trim_start_matches(STT_PUNCT).len();
-            if leading > 0 {
-                out.push(Tok::Punct(lead[..leading].to_string()));
-            }
+        // Only a comma can stand loose. A leading dot, colon or "!" belongs to its word: .env, :8080, !important.
+        let bare = lead.trim_start_matches(',');
+        if !out.is_empty() && bare.len() < lead.len() {
+            out.push(Tok::Punct(lead[..lead.len() - bare.len()].to_string()));
         }
-        let lead = lead.trim_start_matches(STT_PUNCT);
+        let lead = bare;
 
-        if cfg.fillers && lead.is_empty() && FILLERS.contains(&lower.as_str()) {
+        if cfg.fillers && lead.is_empty() && is_filler(&items, i, &out) {
             if at_sentence_start(&out) && core.chars().next().is_some_and(char::is_uppercase) {
                 cap_next = true;
             }
-            if let Some(end) = trail.chars().find(|c| matches!(c, '.' | '?' | '!')) {
+            let trails_off = trail.contains("..");
+            if let Some(end) = trail.chars().find(|c| !trails_off && matches!(c, '.' | '?' | '!')) {
                 strip_trailing_punct(&mut out);
                 if !out.is_empty() {
                     out.push(Tok::Punct(end.to_string()));
@@ -150,6 +151,17 @@ fn items(text: &str) -> Vec<Item<'_>> {
         rest = &rest[end..];
     }
     items
+}
+
+/// All capitals is an acronym (UM, HMM), a number before it makes it a unit ("5 um"), and "uh oh" is a phrase.
+fn is_filler(items: &[Item], i: usize, out: &[Tok]) -> bool {
+    let Some(Item::Chunk { core, trail, lower, .. }) = items.get(i) else { return false };
+    let acronym = core.chars().all(char::is_uppercase);
+    let unit = matches!(out.last(), Some(Tok::Word(w)) if w.ends_with(|c: char| c.is_ascii_digit()));
+    let phrase = lower == "uh" && trail.is_empty() && matches!(chunk_lower(items, i + 1), Some("oh" | "huh"));
+    FILLERS.contains(&lower.as_str())
+        && trail.chars().all(|c| c == '…' || STT_PUNCT.contains(&c))
+        && !(acronym || unit || phrase)
 }
 
 fn chunk_lower<'a>(items: &'a [Item], i: usize) -> Option<&'a str> {
@@ -215,7 +227,11 @@ fn strip_trailing_punct(out: &mut Vec<Tok>) {
     }
 }
 
+/// Leaves names from code alone: iOS, useState, src/main.rs.
 fn capitalize(word: &str) -> String {
+    if !word.chars().all(|c| c.is_lowercase() || matches!(c, '\'' | '’' | '-')) {
+        return word.to_string();
+    }
     let mut chars = word.chars();
     match chars.next() {
         Some(c) => c.to_uppercase().chain(chars).collect(),

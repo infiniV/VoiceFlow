@@ -1,37 +1,54 @@
 import { useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { Plus, Search, Trash2, Undo2 } from "lucide-react";
-import { commands } from "@/lib/bindings";
-import type { DictionaryEntry_Serialize, EntryKind, EntryStatus } from "@/lib/bindings";
+import { commands, events } from "@/lib/bindings";
+import type { DictionaryEntry_Serialize, EntryKind, EntryStatus, Suggestion } from "@/lib/bindings";
 import { errorMessage } from "@/lib/platform";
 import { plural } from "@/lib/format";
 import { Badge, Button, Empty, IconButton, Input, PageHeader, Panel, Select, Switch, Tabs, useToast } from "@/dashboard/components/ui";
-import { useLoad } from "@/dashboard/hooks";
+import { useEvent, useLoad } from "@/dashboard/hooks";
 
-type Tab = "active" | "candidates" | "learned" | "rejected";
+type Tab = "active" | "suggested" | "learned" | "rejected";
 
-const isLearned = (e: DictionaryEntry_Serialize) => (e.source === "HistoryEdit" || e.source === "FixLast") && e.status !== "Rejected";
+const isLearned = (e: DictionaryEntry_Serialize) => (e.source === "HistoryEdit" || e.source === "FixLast") && e.status === "Active";
 
-const filters: Record<Tab, (e: DictionaryEntry_Serialize) => boolean> = {
+const filters: Record<Exclude<Tab, "suggested">, (e: DictionaryEntry_Serialize) => boolean> = {
   active: (e) => e.status === "Active",
-  candidates: (e) => e.status === "Candidate",
   learned: isLearned,
   rejected: (e) => e.status === "Rejected",
 };
 
 const empties: Record<Tab, { title: string; body: string }> = {
   active: { title: "No active entries", body: "Add a word below, or fix a dictation on Home and VoiceFlow will learn it." },
-  candidates: { title: "No candidates", body: "Corrections that are seen once wait here until they repeat or you promote them." },
-  learned: { title: "Nothing auto-learned yet", body: "Edit a dictation on Home. What you fix shows up here, and you can undo it." },
+  suggested: { title: "No suggestions", body: "Fix a word in a dictation and VoiceFlow asks here whether to always write it that way." },
+  learned: { title: "Nothing learned yet", body: "Suggestions you say yes to show up here, and you can undo them." },
   rejected: { title: "Nothing rejected", body: "Entries you reject or undo land here so they are not learned again." },
 };
 
 export function DictionaryPage() {
   const toast = useToast();
-  const { data, error, setData } = useLoad(() => commands.dictionaryList());
+  const { data, error, setData, reload } = useLoad(() => commands.dictionaryList());
+  const suggested = useLoad(() => commands.suggestionsList());
   const [tab, setTab] = useState<Tab>("active");
   const [query, setQuery] = useState("");
   const entries = useMemo(() => data ?? [], [data]);
+
+  const reloadAll = () => {
+    void reload();
+    void suggested.reload();
+  };
+  // A yes can also come from the toast after a correction, while this page is open.
+  useEvent(events.learnedEvent, reloadAll);
+
+  const answer = async (s: Suggestion, yes: boolean) => {
+    try {
+      await commands.suggestionAnswer(s.id, yes);
+      reloadAll();
+      toast.push(yes ? `From now on “${s.heard}” becomes “${s.term}”.` : `“${s.heard}” stays as it is.`);
+    } catch (e) {
+      toast.push(errorMessage(e), { tone: "error" });
+    }
+  };
 
   const replace = (next: DictionaryEntry_Serialize) => setData((list) => (list ?? []).map((e) => (e.id === next.id ? next : e)));
 
@@ -66,14 +83,14 @@ export function DictionaryPage() {
   };
 
   const q = query.trim().toLowerCase();
-  const visible = entries
-    .filter(filters[tab])
+  const asks = (suggested.data ?? []).filter((s) => !q || s.term.toLowerCase().includes(q) || s.heard.toLowerCase().includes(q));
+  const visible = (tab === "suggested" ? [] : entries.filter(filters[tab]))
     .filter((e) => !q || e.term.toLowerCase().includes(q) || e.heard_as.some((h) => h.toLowerCase().includes(q)));
 
   const tabs = [
     { id: "active" as const, label: "Active", count: entries.filter(filters.active).length },
-    { id: "candidates" as const, label: "Candidates", count: entries.filter(filters.candidates).length },
-    { id: "learned" as const, label: "Auto-learned", count: entries.filter(filters.learned).length },
+    { id: "suggested" as const, label: "Suggested", count: suggested.data?.length ?? 0 },
+    { id: "learned" as const, label: "Learned", count: entries.filter(filters.learned).length },
     { id: "rejected" as const, label: "Rejected", count: entries.filter(filters.rejected).length },
   ];
 
@@ -91,8 +108,24 @@ export function DictionaryPage() {
           <Input aria-label="Search dictionary" placeholder="Search terms" value={query} onChange={(e) => setQuery(e.target.value)} className="w-60 pl-8" />
         </label>
       </div>
-      {error && <p className="mb-4 text-sm text-danger">{error}</p>}
-      {data && visible.length === 0 ? (
+      {(error ?? suggested.error) && <p className="mb-4 text-sm text-danger">{error ?? suggested.error}</p>}
+      {tab === "suggested" && asks.length > 0 ? (
+        <Panel className="divide-y divide-line">
+          {asks.map((s) => (
+            <div key={s.id} className="flex flex-wrap items-center gap-4 px-5 py-4">
+              <p className="min-w-0 flex-1">
+                Always write <span className="font-medium">“{s.term}”</span> for “{s.heard}”?
+              </p>
+              <Button size="sm" aria-label={`Yes, always write ${s.term} for ${s.heard}`} onClick={() => void answer(s, true)}>
+                Yes
+              </Button>
+              <Button size="sm" variant="ghost" aria-label={`No, keep ${s.heard}`} onClick={() => void answer(s, false)}>
+                No
+              </Button>
+            </div>
+          ))}
+        </Panel>
+      ) : data && visible.length === 0 ? (
         <Empty title={q ? "No matches" : empties[tab].title}>{q ? `Nothing matches “${query}”.` : empties[tab].body}</Empty>
       ) : (
         <Panel className="divide-y divide-line">
@@ -117,16 +150,6 @@ export function DictionaryPage() {
               </div>
               <span className="w-16 text-right text-xs text-muted tabular-nums">{plural(e.hits, "hit")}</span>
               <div className="flex items-center gap-2">
-                {tab === "candidates" && (
-                  <>
-                    <Button size="sm" onClick={() => setStatus(e, "Active", `Promoted “${e.term}”`)}>
-                      Promote
-                    </Button>
-                    <Button size="sm" variant="ghost" onClick={() => setStatus(e, "Rejected", `Rejected “${e.term}”`)}>
-                      Reject
-                    </Button>
-                  </>
-                )}
                 {tab === "learned" && (
                   <Button size="sm" variant="outline" onClick={() => setStatus(e, "Rejected", `Unlearned “${e.term}”`)}>
                     <Undo2 size={13} />

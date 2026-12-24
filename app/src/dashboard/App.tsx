@@ -1,12 +1,12 @@
 import { useEffect, useRef } from "react";
 import { HashRouter, NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router";
 import { AudioLines, BookA, Boxes, Home, Settings as SettingsIcon, Stethoscope } from "lucide-react";
-import { commands, events } from "@/lib/bindings";
+import { commands } from "@/lib/bindings";
 import type { ModelRow_Serialize } from "@/lib/bindings";
 import { chordLabel } from "@/lib/format";
-import { Logo, ToastProvider, useToast } from "@/dashboard/components/ui";
+import { Logo, ToastProvider } from "@/dashboard/components/ui";
 import { SettingsProvider, useSettings } from "@/dashboard/settings";
-import { useEvent, useLoad } from "@/dashboard/hooks";
+import { useLoad } from "@/dashboard/hooks";
 import { HomePage } from "@/dashboard/routes/Home";
 import { DictionaryPage } from "@/dashboard/routes/Dictionary";
 import { MeetingsListPage } from "@/dashboard/routes/meetings/MeetingsList";
@@ -17,7 +17,6 @@ import { SettingsPage } from "@/dashboard/routes/Settings";
 import { SystemPage } from "@/dashboard/routes/System";
 import { OnboardingPage } from "@/dashboard/routes/Onboarding";
 import { FixLastPage } from "@/dashboard/routes/FixLast";
-import { LearnedToast } from "@/dashboard/components/LearnedToast";
 
 const nav = [
   { to: "/", label: "Home", icon: Home, end: true },
@@ -37,12 +36,10 @@ function needsModel(rows: ModelRow_Serialize[], selected: string): boolean {
 
 function Shell() {
   const { settings } = useSettings();
-  const toast = useToast();
   const navigate = useNavigate();
   const location = useLocation();
   const models = useLoad(() => commands.listModels());
   const modelChecked = useRef(false);
-  useEvent(events.learnedEvent, (entry) => toast.push(<LearnedToast entries={[entry]} />));
   useEffect(() => {
     if (!settings) return;
     if (!settings.general.onboarding_done) {

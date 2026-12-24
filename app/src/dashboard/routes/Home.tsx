@@ -99,21 +99,7 @@ export function HomePage() {
       setEditing(null);
       void metrics.reload();
       if (learned.length) {
-        toast.push(<LearnedToast entries={learned} />, {
-          ms: 9000,
-          action: {
-            label: "Undo",
-            run: () => {
-              void Promise.all(learned.map((e) => commands.dictionarySetStatus(e.id, "Rejected"))).then(
-                () => {
-                  toast.push("Forgot it. VoiceFlow won't learn that again.");
-                  void metrics.reload();
-                },
-                (e) => toast.push(errorMessage(e), { tone: "error" }),
-              );
-            },
-          },
-        });
+        toast.push(<LearnedToast suggestions={learned} onAnswered={() => void metrics.reload()} />, { ms: 12000 });
       } else {
         toast.push("Saved. Nothing new to learn from that edit.");
       }

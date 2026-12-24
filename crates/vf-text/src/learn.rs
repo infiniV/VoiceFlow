@@ -108,34 +108,33 @@ fn core(s: &str) -> &str {
 /// What one correction changes in the dictionary. Entries and rules with id 0 are new.
 ///
 /// A new rule's `entry` is `Some(EntryId(0))` when it belongs to a new entry: the one in `entries` whose `term`
-/// equals the rule's `replace`. Insert entries first, then rules with that id filled in.
+/// equals the rule's `replace`. `Store::save_learned` fills the ids in.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Learned {
     pub entries: Vec<DictionaryEntry>,
     pub rules: Vec<ReplacementRule>,
-    /// Entries that became `Active` with this correction.
-    pub promoted: Vec<DictionaryEntry>,
+    /// The (heard, fixed) pairs to ask the user about: new ones, and ones still waiting for an answer.
+    pub asked: Vec<(String, String)>,
 }
 
-/// Promotion per CONTRACTS §3.8: a (heard, fixed) pair becomes `Active` after 2 occurrences, or 1 when
-/// `confirmed`.
+/// Turns the word swaps in one correction into suggestions. Nothing here ever makes a rule active: only the user's
+/// yes does (`Store::answer_suggestion`), however often the same fix is made.
 ///
 /// Each learnable `Sub` (at most 4 words each side, at least 3 letters, sounds alike, not a sentence-case or
-/// punctuation-only change) upserts an entry for the fixed term and a `WordCi` rule heard → fixed with phase `Both`,
-/// so it runs after STT and again after the LLM. The second occurrence of a pair is an existing non-rejected rule.
-/// History edits and fix-last are explicit corrections: pass `confirmed = true` for them so one edit activates the
-/// rule on the next dictation. Rejected rules and entries are never revived. Editing a learned spelling back
-/// (fixed → heard) rejects that rule. Activating heard → fixed rejects other rules for the same heard form.
+/// punctuation-only change) adds a `Candidate` rule heard → fixed with phase `Both`, so once accepted it runs after
+/// STT and again after the LLM. A term that is not in the dictionary yet gets a `Candidate` entry. On an `Active`
+/// entry the heard form stays out of `heard_as` until the user accepts it. A refused pair is never asked about
+/// again. Editing a learned spelling back (fixed → heard) rejects that rule.
 pub fn observe(
     ops: &[EditOp],
     dictionary: &[DictionaryEntry],
     rules: &[ReplacementRule],
     via: EntrySource,
-    confirmed: bool,
     now: &str,
 ) -> Learned {
     let mut st = State { dictionary, rules, entries: Vec::new(), touched_rules: Vec::new() };
     let mut seen: HashSet<(String, String)> = HashSet::new();
+    let mut asked = Vec::new();
     for op in ops {
         let EditOp::Sub { from, to, .. } = op else { continue };
         let (from, to) = (core(from), core(to));
@@ -146,105 +145,86 @@ pub fn observe(
             continue;
         }
 
-        let rule = st.rule(|r| r.replace == to && r.pattern.to_lowercase() == from.to_lowercase());
-        if rule.is_some_and(|r| st.touched_rules[r].status == EntryStatus::Rejected) {
+        let rule = st
+            .rule(|r| r.replace == to && r.pattern.to_lowercase() == from.to_lowercase())
+            .map(|r| (st.touched_rules[r].status, st.touched_rules[r].pattern.clone()));
+        if matches!(rule, Some((EntryStatus::Rejected, _))) {
             continue;
         }
-        let entry = st.entry(|e| e.term == to && e.kind != EntryKind::Snippet);
-        if entry.is_some_and(|e| st.entries[e].0.status == EntryStatus::Rejected) {
-            continue;
-        }
-        let activate = confirmed || rule.is_some();
 
-        let e = entry.unwrap_or_else(|| {
-            st.entries.push((
-                DictionaryEntry {
-                    id: EntryId(0),
-                    term: to.to_string(),
-                    heard_as: Vec::new(),
-                    kind: EntryKind::Replacement,
-                    expansion: None,
-                    apps: Vec::new(),
-                    source: via,
-                    status: EntryStatus::Candidate,
-                    stt_bias: true,
-                    case_sensitive: false,
-                    hits: 0,
-                    misses: 0,
-                    created_at: now.to_string(),
-                    last_used_at: None,
-                },
-                None,
-            ));
+        let e = st.entry(|e| e.term == to && e.kind != EntryKind::Snippet).unwrap_or_else(|| {
+            st.entries.push(DictionaryEntry {
+                id: EntryId(0),
+                term: to.to_string(),
+                heard_as: Vec::new(),
+                kind: EntryKind::Replacement,
+                expansion: None,
+                apps: Vec::new(),
+                source: via,
+                status: EntryStatus::Candidate,
+                stt_bias: true,
+                case_sensitive: false,
+                hits: 0,
+                misses: 0,
+                created_at: now.to_string(),
+                last_used_at: None,
+            });
             st.entries.len() - 1
         });
-        let entry_id = st.entries[e].0.id;
-        {
-            let entry = &mut st.entries[e].0;
-            if !entry.heard_as.iter().any(|h| h.to_lowercase() == from.to_lowercase()) {
-                entry.heard_as.push(from.to_string());
-            }
-            entry.misses += 1;
-            entry.last_used_at = Some(now.to_string());
-            if activate {
-                entry.status = EntryStatus::Active;
-            }
-        }
+        let entry = &mut st.entries[e];
+        entry.misses += 1;
+        entry.last_used_at = Some(now.to_string());
 
-        let r = rule.unwrap_or_else(|| {
-            st.touched_rules.push(ReplacementRule {
-                id: 0,
-                entry: Some(entry_id),
-                pattern: from.to_string(),
-                mode: MatchMode::WordCi,
-                replace: to.to_string(),
-                apps: Vec::new(),
-                priority: 0,
-                phase: RulePhase::Both,
-                status: EntryStatus::Candidate,
-                hit_count: 0,
-                last_hit_at: None,
-            });
-            st.touched_rules.len() - 1
-        });
-        if activate {
-            st.touched_rules[r].status = EntryStatus::Active;
-            let lower = from.to_lowercase();
-            st.each_rule(|rule| {
-                rule.pattern.to_lowercase() == lower && rule.replace != to && rule.status != EntryStatus::Rejected
-            })
-            .into_iter()
-            .for_each(|i| st.touched_rules[i].status = EntryStatus::Rejected);
+        match rule {
+            Some((EntryStatus::Candidate, pattern)) => asked.push((pattern, to.to_string())),
+            Some(_) => {}
+            None => {
+                if entry.status == EntryStatus::Rejected {
+                    entry.status = EntryStatus::Candidate;
+                    entry.heard_as.clear();
+                }
+                if entry.status == EntryStatus::Candidate {
+                    entry.heard_as.push(from.to_string());
+                }
+                let entry = Some(entry.id);
+                st.touched_rules.push(ReplacementRule {
+                    id: 0,
+                    entry,
+                    pattern: from.to_string(),
+                    mode: MatchMode::WordCi,
+                    replace: to.to_string(),
+                    apps: Vec::new(),
+                    priority: 0,
+                    phase: RulePhase::Both,
+                    status: EntryStatus::Candidate,
+                    hit_count: 0,
+                    last_hit_at: None,
+                });
+                asked.push((from.to_string(), to.to_string()));
+            }
         }
     }
 
-    let promoted = st
-        .entries
-        .iter()
-        .filter(|(e, before)| e.status == EntryStatus::Active && *before != Some(EntryStatus::Active))
-        .map(|(e, _)| e.clone())
-        .collect();
-    let entries =
-        st.entries.into_iter().map(|(e, _)| e).filter(|e| e.id.0 == 0 || !dictionary.iter().any(|d| d == e)).collect();
-    let rules = st.touched_rules.into_iter().filter(|r| r.id == 0 || !rules.iter().any(|o| o == r)).collect();
-    Learned { entries, rules, promoted }
+    let entries = st.entries.into_iter().filter(|e| e.id.0 == 0 || !dictionary.contains(e)).collect();
+    let rules = st.touched_rules.into_iter().filter(|r| r.id == 0 || !rules.contains(r)).collect();
+    Learned { entries, rules, asked }
 }
 
-/// Working copies of the entries and rules one `observe` call touches. Each entry keeps its status before the call.
+/// Working copies of the entries and rules one `observe` call touches.
 struct State<'a> {
     dictionary: &'a [DictionaryEntry],
     rules: &'a [ReplacementRule],
-    entries: Vec<(DictionaryEntry, Option<EntryStatus>)>,
+    entries: Vec<DictionaryEntry>,
     touched_rules: Vec<ReplacementRule>,
 }
 
 impl State<'_> {
     fn entry(&mut self, pred: impl Fn(&DictionaryEntry) -> bool) -> Option<usize> {
-        if let Some(i) = self.entries.iter().position(|(e, _)| pred(e)) {
+        if let Some(i) = self.entries.iter().position(&pred) {
             return Some(i);
         }
         let e = self.dictionary.iter().find(|e| pred(e))?;
-        self.entries.push((e.clone(), Some(e.status)));
+        self.entries.push(e.clone());
         Some(self.entries.len() - 1)
     }
 
@@ -266,12 +246,12 @@ impl State<'_> {
         out
     }
 
-    /// The user edited a learned spelling back: reject the rule heard → fixed, and its learned entry when no other
-    /// active rule produces that term.
+    /// The user edited a learned spelling back: reject the rule heard → fixed and take the heard form off its entry.
+    /// A learned entry with nothing left to replace is rejected too.
     fn revert(&mut self, from: &str, to: &str) -> bool {
-        let lower = to.to_lowercase();
+        let heard = to.to_lowercase();
         let hits = self
-            .each_rule(|r| r.replace == from && r.pattern.to_lowercase() == lower && r.status != EntryStatus::Rejected);
+            .each_rule(|r| r.replace == from && r.pattern.to_lowercase() == heard && r.status != EntryStatus::Rejected);
         if hits.is_empty() {
             return false;
         }
@@ -279,10 +259,22 @@ impl State<'_> {
             self.touched_rules[i].status = EntryStatus::Rejected;
         }
         let untouched = self.rules.iter().filter(|r| !self.touched_rules.iter().any(|t| t.id == r.id));
-        let still_active =
-            self.touched_rules.iter().chain(untouched).any(|r| r.replace == from && r.status == EntryStatus::Active);
-        if !still_active && let Some(e) = self.entry(|e| e.term == from && e.source != EntrySource::Manual) {
-            self.entries[e].0.status = EntryStatus::Rejected;
+        let left: Vec<(EntryStatus, String)> = self
+            .touched_rules
+            .iter()
+            .chain(untouched)
+            .filter(|r| r.replace == from && r.status != EntryStatus::Rejected)
+            .map(|r| (r.status, r.pattern.clone()))
+            .collect();
+        let Some(e) = self.entry(|e| e.term == from && e.kind != EntryKind::Snippet) else { return true };
+        let entry = &mut self.entries[e];
+        if entry.source == EntrySource::Manual || left.iter().any(|(s, _)| *s == EntryStatus::Active) {
+            entry.heard_as.retain(|h| h.to_lowercase() != heard);
+        } else if left.is_empty() {
+            entry.status = EntryStatus::Rejected;
+        } else {
+            entry.status = EntryStatus::Candidate;
+            entry.heard_as = left.into_iter().map(|(_, p)| p).collect();
         }
         true
     }

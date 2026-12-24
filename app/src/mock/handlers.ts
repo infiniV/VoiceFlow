@@ -6,6 +6,7 @@ import type {
   ModelRow_Serialize,
   Recording_Serialize,
   Settings_Serialize,
+  Suggestion,
 } from "@/lib/bindings";
 import {
   capabilitiesFixture,
@@ -20,13 +21,10 @@ import {
   segmentsFixture,
   settingsFixture,
   statsFixture,
+  suggestionsFixture,
 } from "@/mock/fixtures";
 
-function similar(a: string, b: string): boolean {
-  return a.toLowerCase().replace(/[^a-z]/g, "") === b.toLowerCase().replace(/[^a-z]/g, "");
-}
-
-export function learnFromEdit(before: string, after: string, nextId: () => number): DictionaryEntry_Serialize[] {
+export function learnFromEdit(before: string, after: string, nextId: () => number): Suggestion[] {
   const a = before.split(/\s+/);
   const b = after.split(/\s+/);
   let i = 0;
@@ -36,24 +34,7 @@ export function learnFromEdit(before: string, after: string, nextId: () => numbe
   const heard = a.slice(i, a.length - j).join(" ").replace(/[.,!?]$/, "");
   const term = b.slice(i, b.length - j).join(" ").replace(/[.,!?]$/, "");
   if (!heard || !term || heard === term || term.split(" ").length > 3) return [];
-  return [
-    {
-      id: nextId(),
-      term,
-      heard_as: [heard],
-      kind: "Replacement",
-      expansion: null,
-      apps: [],
-      source: "HistoryEdit",
-      status: similar(heard, term) ? "Active" : "Candidate",
-      stt_bias: true,
-      case_sensitive: false,
-      hits: 1,
-      misses: 0,
-      created_at: new Date().toISOString(),
-      last_used_at: null,
-    },
-  ];
+  return [{ id: nextId(), entry: nextId(), heard, term }];
 }
 
 export type MockOptions = { live?: boolean; onboarded?: boolean; modelReady?: boolean };
@@ -64,6 +45,7 @@ export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandH
   if (opts.onboarded === false) settings.general.onboarding_done = false;
   let history = historyFixture();
   let dictionary = dictionaryFixture();
+  let suggestions = suggestionsFixture();
   let models: ModelRow_Serialize[] = modelsFixture();
   if (opts.modelReady === false) models = models.map((m) => (m.spec.id === settings.stt.model ? { ...m, status: "Missing" } : m));
   let providers = providersFixture();
@@ -187,7 +169,7 @@ export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandH
       if (!rec) throw { code: "not_found", message: "No such dictation" };
       history = history.map((h) => (h.id === id ? { ...h, fin } : h));
       const learned = learnFromEdit(rec.fin ?? rec.pasted, fin, nextId);
-      dictionary = [...dictionary, ...learned];
+      suggestions = [...learned, ...suggestions];
       return learned;
     },
     historyDelete: ({ id }) => {
@@ -195,7 +177,7 @@ export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandH
       return null;
     },
     stats: () => statsFixture(history),
-    learningMetrics: () => ({ ...metricsFixture(history), candidates: dictionary.filter((d) => d.status === "Candidate").length, active_rules: dictionary.filter((d) => d.status === "Active").length }),
+    learningMetrics: () => ({ ...metricsFixture(history), candidates: suggestions.length, active_rules: dictionary.filter((d) => d.status === "Active").length }),
     dictionaryList: () => dictionary,
     dictionaryUpsert: ({ entry }) => {
       const saved: DictionaryEntry_Serialize = {
@@ -214,6 +196,30 @@ export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandH
     dictionaryDelete: ({ id }) => {
       dictionary = dictionary.filter((d) => d.id !== id);
       return null;
+    },
+    suggestionsList: () => suggestions,
+    suggestionAnswer: ({ id, yes }) => {
+      const s = suggestions.find((x) => x.id === id);
+      if (!s) throw { code: "internal", message: "This suggestion was already answered" };
+      suggestions = suggestions.filter((x) => x.id !== id);
+      const word: DictionaryEntry_Serialize = {
+        id: s.entry,
+        term: s.term,
+        heard_as: [s.heard],
+        kind: "Replacement",
+        expansion: null,
+        apps: [],
+        source: "HistoryEdit",
+        status: yes ? "Active" : "Rejected",
+        stt_bias: true,
+        case_sensitive: false,
+        hits: 0,
+        misses: 1,
+        created_at: new Date().toISOString(),
+        last_used_at: null,
+      };
+      dictionary = [...dictionary.filter((d) => d.id !== word.id), word];
+      return word;
     },
     providersList: () => providers,
     providerUpsert: ({ provider, apiKey }) => {
@@ -338,8 +344,8 @@ export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandH
       const rec = history.find((h) => h.id === id);
       if (!rec) throw { code: "not_found", message: "No such dictation" };
       history = history.map((h) => (h.id === id ? { ...h, fin } : h));
-      const learned = learnFromEdit(rec.fin ?? rec.pasted, fin, nextId).map((e) => ({ ...e, source: "FixLast" as const }));
-      dictionary = [...dictionary, ...learned];
+      const learned = learnFromEdit(rec.fin ?? rec.pasted, fin, nextId);
+      suggestions = [...learned, ...suggestions];
       return learned;
     },
     historySetSaved: ({ id, saved }) => {

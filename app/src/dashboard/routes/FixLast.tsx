@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { commands } from "@/lib/bindings";
-import type { DictionaryEntry } from "@/lib/bindings";
 import { errorMessage } from "@/lib/platform";
 import { Button, Empty, useToast } from "@/dashboard/components/ui";
 import { LearnedToast } from "@/dashboard/components/LearnedToast";
@@ -17,7 +16,7 @@ export function FixLastPage() {
   const rec = last.data?.items[0];
   const [text, setText] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [learned, setLearned] = useState<DictionaryEntry[] | null>(null);
+  const [saved, setSaved] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const original = rec ? (rec.fin ?? rec.pasted) : "";
@@ -53,20 +52,9 @@ export function FixLastPage() {
     setSaving(true);
     try {
       const got = await commands.fixLastApply(rec.id, value);
-      setLearned(got);
+      setSaved(true);
       if (got.length) {
-        toast.push(<LearnedToast entries={got} />, {
-          ms: 9000,
-          action: {
-            label: "Undo",
-            run: () => {
-              void Promise.all(got.map((e) => commands.dictionarySetStatus(e.id, "Rejected"))).then(
-                () => toast.push("Forgot it. VoiceFlow won't learn that again."),
-                (e) => toast.push(errorMessage(e), { tone: "error" }),
-              );
-            },
-          },
-        });
+        toast.push(<LearnedToast suggestions={got} />, { ms: 12000 });
       } else {
         toast.push("Copied. Nothing new to learn from that fix.");
       }
@@ -101,16 +89,15 @@ export function FixLastPage() {
             aria-label="Fix last dictation"
             className="min-h-32 w-full resize-y rounded-lg border border-line bg-surface px-4 py-3 text-base leading-relaxed outline-none focus:border-accent"
             value={value}
-            disabled={saving || learned !== null}
+            disabled={saving || saved}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={onKeyDown}
           />
-          {learned && learned.length > 0 && <LearnedToast entries={learned} />}
           <div className="flex items-center justify-between gap-3">
             <p className="font-mono text-[11px] text-muted">Enter to save · Ctrl+Enter for multi-line · Esc to close</p>
             <div className="flex gap-2">
               <Button onClick={close}>Close</Button>
-              <Button variant="primary" disabled={saving || learned !== null} onClick={() => void save()}>
+              <Button variant="primary" disabled={saving || saved} onClick={() => void save()}>
                 Save and copy
               </Button>
             </div>

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Headless end-to-end loop for agents (no window, tray, focus change, keystroke, clipboard or sound): dictate the JFK
-# clip into the file sink, learn from a history edit, dictate again, drive the hotkey (tap, hold, slow press), record a file-backed meeting (mic = silence,
+# clip into the file sink, correct it and accept the suggested spelling, dictate again, drive the hotkey (tap, hold, slow press), record a file-backed meeting (mic = silence,
 # loopback = JFK) and transcribe it.
 #
 # Env: VF_AGENT_SKIP_BUILD=1 reuse the binary; VF_AGENT_KEEP=1 keep the data dir; VF_AGENT_RESULTS results root
@@ -111,10 +111,15 @@ print("OK" if ok else "BAD", len(it), " ".join(f"{k}={x.get(k)}" for k in keys),
 edit=$(echo "$hist" | jq_py '
 x=[x for x in d["ok"]["items"] if x["stt_model"]=="'$MODEL_ID'"][0]; print(json.dumps({"id": x["id"], "fin": x["pasted"].replace("Americans","Amerikans")}))' 2>/dev/null)
 [ -n "$edit" ] || edit='{}'
-learned=$(call history_edit "$edit")
-echo "$learned" | grep -q 'Amerikans' &&
-  pred PASS step3.history_edit_learned "$(echo "$learned" | jq_py 'print([(e["heard_as"], e["term"], e["status"]) for e in d.get("ok",[])])')" ||
-  pred FAIL step3.history_edit_learned "$learned"
+# A correction only suggests: no rule may be active until the suggestion gets a yes.
+asked=$(call history_edit "$edit")
+active=$(call learning_metrics | jq_py 'print(d["ok"]["active_rules"], d["ok"]["candidates"])')
+sid=$(echo "$asked" | jq_py 'print(*[s["id"] for s in d.get("ok",[]) if (s["heard"], s["term"]) == ("Americans", "Amerikans")])')
+[ -n "$sid" ] && [ "$active" = "0 1" ] && pred PASS step3.edit_only_suggests "active and waiting rules: $active" ||
+  pred FAIL step3.edit_only_suggests "active and waiting rules: $active; $asked"
+learned=$(call suggestion_answer "{\"id\":${sid:-0},\"yes\":true}")
+echo "$learned" | jq_py 'e=d["ok"]; sys.exit((e["heard_as"], e["term"], e["status"]) != (["Americans"], "Amerikans", "Active"))' &&
+  pred PASS step3.suggestion_accepted "Americans -> Amerikans" || pred FAIL step3.suggestion_accepted "$learned"
 text2=$(dictate second)
 printf '%s' "$text2" >"$RES/delivered2.txt"
 printf '%s' "$text2" | grep -q "Amerikans" && pred PASS step3.second_delivery_learned "\"$text2\"" || pred FAIL step3.second_delivery_learned "got \"$text2\""

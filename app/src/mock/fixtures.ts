@@ -11,6 +11,7 @@ import type {
   Recording_Serialize,
   Settings_Serialize,
   Stats_Serialize,
+  Suggestion,
 } from "@/lib/bindings";
 
 const MIN = 60_000;
@@ -32,8 +33,8 @@ export function settingsFixture(): Settings_Serialize {
     stt: { model: "parakeet-tdt-0.6b-v3", language: "Auto", compute: "Auto", alt_language: { Code: "en" }, unload_after: "Never" },
     text: {
       fillers: true,
-      spoken_punctuation: true,
-      scratch_that: true,
+      spoken_punctuation: false,
+      scratch_that: false,
       cleanup: {
         enabled: false,
         provider: null,
@@ -168,6 +169,13 @@ export function dictionaryFixture(): DictionaryEntry_Serialize[] {
     entry(6, "Parakeet", ["para keet"], { source: "FixLast", status: "Candidate", hits: 1 }),
     entry(7, "sig", [], { kind: "Snippet", expansion: "Best,\n[Your name]", stt_bias: false }),
     entry(8, "gonna", ["going to"], { status: "Rejected", source: "HistoryEdit" }),
+  ];
+}
+
+export function suggestionsFixture(): Suggestion[] {
+  return [
+    { id: 52, entry: 6, heard: "para keet", term: "Parakeet" },
+    { id: 51, entry: 5, heard: "tauri specta", term: "tauri-specta" },
   ];
 }
 

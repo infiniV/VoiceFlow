@@ -7,5 +7,8 @@ license.workspace = true
 [dependencies]
 vf-core.workspace = true
 
+[dev-dependencies]
+vf-store = { path = "../vf-store" }
+
 [lints]
 workspace = true
