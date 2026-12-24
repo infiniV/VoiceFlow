@@ -45,11 +45,13 @@ const PAIRS: [string, string][] = [
   ["ink-2", "select"],
 ];
 
-/** Every distinct colour the aurora puts behind text, as it lands on `sky`. */
+/** Every distinct colour the aurora puts behind text, as it lands on `sky`: at rest, and in a scene that can move also
+    in silence and at its loudest, at moments that catch each fold in another place. */
 function lit(scene: Scene, theme: Theme, sky: Rgb): Rgb[] {
   const seen = new Map<number, Rgb>();
-  for (const [w, h] of [[713, 487], [1120, 440], [1920, 440]]) {
-    const { width, data } = renderAurora(scene, theme, w, h);
+  const moving = SCENES[scene].front === "text" ? [] : [0, 1].flatMap((level) => [0, 9, 21].map((t) => ({ w: 1120, h: 290, at: { t, level } })));
+  for (const { w, h, at } of [{ w: 713, h: 487, at: {} }, { w: 1120, h: 440, at: {} }, { w: 1920, h: 440, at: {} }, ...moving]) {
+    const { width, data } = renderAurora(scene, theme, w, h, at);
     const rows = SCENES[scene].front === "header" ? Math.ceil((HEADER - 12) * (width / w)) : Infinity;
     for (let i = 0; i < data.length && i < rows * width * 4; i += 4) {
       const c = over([data[i], data[i + 1], data[i + 2], data[i + 3] / 255], sky);

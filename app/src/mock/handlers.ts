@@ -23,6 +23,7 @@ import {
   statsFixture,
   suggestionsFixture,
 } from "@/mock/fixtures";
+import { pillShown } from "@/mock/pill";
 
 export function learnFromEdit(before: string, after: string, nextId: () => number): Suggestion[] {
   const a = before.split(/\s+/);
@@ -117,6 +118,7 @@ export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandH
     dictationStop: () => null,
     dictationCancel: () => null,
     pasteLast: () => null,
+    pillState: () => pillShown(),
     listDevices: () => devicesFixture().filter((d) => d.kind === "Mic"),
     micTest: ({ on }) => {
       clearInterval(micTimer);

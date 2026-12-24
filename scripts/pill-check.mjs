@@ -24,18 +24,20 @@ const WORDS = {
   "recording-long": /^1:2\d$/,
   "recording-tapped": /^1:2\d Tap F9 to finish$/,
   "recording-quiet": /^2:1\d Still listening$/,
+  "recording-wide": /^(19:59|20:0\d) Tap Ctrl Super to finish$/,
   writing: "",
   sent: "",
   "not-pasted": "Couldn't paste here It's copied. Press Ctrl V",
   "no-text": "No text came back It's kept. Ctrl Alt F to try again",
   silent: "No sound from Blue Yeti Is it muted?",
+  "silent-wide": /^No sound from HD Pro Webcam/,
   nothing: "Nothing heard",
   "no-mic": "No microphone found",
 };
 /** Two pictures are different when this share of the window's pixels differ by more than STEP grey levels. */
 const SHARE = 0.01;
 const STEP = 40;
-const TABS = 4;
+const TABS = 6;
 
 let failed = 0;
 const check = (ok, name, detail = "") => {
@@ -73,7 +75,7 @@ async function contrast(page) {
     const w = document.createTreeWalker(pill, NodeFilter.SHOW_TEXT);
     for (let n; (n = w.nextNode()); ) { const r = document.createRange(); r.selectNodeContents(n); for (const b of r.getClientRects()) out.push([b.x, b.y, b.width, b.height]); }
     const ink = getComputedStyle(pill).color;
-    document.head.append(Object.assign(document.createElement("style"), { textContent: ".pill, .pill * { color: transparent !important }" })); return [ink, out]; })()`);
+    document.head.append(Object.assign(document.createElement("style"), { textContent: ".pill, .pill * { color: transparent !important; border-color: transparent !important }" })); return [ink, out]; })()`);
   return pixels(page, await page.shot(), `
     const lum = (r, g, b) => { const [x, y, z] = [r, g, b].map((v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * x + 0.7152 * y + 0.0722 * z; };
     const fg = lum(...${JSON.stringify(ink)}.match(/[\\d.]+/g).map(Number)), s = img.width / innerWidth; let low = 99;
@@ -92,7 +94,7 @@ const BUSY = `(async () => { let n = 0; const real = window.requestAnimationFram
 async function show(page, state, query = "") {
   await page.open(`${base}?pill=${state}&backdrop=dark${query}`);
   await page.until(SETTLED);
-  await sleep(1300); // the entrance ends, and the light fills with voice
+  await sleep(state.startsWith("recording") ? 4500 : 600); // the entrance ends, and the voice reaches the far end of the light
 }
 
 const pictures = new Map();
@@ -136,6 +138,14 @@ async function motion(page) {
   await show(page, "recording");
   const moving = await page.run(BUSY);
   check(moving > 5, "motion.runs_while_recording", `${moving}`);
+  const drawn = await page.run(`new Promise((done) => {
+    const proto = CanvasRenderingContext2D.prototype, put = proto.putImageData;
+    let n = 0;
+    proto.putImageData = function (...a) { n++; return put.apply(this, a); };
+    setTimeout(() => { proto.putImageData = put; done(n); }, 1000);
+  })`);
+  // It once drew every frame of the display, which doubled what the pill costs.
+  check(drawn > 8 && drawn <= 33, "motion.at_most_30_frames_a_second", `${drawn}`);
   await page.run("window.pillEvent('hidden')");
   await page.until(`${STATE} === 'hidden'`);
   await sleep(400);
