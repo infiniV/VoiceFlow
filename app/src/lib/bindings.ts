@@ -25,6 +25,7 @@ export const commands = {
 	downloadModel: (id: ModelId, options?: InvokeOptions) => __TAURI_INVOKE<null>("download_model", { id }, options),
 	cancelDownload: (id: ModelId, options?: InvokeOptions) => __TAURI_INVOKE<null>("cancel_download", { id }, options),
 	deleteModel: (id: ModelId, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_model", { id }, options),
+	/** Selects `id`. When it is on disk this returns after it is loaded; otherwise it starts the download. */
 	selectModel: (id: ModelId, options?: InvokeOptions) => __TAURI_INVOKE<null>("select_model", { id }, options),
 	importModelFile: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<ModelRow_Serialize>("import_model_file", { path }, options),
 	historyList: (query: HistoryQuery_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Page<DictationRecord_Serialize>>("history_list", { query }, options),
@@ -34,6 +35,7 @@ export const commands = {
 	stats: (options?: InvokeOptions) => __TAURI_INVOKE<Stats_Serialize>("stats", undefined, options),
 	learningMetrics: (options?: InvokeOptions) => __TAURI_INVOKE<LearningMetrics>("learning_metrics", undefined, options),
 	dictionaryList: (options?: InvokeOptions) => __TAURI_INVOKE<DictionaryEntry_Serialize[]>("dictionary_list", undefined, options),
+	/** `id <= 0` inserts. Replacement and snippet entries get a rule per heard form. */
 	dictionaryUpsert: (entry: DictionaryEntry_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<DictionaryEntry_Serialize>("dictionary_upsert", { entry }, options),
 	dictionarySetStatus: (id: EntryId, status: EntryStatus, options?: InvokeOptions) => __TAURI_INVOKE<null>("dictionary_set_status", { id, status }, options),
 	dictionaryDelete: (id: EntryId, options?: InvokeOptions) => __TAURI_INVOKE<null>("dictionary_delete", { id }, options),

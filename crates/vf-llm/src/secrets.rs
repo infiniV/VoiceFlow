@@ -274,13 +274,13 @@ pub fn delete(id: &ProviderId) -> Result<()> {
     store().delete(&user(id))
 }
 
-/// Moves v1's `VoiceFlow / llm:<preset>` entry to `provider:<id>`. Returns whether one existed.
+/// Copies v1's `VoiceFlow / llm:<preset>` entry to `provider:<id>`, keeping the v1 entry. Returns whether one existed.
 pub fn migrate_v1(preset: &str, id: &ProviderId) -> Result<bool> {
     migrate_v1_in(store().as_ref(), v1_fallback_path().as_deref(), preset, id)
 }
 
-/// [`migrate_v1`] against an explicit store and v1 fallback file. The v1 file is never written; the v1 keyring
-/// entry is deleted only after the new entry reads back equal. An existing v2 key wins over the v1 one.
+/// [`migrate_v1`] against an explicit store and v1 fallback file. Neither the v1 file nor the v1 keyring entry is
+/// ever written or deleted (v1 may still be installed). An existing v2 key wins over the v1 one.
 pub fn migrate_v1_in(store: &dyn SecretStore, v1_file: Option<&Path>, preset: &str, id: &ProviderId) -> Result<bool> {
     let old = format!("{V1_PREFIX}{preset}");
     let new = user(id);
@@ -302,9 +302,6 @@ pub fn migrate_v1_in(store: &dyn SecretStore, v1_file: Option<&Path>, preset: &s
             "migrated key for {} did not read back",
             id.0
         );
-    }
-    if in_keyring.is_some() {
-        store.delete(&old)?;
     }
     Ok(true)
 }
@@ -401,14 +398,15 @@ mod tests {
     }
 
     #[test]
-    fn migrate_v1_moves_keyring_entry() {
+    fn migrate_v1_copies_keyring_entry_and_keeps_it() {
         let s = MemoryStore::default();
         s.set("llm:groq", "gsk_v1").unwrap();
         let id = ProviderId("groq".into());
         assert!(migrate_v1_in(&s, None, "groq", &id).unwrap());
         assert_eq!(s.get("provider:groq").unwrap().as_deref(), Some("gsk_v1"));
-        assert_eq!(s.get("llm:groq").unwrap(), None);
-        assert!(!migrate_v1_in(&s, None, "groq", &id).unwrap());
+        assert_eq!(s.get("llm:groq").unwrap().as_deref(), Some("gsk_v1"));
+        assert!(migrate_v1_in(&s, None, "groq", &id).unwrap());
+        assert_eq!(s.get("provider:groq").unwrap().as_deref(), Some("gsk_v1"));
     }
 
     #[test]
@@ -433,7 +431,7 @@ mod tests {
         s.set("provider:groq", "gsk_v2").unwrap();
         assert!(migrate_v1_in(&s, None, "groq", &ProviderId("groq".into())).unwrap());
         assert_eq!(s.get("provider:groq").unwrap().as_deref(), Some("gsk_v2"));
-        assert_eq!(s.get("llm:groq").unwrap(), None);
+        assert_eq!(s.get("llm:groq").unwrap().as_deref(), Some("gsk_v1"));
     }
 
     #[test]

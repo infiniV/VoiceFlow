@@ -1,12 +1,21 @@
-//! Every command of CONTRACTS §5. Bodies are wired in U2.runtime.
+//! Every command of CONTRACTS §5. Each takes the `AppHandle` and works on the shared [`Core`]; the `e2e` CLI
+//! calls these same functions.
 
+use crate::core::{self, ActiveMeeting, Core, lock, now_iso};
+use crate::events::{LearnedEvent, LevelEvent, ModelEvent};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use std::sync::Arc;
+use tauri::AppHandle;
+use tauri_specta::Event;
 use vf_core::{
-    CapabilityReport, DeviceInfo, DeviceKey, DictationId, DictationRecord, DictionaryEntry, EntryId, EntryStatus,
-    ExportFormat, HistoryQuery, LearningMetrics, ModelId, ModelRow, Page, Paths, Provider, ProviderId, ProviderRow,
-    Recording, RecordingDetail, RecordingId, Settings, Stats,
+    CapabilityReport, CaptureSource, CorrectionEvent, DeviceInfo, DeviceKey, DeviceKind, DictationId, DictationRecord,
+    DictionaryEntry, EntryId, EntryKind, EntrySource, EntryStatus, ExportFormat, HistoryQuery, Input, JobKind,
+    JobState, LearningMetrics, MatchMode, ModelId, ModelRow, ModelStatus, Page, Paths, Provider, ProviderId,
+    ProviderRow, Recording, RecordingDetail, RecordingId, RecordingState, ReplacementRule, RulePhase, Settings, Stage,
+    Stats, SttOptions,
 };
+use vf_meetings::Job;
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct AppError {
@@ -28,244 +37,765 @@ impl From<anyhow::Error> for AppError {
 
 type Res<T> = Result<T, AppError>;
 
-fn unimplemented<T>() -> Res<T> {
-    Err(AppError::new("unimplemented", "not wired yet"))
+fn not_found(what: &str) -> AppError {
+    AppError::new("not_found", format!("{what} not found"))
 }
 
 // settings
 #[tauri::command]
-pub async fn get_settings() -> Res<Settings> {
-    unimplemented()
+pub async fn get_settings(app: AppHandle) -> Res<Settings> {
+    Ok(core::get(&app).settings())
 }
+
 #[tauri::command]
-pub async fn set_settings(settings: Settings) -> Res<Settings> {
-    let _ = settings;
-    unimplemented()
+pub async fn set_settings(app: AppHandle, settings: Settings) -> Res<Settings> {
+    let core = core::get(&app);
+    let new = settings.validate().map_err(|errs| {
+        let msg = errs.iter().map(|e| format!("{}: {}", e.field, e.message)).collect::<Vec<_>>().join("; ");
+        AppError::new("invalid", msg)
+    })?;
+    let old = core.settings();
+    core.put_settings(new.clone())?;
+    if old.hotkeys != new.hotkeys
+        && let Some(h) = core.hotkeys.lock().await.as_ref()
+        && let Err(e) = h.update(&new.hotkeys).await
+    {
+        log::warn!("rebinding hotkeys: {e:#}");
+    }
+    if old.audio.input != new.audio.input {
+        let c = core.clone();
+        tauri::async_runtime::spawn_blocking(move || core::reopen_mic(&c));
+    }
+    if old.stt.model != new.stt.model || old.stt.compute != new.stt.compute {
+        let c = core.clone();
+        tauri::async_runtime::spawn(async move {
+            let s = c.settings();
+            if let Err(e) = c.load_model(&c.stt, &s.stt.model, s.stt.compute).await {
+                log::error!("loading {}: {e:#}", s.stt.model.0);
+            }
+        });
+    }
+    if old.general.launch_at_login != new.general.launch_at_login {
+        use tauri_plugin_autostart::ManagerExt;
+        let al = app.autolaunch();
+        let r = if new.general.launch_at_login { al.enable() } else { al.disable() };
+        if let Err(e) = r {
+            log::warn!("autostart: {e}");
+        }
+    }
+    Ok(new)
 }
 
 // system
 #[tauri::command]
-pub async fn get_capabilities() -> Res<CapabilityReport> {
-    unimplemented()
+pub async fn get_capabilities(app: AppHandle) -> Res<CapabilityReport> {
+    Ok(core::get(&app).report())
 }
+
 #[tauri::command]
-pub async fn get_paths() -> Res<Paths> {
-    unimplemented()
+pub async fn get_paths(app: AppHandle) -> Res<Paths> {
+    Ok(core::get(&app).paths.clone())
 }
+
 #[tauri::command]
-pub async fn reset_all(confirm: String) -> Res<()> {
-    let _ = confirm;
-    unimplemented()
+pub async fn reset_all(app: AppHandle, confirm: String) -> Res<()> {
+    if confirm != "RESET" {
+        return Err(AppError::new("invalid", "type RESET to confirm"));
+    }
+    let core = core::get(&app);
+    let all = HistoryQuery { search: None, offset: 0, limit: 0 };
+    for d in core.store.list_dictations(&all)?.items {
+        if let Some(id) = d.id {
+            core.store.delete_dictation(id)?;
+        }
+    }
+    for e in core.store.dictionary()? {
+        core.store.delete_entry(e.id)?;
+    }
+    for r in core.store.recordings()? {
+        if !r.imported_from_v1 {
+            let _ = std::fs::remove_file(&r.audio_path);
+        }
+        core.store.delete_recording(r.id)?;
+    }
+    core.put_settings(Settings::default())?;
+    Ok(())
 }
 
 // dictation
 #[tauri::command]
-pub async fn dictation_start() -> Res<()> {
-    unimplemented()
+pub async fn dictation_start(app: AppHandle) -> Res<()> {
+    core::get(&app).send(Input::CliStart);
+    Ok(())
 }
 #[tauri::command]
-pub async fn dictation_stop() -> Res<()> {
-    unimplemented()
+pub async fn dictation_stop(app: AppHandle) -> Res<()> {
+    core::get(&app).send(Input::CliStop);
+    Ok(())
 }
 #[tauri::command]
-pub async fn dictation_cancel() -> Res<()> {
-    unimplemented()
+pub async fn dictation_cancel(app: AppHandle) -> Res<()> {
+    core::get(&app).send(Input::Cancel);
+    Ok(())
 }
+
+pub async fn paste_last_impl(core: &Core) -> Res<()> {
+    let last = core.store.last_dictation()?.ok_or_else(|| not_found("last dictation"))?;
+    let text = last.fin.unwrap_or(last.pasted);
+    let app = vf_output::focused_app();
+    core.output.deliver(&text, app.as_ref(), &core.settings().output).await?;
+    Ok(())
+}
+
 #[tauri::command]
-pub async fn paste_last() -> Res<()> {
-    unimplemented()
+pub async fn paste_last(app: AppHandle) -> Res<()> {
+    paste_last_impl(&core::get(&app)).await
 }
 
 // audio
 #[tauri::command]
 pub async fn list_devices() -> Res<Vec<DeviceInfo>> {
-    unimplemented()
+    Ok(tauri::async_runtime::spawn_blocking(vf_audio::list_devices).await.map_err(|e| anyhow::anyhow!("{e}"))??)
 }
+
 #[tauri::command]
-pub async fn mic_test(on: bool) -> Res<()> {
-    let _ = on;
-    unimplemented()
+pub async fn mic_test(app: AppHandle, on: bool) -> Res<()> {
+    let core = core::get(&app);
+    let mut testing = lock(&core.mic_test);
+    if on == *testing {
+        return Ok(());
+    }
+    let mut mic = lock(&core.mic);
+    let mic = mic.as_mut().ok_or_else(|| AppError::new("no_mic", "no microphone is open"))?;
+    if on {
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<vf_core::PcmChunk>(64);
+        mic.start(tx)?;
+        let c = core.clone();
+        tauri::async_runtime::spawn(async move {
+            let mut meter = vf_audio::LevelMeter::new(30);
+            while let Some(chunk) = rx.recv().await {
+                if let Some(rms) = meter.feed(&chunk.samples, std::time::Instant::now()) {
+                    LevelEvent { rms }.emit(&c.app).ok();
+                }
+            }
+        });
+    } else {
+        mic.stop()?;
+    }
+    *testing = on;
+    Ok(())
 }
 
 // models
-#[tauri::command]
-pub async fn list_models() -> Res<Vec<ModelRow>> {
-    unimplemented()
+fn row(core: &Core, spec: vf_core::ModelSpec, selected: &ModelId) -> ModelRow {
+    let status = core.downloader.status(&spec);
+    let selected = &spec.id == selected;
+    ModelRow { spec, status, selected }
 }
+
 #[tauri::command]
-pub async fn download_model(id: ModelId) -> Res<()> {
-    let _ = id;
-    unimplemented()
+pub async fn list_models(app: AppHandle) -> Res<Vec<ModelRow>> {
+    let core = core::get(&app);
+    let sel = core.settings().stt.model;
+    Ok(core.models().into_iter().map(|m| row(&core, m, &sel)).collect())
 }
-#[tauri::command]
-pub async fn cancel_download(id: ModelId) -> Res<()> {
-    let _ = id;
-    unimplemented()
+
+/// Downloads `spec` and the VAD model next to it, emitting `ModelEvent`s.
+async fn download(core: Arc<Core>, spec: vf_core::ModelSpec) -> anyhow::Result<()> {
+    for spec in [vf_stt::catalog::vad(), spec] {
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<ModelStatus>(16);
+        let (c, id) = (core.clone(), spec.id.clone());
+        let fwd = tauri::async_runtime::spawn(async move {
+            while let Some(status) = rx.recv().await {
+                ModelEvent { id: id.clone(), status }.emit(&c.app).ok();
+            }
+        });
+        let r = core.downloader.download(&spec, tx).await;
+        let _ = fwd.await;
+        let status = match &r {
+            Ok(_) => ModelStatus::Ready,
+            Err(e) => ModelStatus::Failed { error: format!("{e:#}") },
+        };
+        ModelEvent { id: spec.id.clone(), status }.emit(&core.app).ok();
+        r?;
+    }
+    Ok(())
 }
+
 #[tauri::command]
-pub async fn delete_model(id: ModelId) -> Res<()> {
-    let _ = id;
-    unimplemented()
+pub async fn download_model(app: AppHandle, id: ModelId) -> Res<()> {
+    let core = core::get(&app);
+    let spec = core.model(&id).ok_or_else(|| not_found("model"))?;
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = download(core.clone(), spec).await {
+            log::error!("download {}: {e:#}", id.0);
+            return;
+        }
+        let s = core.settings();
+        if s.stt.model == id
+            && let Err(e) = core.load_model(&core.stt, &id, s.stt.compute).await
+        {
+            log::error!("loading {}: {e:#}", id.0);
+        }
+    });
+    Ok(())
 }
+
 #[tauri::command]
-pub async fn select_model(id: ModelId) -> Res<()> {
-    let _ = id;
-    unimplemented()
+pub async fn cancel_download(app: AppHandle, id: ModelId) -> Res<()> {
+    core::get(&app).downloader.cancel(&id);
+    Ok(())
 }
+
 #[tauri::command]
-pub async fn import_model_file(path: PathBuf) -> Res<ModelRow> {
-    let _ = path;
-    unimplemented()
+pub async fn delete_model(app: AppHandle, id: ModelId) -> Res<()> {
+    let core = core::get(&app);
+    let spec = core.model(&id).ok_or_else(|| not_found("model"))?;
+    core.downloader.delete(&spec)?;
+    ModelEvent { id, status: ModelStatus::Missing }.emit(&app).ok();
+    Ok(())
+}
+
+/// Selects `id`. When it is on disk this returns after it is loaded; otherwise it starts the download.
+#[tauri::command]
+pub async fn select_model(app: AppHandle, id: ModelId) -> Res<()> {
+    let core = core::get(&app);
+    let spec = core.model(&id).ok_or_else(|| not_found("model"))?;
+    let mut s = core.settings();
+    s.stt.model = id.clone();
+    core.put_settings(s.clone())?;
+    let vad_ready = matches!(core.downloader.status(&vf_stt::catalog::vad()), ModelStatus::Ready);
+    if matches!(core.downloader.status(&spec), ModelStatus::Ready) && vad_ready {
+        core.load_model(&core.stt, &id, s.stt.compute).await?;
+    } else {
+        download_model(app, id).await?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn import_model_file(app: AppHandle, path: PathBuf) -> Res<ModelRow> {
+    let core = core::get(&app);
+    let spec = vf_stt::import_model_file(&core.paths.models, &path)?;
+    Ok(row(&core, spec, &core.settings().stt.model))
 }
 
 // history
 #[tauri::command]
-pub async fn history_list(query: HistoryQuery) -> Res<Page<DictationRecord>> {
-    let _ = query;
-    unimplemented()
+pub async fn history_list(app: AppHandle, query: HistoryQuery) -> Res<Page<DictationRecord>> {
+    let page = core::get(&app).store.list_dictations(&query)?;
+    log::debug!("history_list: {} of {}", page.items.len(), page.total);
+    Ok(page)
 }
+
 /// Returns the dictionary entries this edit taught.
 #[tauri::command]
-pub async fn history_edit(id: DictationId, fin: String) -> Res<Vec<DictionaryEntry>> {
-    let _ = (id, fin);
-    unimplemented()
+pub async fn history_edit(app: AppHandle, id: DictationId, fin: String) -> Res<Vec<DictionaryEntry>> {
+    let core = core::get(&app);
+    let rec = core.store.dictation(id)?.ok_or_else(|| not_found("dictation"))?;
+    let now = now_iso();
+    let ops = vf_text::learn::align(&rec.pasted, &fin);
+    let edit_rate = vf_text::metrics::edit_rate(&rec.pasted, &fin);
+    let mut promoted = Vec::new();
+    if core.settings().general.learning {
+        let dictionary = core.store.dictionary()?;
+        let rules = core.store.rules()?;
+        let learned = vf_text::learn::observe(&ops, &dictionary, &rules, EntrySource::HistoryEdit, true, &now);
+        let mut new_ids: Vec<(String, EntryId)> = Vec::new();
+        for e in &learned.entries {
+            let eid = core.store.upsert_entry(e)?;
+            if e.id.0 == 0 {
+                new_ids.push((e.term.clone(), eid));
+            }
+        }
+        for r in &learned.rules {
+            let mut r = r.clone();
+            if r.entry == Some(EntryId(0)) {
+                r.entry = new_ids.iter().find(|(t, _)| *t == r.replace).map(|(_, id)| *id);
+            }
+            core.store.upsert_rule(&r)?;
+        }
+        for mut e in learned.promoted {
+            if e.id.0 == 0
+                && let Some((_, id)) = new_ids.iter().find(|(t, _)| *t == e.term)
+            {
+                e.id = *id;
+            }
+            promoted.push(e);
+        }
+    }
+    let stage = if rec.after_llm.is_some() {
+        Stage::Llm
+    } else if rec.after_rules != rec.raw {
+        Stage::Rules
+    } else {
+        Stage::Stt
+    };
+    core.store.insert_correction(&CorrectionEvent {
+        dictation: id,
+        via: EntrySource::HistoryEdit,
+        pasted: rec.pasted.clone(),
+        fin: fin.clone(),
+        edit_distance_words: vf_text::metrics::word_distance(&rec.pasted, &fin),
+        ops,
+        edit_rate,
+        stage,
+        created_at: now,
+    })?;
+    core.store.set_fin(id, &fin, edit_rate)?;
+    for e in &promoted {
+        log::info!("learned: {:?} -> {}", e.heard_as, e.term);
+        LearnedEvent(e.clone()).emit(&app).ok();
+    }
+    Ok(promoted)
 }
+
 #[tauri::command]
-pub async fn history_delete(id: DictationId) -> Res<()> {
-    let _ = id;
-    unimplemented()
+pub async fn history_delete(app: AppHandle, id: DictationId) -> Res<()> {
+    let core = core::get(&app);
+    if let Some(p) = core.store.dictation_audio(id)? {
+        let _ = std::fs::remove_file(p);
+    }
+    core.store.delete_dictation(id)?;
+    Ok(())
 }
+
 #[tauri::command]
-pub async fn stats() -> Res<Stats> {
-    unimplemented()
+pub async fn stats(app: AppHandle) -> Res<Stats> {
+    let stats = core::get(&app).store.stats(&now_iso())?;
+    log::debug!("stats: {stats:?}");
+    Ok(stats)
 }
+
 #[tauri::command]
-pub async fn learning_metrics() -> Res<LearningMetrics> {
-    unimplemented()
+pub async fn learning_metrics(app: AppHandle) -> Res<LearningMetrics> {
+    let core = core::get(&app);
+    let rates = core.store.recent_edit_rates(100)?;
+    let corrections = core.store.corrections(500)?;
+    let rules = core.store.rules()?;
+    let dict = core.store.dictionary()?;
+    let mean = if rates.is_empty() { 0.0 } else { rates.iter().sum::<f32>() / rates.len() as f32 };
+    Ok(LearningMetrics {
+        edits_per_100_words: mean * 100.0,
+        zero_edit_rate: vf_text::metrics::zero_edit_rate(&rates),
+        repeat_error_rate: vf_text::metrics::repeat_error_rate(&corrections),
+        active_rules: rules.iter().filter(|r| r.status == EntryStatus::Active).count() as u32,
+        candidates: dict.iter().filter(|e| e.status == EntryStatus::Candidate).count() as u32,
+        window: rates.len() as u32,
+    })
 }
 
 // dictionary
 #[tauri::command]
-pub async fn dictionary_list() -> Res<Vec<DictionaryEntry>> {
-    unimplemented()
+pub async fn dictionary_list(app: AppHandle) -> Res<Vec<DictionaryEntry>> {
+    Ok(core::get(&app).store.dictionary()?)
 }
+
+/// `id <= 0` inserts. Replacement and snippet entries get a rule per heard form.
 #[tauri::command]
-pub async fn dictionary_upsert(entry: DictionaryEntry) -> Res<DictionaryEntry> {
-    let _ = entry;
-    unimplemented()
+pub async fn dictionary_upsert(app: AppHandle, entry: DictionaryEntry) -> Res<DictionaryEntry> {
+    let core = core::get(&app);
+    let mut entry = entry;
+    if entry.id.0 <= 0 {
+        entry.id = EntryId(0);
+        if entry.created_at.is_empty() {
+            entry.created_at = now_iso();
+        }
+    }
+    entry.id = core.store.upsert_entry(&entry)?;
+    if entry.kind != EntryKind::Vocab {
+        let replace = match entry.kind {
+            EntryKind::Snippet => entry.expansion.clone().unwrap_or_else(|| entry.term.clone()),
+            _ => entry.term.clone(),
+        };
+        let rules = core.store.rules()?;
+        for heard in &entry.heard_as {
+            let existing = rules.iter().find(|r| r.entry == Some(entry.id) && r.pattern.eq_ignore_ascii_case(heard));
+            let rule = ReplacementRule {
+                id: existing.map_or(0, |r| r.id),
+                entry: Some(entry.id),
+                pattern: heard.clone(),
+                mode: if entry.case_sensitive { MatchMode::Exact } else { MatchMode::WordCi },
+                replace: replace.clone(),
+                apps: entry.apps.clone(),
+                priority: existing.map_or(0, |r| r.priority),
+                phase: RulePhase::Both,
+                status: entry.status,
+                hit_count: existing.map_or(0, |r| r.hit_count),
+                last_hit_at: existing.and_then(|r| r.last_hit_at.clone()),
+            };
+            core.store.upsert_rule(&rule)?;
+        }
+    }
+    Ok(entry)
 }
+
 #[tauri::command]
-pub async fn dictionary_set_status(id: EntryId, status: EntryStatus) -> Res<()> {
-    let _ = (id, status);
-    unimplemented()
+pub async fn dictionary_set_status(app: AppHandle, id: EntryId, status: EntryStatus) -> Res<()> {
+    let core = core::get(&app);
+    core.store.set_entry_status(id, status)?;
+    for mut r in core.store.rules()?.into_iter().filter(|r| r.entry == Some(id)) {
+        r.status = status;
+        core.store.upsert_rule(&r)?;
+    }
+    Ok(())
 }
+
 #[tauri::command]
-pub async fn dictionary_delete(id: EntryId) -> Res<()> {
-    let _ = id;
-    unimplemented()
+pub async fn dictionary_delete(app: AppHandle, id: EntryId) -> Res<()> {
+    Ok(core::get(&app).store.delete_entry(id)?)
 }
 
 // providers
 #[tauri::command]
-pub async fn providers_list() -> Res<Vec<ProviderRow>> {
-    unimplemented()
+pub async fn providers_list(app: AppHandle) -> Res<Vec<ProviderRow>> {
+    let core = core::get(&app);
+    let presets = vf_llm::presets();
+    let stored = core.store.providers()?;
+    let mut rows: Vec<ProviderRow> = Vec::new();
+    for p in stored.iter().cloned().chain(presets.iter().filter(|p| !stored.iter().any(|s| s.id == p.id)).cloned()) {
+        let has_key = vf_llm::secrets::get(&p.id).ok().flatten().is_some_and(|k| !k.is_empty());
+        let preset = presets.iter().any(|x| x.id == p.id);
+        rows.push(ProviderRow { provider: p, has_key, preset });
+    }
+    Ok(rows)
 }
+
 #[tauri::command]
-pub async fn provider_upsert(provider: Provider, api_key: Option<String>) -> Res<()> {
-    let _ = (provider, api_key);
-    unimplemented()
+pub async fn provider_upsert(app: AppHandle, provider: Provider, api_key: Option<String>) -> Res<()> {
+    let core = core::get(&app);
+    core.store.upsert_provider(&provider)?;
+    match api_key.as_deref().map(str::trim) {
+        Some("") => vf_llm::secrets::delete(&provider.id)?,
+        Some(k) => vf_llm::secrets::set(&provider.id, k)?,
+        None => {}
+    }
+    Ok(())
 }
+
 #[tauri::command]
-pub async fn provider_delete(id: ProviderId) -> Res<()> {
-    let _ = id;
-    unimplemented()
+pub async fn provider_delete(app: AppHandle, id: ProviderId) -> Res<()> {
+    let core = core::get(&app);
+    core.store.delete_provider(&id)?;
+    if let Err(e) = vf_llm::secrets::delete(&id) {
+        log::warn!("deleting key for {}: {e:#}", id.0);
+    }
+    Ok(())
 }
+
 /// Round-trip latency in ms.
 #[tauri::command]
-pub async fn provider_test(id: ProviderId) -> Res<u64> {
-    let _ = id;
-    unimplemented()
+pub async fn provider_test(app: AppHandle, id: ProviderId) -> Res<u64> {
+    let core = core::get(&app);
+    let p = core.provider(&id).ok_or_else(|| not_found("provider"))?;
+    let s = core.settings();
+    let model =
+        if s.text.cleanup.provider.as_ref() == Some(&id) { s.text.cleanup.model.clone() } else { String::new() };
+    let llm = vf_llm::generator(&p, &model)?;
+    Ok(vf_llm::probe_latency(llm.as_ref()).await?)
 }
+
 #[tauri::command]
-pub async fn provider_models(id: ProviderId) -> Res<Vec<String>> {
-    let _ = id;
-    unimplemented()
+pub async fn provider_models(app: AppHandle, id: ProviderId) -> Res<Vec<String>> {
+    let core = core::get(&app);
+    let p = core.provider(&id).ok_or_else(|| not_found("provider"))?;
+    Ok(vf_llm::list_models(&p).await?)
 }
 
 // meetings
 #[tauri::command]
 pub async fn meeting_sources() -> Res<Vec<DeviceInfo>> {
-    unimplemented()
+    list_devices().await
 }
+
 #[tauri::command]
-pub async fn meeting_start(mic: Option<DeviceKey>, loopback: Option<DeviceKey>) -> Res<RecordingId> {
-    let _ = (mic, loopback);
-    unimplemented()
+pub async fn meeting_start(app: AppHandle, mic: Option<DeviceKey>, loopback: Option<DeviceKey>) -> Res<RecordingId> {
+    let core = core::get(&app);
+    if lock(&core.meeting).is_some() {
+        return Err(AppError::new("busy", "a meeting is already recording"));
+    }
+    if mic.is_none() && loopback.is_none() {
+        return Err(AppError::new("invalid", "pick at least one source"));
+    }
+    let now = now_iso();
+    let path = core.paths.recordings.join(format!("meeting-{}.wav", core::file_name_safe(&now)));
+    let c = core.clone();
+    let (m, l, p) = (mic.clone(), loopback.clone(), path.clone());
+    let recorder = tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<vf_meetings::Recorder> {
+        let _ = &c;
+        let mic = m.map(|k| core::open_source(DeviceKind::Mic, &k)).transpose()?;
+        let lb = l.map(|k| core::open_source(DeviceKind::Loopback, &k)).transpose()?;
+        vf_meetings::Recorder::start(mic, lb, &p, Arc::new(vf_meetings::MonotonicClock::default()))
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!("{e}"))??;
+    let mut sources = Vec::new();
+    if mic.is_some() {
+        sources.push(DeviceKind::Mic);
+    }
+    if loopback.is_some() {
+        sources.push(DeviceKind::Loopback);
+    }
+    let rec = Recording {
+        id: RecordingId(0),
+        title: None,
+        audio_path: path,
+        duration_ms: 0,
+        channels: sources.len() as u8,
+        sources,
+        state: RecordingState::Recording,
+        transcript: JobState::Idle,
+        summary: JobState::Idle,
+        summary_text: None,
+        notes: None,
+        created_at: now.clone(),
+        updated_at: now,
+        imported_from_v1: false,
+    };
+    let id = core.store.insert_recording(&rec)?;
+    *lock(&core.meeting) = Some(ActiveMeeting { id, recorder });
+    core::spawn_meeting_ticker(core.clone(), id);
+    log::info!("meeting {} started", id.0);
+    Ok(id)
 }
-#[tauri::command]
-pub async fn meeting_pause() -> Res<()> {
-    unimplemented()
+
+fn set_meeting_state(core: &Core, state: RecordingState) -> Res<()> {
+    let id = {
+        let mut m = lock(&core.meeting);
+        let a = m.as_mut().ok_or_else(|| AppError::new("idle", "no meeting is recording"))?;
+        match state {
+            RecordingState::Paused => a.recorder.pause()?,
+            _ => a.recorder.resume()?,
+        }
+        a.id
+    };
+    if let Some(mut r) = core.store.recording(id)? {
+        r.state = state;
+        r.updated_at = now_iso();
+        core.store.update_recording(&r)?;
+    }
+    Ok(())
 }
+
 #[tauri::command]
-pub async fn meeting_resume() -> Res<()> {
-    unimplemented()
+pub async fn meeting_pause(app: AppHandle) -> Res<()> {
+    set_meeting_state(&core::get(&app), RecordingState::Paused)
 }
+
 #[tauri::command]
-pub async fn meeting_stop() -> Res<Recording> {
-    unimplemented()
+pub async fn meeting_resume(app: AppHandle) -> Res<()> {
+    set_meeting_state(&core::get(&app), RecordingState::Recording)
 }
+
 #[tauri::command]
-pub async fn recordings_list() -> Res<Vec<Recording>> {
-    unimplemented()
+pub async fn meeting_stop(app: AppHandle) -> Res<Recording> {
+    let core = core::get(&app);
+    let active = lock(&core.meeting).take().ok_or_else(|| AppError::new("idle", "no meeting is recording"))?;
+    let id = active.id;
+    let fin = tauri::async_runtime::spawn_blocking(move || active.recorder.stop())
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))??;
+    let mut rec = core.store.recording(id)?.ok_or_else(|| not_found("recording"))?;
+    rec.duration_ms = fin.duration_ms;
+    rec.channels = fin.channels;
+    rec.audio_path = fin.path;
+    rec.state = RecordingState::Finished;
+    rec.updated_at = now_iso();
+    core.store.update_recording(&rec)?;
+    crate::events::MeetingEvent {
+        id,
+        state: RecordingState::Finished,
+        elapsed_ms: rec.duration_ms,
+        level_l: 0.0,
+        level_r: 0.0,
+    }
+    .emit(&app)
+    .ok();
+    log::info!("meeting {} stopped: {} ms, {} ch", id.0, rec.duration_ms, rec.channels);
+    if core.settings().meetings.auto_transcribe {
+        let a = app.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(e) = recording_transcribe(a, id, None).await {
+                log::warn!("auto transcribe: {}", e.message);
+            }
+        });
+    }
+    Ok(rec)
 }
+
 #[tauri::command]
-pub async fn recording_get(id: RecordingId) -> Res<RecordingDetail> {
-    let _ = id;
-    unimplemented()
+pub async fn recordings_list(app: AppHandle) -> Res<Vec<Recording>> {
+    Ok(core::get(&app).store.recordings()?)
 }
+
 #[tauri::command]
-pub async fn recording_update(id: RecordingId, title: Option<String>, notes: Option<String>) -> Res<Recording> {
-    let _ = (id, title, notes);
-    unimplemented()
+pub async fn recording_get(app: AppHandle, id: RecordingId) -> Res<RecordingDetail> {
+    let core = core::get(&app);
+    let recording = core.store.recording(id)?.ok_or_else(|| not_found("recording"))?;
+    let segments = core.store.segments(id)?;
+    Ok(RecordingDetail { recording, segments })
 }
+
 #[tauri::command]
-pub async fn recording_delete(id: RecordingId) -> Res<()> {
-    let _ = id;
-    unimplemented()
+pub async fn recording_update(
+    app: AppHandle,
+    id: RecordingId,
+    title: Option<String>,
+    notes: Option<String>,
+) -> Res<Recording> {
+    let core = core::get(&app);
+    let mut r = core.store.recording(id)?.ok_or_else(|| not_found("recording"))?;
+    r.title = title.filter(|t| !t.trim().is_empty());
+    r.notes = notes.filter(|t| !t.trim().is_empty());
+    r.updated_at = now_iso();
+    core.store.update_recording(&r)?;
+    Ok(r)
 }
+
 #[tauri::command]
-pub async fn recording_transcribe(id: RecordingId, model: Option<ModelId>) -> Res<()> {
-    let _ = (id, model);
-    unimplemented()
+pub async fn recording_delete(app: AppHandle, id: RecordingId) -> Res<()> {
+    let core = core::get(&app);
+    if let Some(r) = core.store.recording(id)?
+        && !r.imported_from_v1
+    {
+        let _ = std::fs::remove_file(&r.audio_path);
+    }
+    core.jobs.cancel(id);
+    core.store.delete_recording(id)?;
+    Ok(())
 }
+
 #[tauri::command]
-pub async fn recording_summarize(id: RecordingId) -> Res<()> {
-    let _ = id;
-    unimplemented()
+pub async fn recording_transcribe(app: AppHandle, id: RecordingId, model: Option<ModelId>) -> Res<()> {
+    let core = core::get(&app);
+    let mut rec = core.store.recording(id)?.ok_or_else(|| not_found("recording"))?;
+    let s = core.settings();
+    let model = model.unwrap_or(s.stt.model.clone());
+    if !core.load_model(&core.meet_stt, &model, s.stt.compute).await? {
+        return Err(AppError::new("model_missing", format!("model {} is not downloaded", model.0)));
+    }
+    rec.transcript = JobState::Queued;
+    rec.updated_at = now_iso();
+    core.store.update_recording(&rec)?;
+    core.emit_job(id, JobKind::Transcribe, JobState::Queued);
+    core.jobs.enqueue(Job {
+        id,
+        kind: JobKind::Transcribe,
+        audio_path: rec.audio_path.clone(),
+        channels: rec.channels,
+        opts: SttOptions { language: s.stt.language.clone(), vocabulary: Vec::new(), word_timestamps: true },
+        transcript: None,
+        summary_prompt: None,
+        want_title: false,
+    });
+    Ok(())
 }
-#[tauri::command]
-pub async fn recording_cancel_job(id: RecordingId) -> Res<()> {
-    let _ = id;
-    unimplemented()
+
+pub fn summarize_impl(core: &Arc<Core>, id: RecordingId) -> Res<()> {
+    let mut rec = core.store.recording(id)?.ok_or_else(|| not_found("recording"))?;
+    let segs = core.store.segments(id)?;
+    if segs.is_empty() {
+        return Err(AppError::new("no_transcript", "transcribe the recording first"));
+    }
+    let s = core.settings();
+    let pid = s
+        .meetings
+        .summary_provider
+        .clone()
+        .ok_or_else(|| AppError::new("no_provider", "choose a summary provider in Settings"))?;
+    let p = core.provider(&pid).ok_or_else(|| not_found("provider"))?;
+    let model = if s.meetings.summary_model.is_empty() {
+        vf_llm::suggested_model(&p, vf_llm::Purpose::Summary).unwrap_or_default()
+    } else {
+        s.meetings.summary_model.clone()
+    };
+    let llm = vf_llm::generator(&p, &model)?;
+    core.jobs.set_llm(Some(Arc::from(llm)));
+    let transcript = segs.iter().map(|g| format!("{:?}: {}", g.speaker, g.text.trim())).collect::<Vec<_>>().join("\n");
+    rec.summary = JobState::Queued;
+    rec.updated_at = now_iso();
+    core.store.update_recording(&rec)?;
+    core.emit_job(id, JobKind::Summarize, JobState::Queued);
+    core.jobs.enqueue(Job {
+        id,
+        kind: JobKind::Summarize,
+        audio_path: rec.audio_path.clone(),
+        channels: rec.channels,
+        opts: SttOptions { language: s.stt.language.clone(), vocabulary: Vec::new(), word_timestamps: false },
+        transcript: Some(transcript),
+        summary_prompt: s.meetings.summary_prompt.clone(),
+        want_title: s.meetings.auto_title && rec.title.is_none(),
+    });
+    Ok(())
 }
+
 #[tauri::command]
-pub async fn recording_export(id: RecordingId, format: ExportFormat) -> Res<PathBuf> {
-    let _ = (id, format);
-    unimplemented()
+pub async fn recording_summarize(app: AppHandle, id: RecordingId) -> Res<()> {
+    summarize_impl(&core::get(&app), id)
 }
+
 #[tauri::command]
-pub async fn recording_import(path: PathBuf) -> Res<Recording> {
-    let _ = path;
-    unimplemented()
+pub async fn recording_cancel_job(app: AppHandle, id: RecordingId) -> Res<()> {
+    core::get(&app).jobs.cancel(id);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn recording_export(app: AppHandle, id: RecordingId, format: ExportFormat) -> Res<PathBuf> {
+    let core = core::get(&app);
+    let rec = core.store.recording(id)?.ok_or_else(|| not_found("recording"))?;
+    let segs = core.store.segments(id)?;
+    let body = vf_meetings::export(&rec, &segs, format);
+    let ext = match format {
+        ExportFormat::Txt => "txt",
+        ExportFormat::Md => "md",
+        ExportFormat::Srt => "srt",
+        ExportFormat::Json => "json",
+    };
+    let name = rec.title.as_deref().map(core::file_name_safe).unwrap_or_else(|| format!("recording-{}", id.0));
+    let path = core.paths.exports.join(format!("{name}.{ext}"));
+    core::ensure_parent(&path)?;
+    std::fs::write(&path, body).map_err(|e| anyhow::anyhow!("writing {}: {e}", path.display()))?;
+    Ok(path)
+}
+
+#[tauri::command]
+pub async fn recording_import(app: AppHandle, path: PathBuf) -> Res<Recording> {
+    let core = core::get(&app);
+    let info = vf_meetings::read_wav_info(&path)?;
+    let now = now_iso();
+    let file = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| "import.wav".into());
+    let dest = core.paths.recordings.join(format!("import-{}-{}", core::file_name_safe(&now), file));
+    std::fs::copy(&path, &dest).map_err(|e| anyhow::anyhow!("copying {}: {e}", path.display()))?;
+    let channels = info.channels.min(2) as u8;
+    let mut rec = Recording {
+        id: RecordingId(0),
+        title: path.file_stem().map(|s| s.to_string_lossy().into_owned()),
+        audio_path: dest,
+        duration_ms: info.frames_on_disk() * 1000 / info.sample_rate.max(1) as u64,
+        channels,
+        sources: if channels == 2 { vec![DeviceKind::Mic, DeviceKind::Loopback] } else { vec![DeviceKind::Mic] },
+        state: RecordingState::Finished,
+        transcript: JobState::Idle,
+        summary: JobState::Idle,
+        summary_text: None,
+        notes: None,
+        created_at: now.clone(),
+        updated_at: now,
+        imported_from_v1: false,
+    };
+    rec.id = core.store.insert_recording(&rec)?;
+    Ok(rec)
 }
 
 // app
 #[tauri::command]
-pub async fn open_dashboard(app: tauri::AppHandle, route: String) -> Res<()> {
+pub async fn open_dashboard(app: AppHandle, route: String) -> Res<()> {
     crate::windows::open_dashboard(&app, &route).map_err(|e| AppError::new("window", e.to_string()))
 }
+
 #[tauri::command]
-pub async fn quit(app: tauri::AppHandle) -> Res<()> {
+pub async fn quit(app: AppHandle) -> Res<()> {
     app.exit(0);
     Ok(())
 }

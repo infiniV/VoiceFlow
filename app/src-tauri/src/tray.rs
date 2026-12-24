@@ -1,6 +1,7 @@
 use tauri::AppHandle;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
+use vf_core::Phase;
 
 pub fn build(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Open VoiceFlow", true, None::<&str>)?;
@@ -22,4 +23,19 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
     }
     tray.build(app)?;
     Ok(())
+}
+
+/// The tray tooltip is the phase indicator when there is no overlay.
+pub fn set_phase(app: &AppHandle, phase: &Phase) {
+    let text = match phase {
+        Phase::Idle => "VoiceFlow",
+        Phase::Recording { .. } => "VoiceFlow: recording",
+        Phase::Transcribing { .. } => "VoiceFlow: transcribing",
+        Phase::Cleaning { .. } => "VoiceFlow: cleaning up",
+        Phase::Delivering { .. } => "VoiceFlow: pasting",
+        Phase::Failed { .. } => "VoiceFlow: failed",
+    };
+    if let Some(tray) = app.tray_by_id("main") {
+        let _ = tray.set_tooltip(Some(text));
+    }
 }

@@ -10,6 +10,8 @@ name = "voiceflow_lib"
 crate-type = ["rlib"]
 
 [features]
+# Serve the built frontend (`app/dist`) instead of `devUrl`; `tauri build` turns this on.
+custom-protocol = ["tauri/custom-protocol"]
 # `voiceflow ptt start --audio-file <wav>`: the session's capture source reads the WAV instead of the mic.
 e2e = []
 layer-shell = ["vf-platform/layer-shell"]
@@ -42,3 +44,5 @@ tauri-plugin-single-instance = "2.5.5"
 tauri-plugin-autostart = "2.7.0"
 tauri-plugin-dialog = "2.9.0"
 tauri-plugin-log = "2.10.2"
+dirs = "6"
+time = { version = "0.3", features = ["formatting", "macros"] }

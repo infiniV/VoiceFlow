@@ -3,6 +3,7 @@
 use voiceflow_lib::cli::{self, Cli};
 
 fn main() {
+    voiceflow_lib::core::mark_start();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cli = match cli::parse(&args) {
         Ok(cli) => cli,
