@@ -155,3 +155,15 @@ Notes on U11:
 - The first report said the release config had lost the tray library. That was wrong: Tauri adds it, and the stand-in packages did not model it.
 - `check-isolation.sh` is not wired in. It waits for the dev profile in U6.
 - 25 dependencies publish no licence file. The list names their licence.
+
+| Unit | Commit | Verdict | Evidence |
+|---|---|---|---|
+| U10 Dictation page | merge: v2n-u10-dictation | VERIFIED headless and in Chromium; WebKitGTK and real sound NOT VERIFIED (`LAPTOP-CHECKS.md`) | The latest take in full with paragraph times; search, Play, Try again and Fix a word on every take; a sentence for every ending. 25 of 30 page tests failed before. A version 3 database keeps every row; pauses and loudness survive a reopen. e2e: 66 words of real speech give 3 pauses. `scripts/check.sh` exit 0, `scripts/agent-e2e.sh` PASS. The merge has the same tree. |
+| Build speed | in the U10 merge | VERIFIED on this machine | The e2e steps select library features the way the other steps do, so about 80 crates no longer compile twice. No gate was dropped. `check.sh` took 207 s cold and 26 s warm, `agent-e2e.sh` 163 s with its build, on a loaded machine. `check.sh` prints a note if the reuse breaks. |
+
+Notes on U10:
+- A new paragraph needs a pause of 500 ms and at least 8 s since the last one. It can miss a longer pause just after a break.
+- After M1, a take under 28 s is one paragraph.
+- Statistics are off the page. Their commands remain and no page uses them.
+- Loudness per take is stored. No command reads it yet, so the light does not show a take's own shape.
+- Builders share compiled libraries through a local cache in `~/.cache/voiceflow-tools`. It never holds our own crates or a test result.
