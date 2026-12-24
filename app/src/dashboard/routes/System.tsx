@@ -5,6 +5,7 @@ import type { CheckRow_Serialize, CheckState, Fix, Session_Serialize } from "@/l
 import { copyText, errorMessage } from "@/lib/platform";
 import { engineLabel } from "@/lib/format";
 import { Badge, Button, IconButton, PageHeader, Panel, useToast } from "@/dashboard/components/ui";
+import { Snippet } from "@/dashboard/components/Snippet";
 import { useEvent, useLoad } from "@/dashboard/hooks";
 
 const stateTone: Record<CheckState, "muted" | "warn" | "danger"> = { Ok: "muted", Degraded: "warn", Missing: "danger" };
@@ -129,13 +130,7 @@ function FixView({ fix, copy }: { fix: Fix; copy: (t: string) => void }) {
           <span className="font-medium">{label}</span>
           {fix.Command?.needs_root && <Badge tone="warn">needs root</Badge>}
         </div>
-        <div className="flex items-start gap-2 rounded-md border border-line bg-secondary/60 p-3">
-          <pre className="min-w-0 flex-1 overflow-x-auto font-mono text-xs leading-relaxed whitespace-pre-wrap">{text}</pre>
-          <Button size="sm" variant="ghost" onClick={() => copy(text)} aria-label={`Copy: ${label}`}>
-            <Copy size={13} />
-            Copy
-          </Button>
-        </div>
+        <Snippet text={text} label={label} onCopy={copy} />
       </div>
     );
   }
