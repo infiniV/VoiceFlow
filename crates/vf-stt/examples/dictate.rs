@@ -1,6 +1,7 @@
 //! Feeds a WAV through the supervised worker in 100 ms pushes at real-time pace, then finishes.
 //!
 //!     cargo run -p vf-stt --example dictate -- <audio.wav> [--model m.gguf] [--compute cpu|auto|gpu] [--runs N]
+//!     cargo run -p vf-stt --example dictate -- <audio.wav> --file [--channel left|right]
 //!
 //! The model defaults to `$VF_STT_MODEL`. The Silero VAD model must sit in the model's directory.
 use std::path::PathBuf;
@@ -32,12 +33,20 @@ fn main() -> anyhow::Result<()> {
     let mut compute = ComputePref::Auto;
     let mut runs = 1usize;
     let mut file_mode = false;
+    let mut channel = Channel::Mono;
     let mut it = args.iter().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
             "--model" => model = it.next().cloned().unwrap_or_default(),
             "--runs" => runs = it.next().and_then(|n| n.parse().ok()).unwrap_or(1),
             "--file" => file_mode = true,
+            "--channel" => {
+                channel = match it.next().map(String::as_str) {
+                    Some("left") => Channel::Left,
+                    Some("right") => Channel::Right,
+                    _ => Channel::Mono,
+                }
+            }
             "--compute" => {
                 compute = match it.next().map(String::as_str) {
                     Some("cpu") => ComputePref::Cpu,
@@ -78,7 +87,7 @@ fn main() -> anyhow::Result<()> {
                     println!("progress={p:.2}");
                 }
             });
-            let r = sup.transcribe_file(&wav, Channel::Mono, SttOptions::default(), tx).await?;
+            let r = sup.transcribe_file(&wav, channel, SttOptions::default(), tx).await?;
             let _ = progress.await;
             println!(
                 "file decode_ms={} audio_ms={} segments={}",

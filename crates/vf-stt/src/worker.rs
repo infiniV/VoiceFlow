@@ -370,6 +370,9 @@ pub fn transcribe_file(
     let mut segments = Vec::new();
     let mut language = None;
     progress(0.0);
+    if plan.is_empty() {
+        progress(1.0);
+    }
     for (s, e) in plan {
         let d = engine.decode(&pcm[s..e], opts, true)?;
         language = language.or(d.language);
