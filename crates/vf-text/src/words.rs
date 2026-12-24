@@ -25,7 +25,6 @@ pub(crate) fn spans(text: &str) -> Vec<(usize, usize)> {
     out
 }
 
-/// Lowercase alphanumeric characters only.
 pub(crate) fn letters(text: &str) -> String {
     text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
@@ -87,7 +86,6 @@ fn push_code(out: &mut String, last: &mut char, code: char) {
     *last = code;
 }
 
-/// Levenshtein distance over any comparable sequence.
 pub(crate) fn distance<T: PartialEq>(a: &[T], b: &[T]) -> usize {
     if a.is_empty() {
         return b.len();

@@ -13,7 +13,6 @@ fn sub(from: &str, to: &str, at: u32) -> EditOp {
     EditOp::Sub { from: from.into(), to: to.into(), at }
 }
 
-/// Stands in for the store: assigns ids to new rows and upserts the rest, linking new rules to new entries.
 #[derive(Default)]
 struct Store {
     dict: Vec<DictionaryEntry>,
