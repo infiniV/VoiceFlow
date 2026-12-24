@@ -298,6 +298,8 @@ case("the launcher says the package name", "deb rpm AppImage", "Name=VoiceFlow",
 case("the launcher starts something else", "deb rpm", "Exec", sub(f"{DESKTOP}/voiceflow.desktop", "Exec=voiceflow", "Exec=/build/voiceflow"))
 case("no uinput rule", "deb rpm", "uinput rule", remove(UDEV))
 case("a wider uinput rule", "deb rpm", "uinput rule", add(UDEV, 'KERNEL=="uinput", MODE="0666"\n'))
+case("a uinput rule for everybody", "deb rpm", "gives the device to others", add(UDEV, 'KERNEL=="uinput", MODE="0666"\n'))
+case("the uinput rule's risk is not told", "deb rpm", "send key presses", lambda p: setattr(p, "long", "Installs a rule for /dev/uinput."))
 case("the uinput rule is not explained", "deb rpm", "description", lambda p: setattr(p, "long", "Local dictation."))
 case("the uinput rule is not switched on", "deb rpm", "after install", lambda p: setattr(p, "postinst", None))
 

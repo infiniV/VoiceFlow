@@ -1,4 +1,4 @@
-//! A Wayland compositor for the tests: a seat and a clipboard, nothing on any screen.
+//! A Wayland compositor for the tests: a seat, a clipboard and a keymap, nothing on any screen.
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -14,6 +14,7 @@ use wayland_protocols_wlr::data_control::v1::server::{
     zwlr_data_control_offer_v1::{self as offer, ZwlrDataControlOfferV1 as Offer},
     zwlr_data_control_source_v1::{self as source, ZwlrDataControlSourceV1 as Source},
 };
+use wayland_server::protocol::wl_keyboard::{self, WlKeyboard};
 use wayland_server::protocol::wl_seat::{self, WlSeat};
 use wayland_server::{Client, DataInit, Dispatch, Display, DisplayHandle, GlobalDispatch, New, Resource};
 
@@ -34,8 +35,17 @@ pub(crate) struct Compositor {
 
 impl Compositor {
     pub fn start(clipboard: Selection) -> Compositor {
+        Self::run(clipboard, None)
+    }
+
+    /// One whose seat has a keyboard with this keymap.
+    pub fn with_keymap(text: &[u8]) -> Compositor {
+        Self::run(Selection::new(), Some(text.to_vec()))
+    }
+
+    fn run(clipboard: Selection, keymap: Option<Vec<u8>>) -> Compositor {
         let (ask, asked) = channel();
-        std::thread::spawn(move || run(clipboard, &asked));
+        std::thread::spawn(move || run(clipboard, keymap, &asked));
         Compositor { ask }
     }
 
@@ -78,17 +88,18 @@ enum Owner {
 }
 
 struct State {
+    keymap: Option<Vec<u8>>,
     owner: Owner,
     devices: Vec<Device>,
     offered: Vec<(Source, String)>,
 }
 
-fn run(clipboard: Selection, asked: &Receiver<Ask>) {
+fn run(clipboard: Selection, keymap: Option<Vec<u8>>, asked: &Receiver<Ask>) {
     let mut display: Display<State> = Display::new().unwrap();
     let mut dh = display.handle();
     dh.create_global::<State, WlSeat, _>(1, ());
     dh.create_global::<State, Manager, _>(2, ());
-    let mut st = State { owner: Owner::OtherApp(clipboard), devices: Vec::new(), offered: Vec::new() };
+    let mut st = State { keymap, owner: Owner::OtherApp(clipboard), devices: Vec::new(), offered: Vec::new() };
     loop {
         display.dispatch_clients(&mut st).unwrap();
         display.flush_clients().unwrap();
@@ -154,17 +165,40 @@ impl State {
 }
 
 impl GlobalDispatch<WlSeat, ()> for State {
-    fn bind(_: &mut State, _: &DisplayHandle, _: &Client, r: New<WlSeat>, _: &(), init: &mut DataInit<'_, State>) {
-        init.init(r, ());
+    fn bind(st: &mut State, _: &DisplayHandle, _: &Client, r: New<WlSeat>, _: &(), init: &mut DataInit<'_, State>) {
+        let seat = init.init(r, ());
+        seat.capabilities(
+            st.keymap.iter().fold(wl_seat::Capability::empty(), |c, _| c | wl_seat::Capability::Keyboard),
+        );
     }
 }
 
 impl Dispatch<WlSeat, ()> for State {
     fn request(
-        _: &mut State,
+        st: &mut State,
         _: &Client,
         _: &WlSeat,
-        _: wl_seat::Request,
+        request: wl_seat::Request,
+        _: &(),
+        _: &DisplayHandle,
+        init: &mut DataInit<'_, State>,
+    ) {
+        if let (wl_seat::Request::GetKeyboard { id }, Some(keymap)) = (request, &st.keymap) {
+            let keyboard = init.init(id, ());
+            let fd = rustix::fs::memfd_create("keymap", rustix::fs::MemfdFlags::CLOEXEC).unwrap();
+            let mut file = std::fs::File::from(fd);
+            std::io::Write::write_all(&mut file, &[keymap, &b"\0"[..]].concat()).unwrap();
+            keyboard.keymap(wl_keyboard::KeymapFormat::XkbV1, file.as_fd(), keymap.len() as u32 + 1);
+        }
+    }
+}
+
+impl Dispatch<WlKeyboard, ()> for State {
+    fn request(
+        _: &mut State,
+        _: &Client,
+        _: &WlKeyboard,
+        _: wl_keyboard::Request,
         _: &(),
         _: &DisplayHandle,
         _: &mut DataInit<'_, State>,

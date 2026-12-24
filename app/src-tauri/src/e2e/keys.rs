@@ -27,6 +27,18 @@ pub fn any_down() -> bool {
     lock(&DOWN).as_ref().is_some_and(|d| !d.is_empty())
 }
 
+/// With `VOICEFLOW_HEARS_ITSELF` the desktop reports the app's own paste keys as the talk key, as every desktop does that
+/// can't tell them from the keyboard's. Call it while they are down.
+pub fn echo_paste() {
+    if std::env::var_os("VOICEFLOW_HEARS_ITSELF").is_some()
+        && let Some(tx) = KEYS.get()
+    {
+        for ev in [HotkeyEvent::Pressed(Action::Hold), HotkeyEvent::Released(Action::Hold)] {
+            tx.send(ev).ok();
+        }
+    }
+}
+
 /// Moves a key. `heard: false` moves it without telling the app, like a compositor that drops the release. `audio` is
 /// the WAV the take this press starts will read.
 pub fn inject(

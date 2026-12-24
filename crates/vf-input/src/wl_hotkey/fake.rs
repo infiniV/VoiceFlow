@@ -24,6 +24,8 @@ enum Ask {
     Key(u32, u32, bool),
     /// Lines in the settings file that use these ways, as of its latest reading.
     Lines(Vec<Way>),
+    /// The next question is answered this much later, and by the lines before these.
+    LinesLate(Vec<Way>, Duration),
     Asked(SyncSender<Vec<Way>>),
     Bound(SyncSender<Vec<Way>>),
     Remove,
@@ -61,6 +63,11 @@ impl Fake {
         self.ask(Ask::Lines(lines.to_vec()));
     }
 
+    /// The file changes while the next question is open.
+    pub fn lines_late(&self, lines: &[Way], by: Duration) {
+        self.ask(Ask::LinesLate(lines.to_vec(), by));
+    }
+
     /// Every way a client ever asked for, in order.
     pub fn asked(&self) -> Vec<Way> {
         let (tx, rx) = sync_channel(1);
@@ -94,6 +101,7 @@ struct Hotkey {
 
 struct State {
     lines: Vec<Way>,
+    late: Option<(Vec<Way>, Duration)>,
     asked: Vec<Way>,
     bound: Vec<Hotkey>,
 }
@@ -107,7 +115,7 @@ fn run(offers: Offers, lines: Vec<Way>, asks: &Receiver<(Ask, SyncSender<()>)>) 
     if let Some(v) = offers.xx {
         dh.create_global::<State, x_manager::XxHotkeyManagerV1, _>(v, ());
     }
-    let mut st = State { lines, asked: vec![], bound: vec![] };
+    let mut st = State { lines, late: None, asked: vec![], bound: vec![] };
     loop {
         display.dispatch_clients(&mut st).unwrap();
         display.flush_clients().unwrap();
@@ -127,6 +135,7 @@ fn run(offers: Offers, lines: Vec<Way>, asks: &Receiver<(Ask, SyncSender<()>)>) 
                 st.lines = lines;
                 st.revoke_taken();
             }
+            Ask::LinesLate(lines, by) => st.late = Some((lines, by)),
             Ask::Asked(tx) => tx.send(st.asked.clone()).unwrap(),
             Ask::Bound(tx) => tx.send(st.bound.iter().map(|h| h.way).collect()).unwrap(),
             Ask::Remove => {
@@ -189,6 +198,11 @@ impl State {
         }
         if permitted && !taken {
             self.bound.push(Hotkey { object, way, held: false });
+        }
+        // Nothing is sent before this returns.
+        if let Some((lines, by)) = self.late.take() {
+            std::thread::sleep(by);
+            self.lines = lines;
         }
     }
 }

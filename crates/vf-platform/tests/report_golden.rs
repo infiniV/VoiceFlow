@@ -2,12 +2,12 @@
 
 use std::path::PathBuf;
 use vf_core::{
-    Capabilities, CheckState, ClipboardMethod, Compositor, HotkeyMethod, InjectMethod, Os, OverlayMethod, Session,
+    Capabilities, CheckState, ClipboardMethod, Compositor, Fix, HotkeyMethod, InjectMethod, Os, OverlayMethod, Session,
     Settings,
 };
 use vf_input::{Reach, Route};
 use vf_platform::hypr_binds::{HoldBinds, KeyUp};
-use vf_platform::{Live, report, report_live};
+use vf_platform::{Live, PasteNow, paste_row, report, report_live};
 
 fn wayland(compositor: Compositor) -> Session {
     Session::Wayland { compositor }
@@ -72,7 +72,7 @@ fn hyprland_056() -> Capabilities {
 
 fn answered(route: Route, binds: Option<HoldBinds>) -> Live {
     let reach = Reach { method: Some(HotkeyMethod::WaylandHotkey), route: Some(route), ..Reach::default() };
-    Live { binds, reach }
+    Live { binds, reach, paste: None }
 }
 
 fn sway() -> Capabilities {
@@ -88,7 +88,7 @@ fn x11() -> Capabilities {
         &[InjectMethod::XTest],
         &[ClipboardMethod::X11],
     );
-    c.overlay = OverlayMethod::X11OverrideRedirect;
+    c.overlay = OverlayMethod::None;
     c.tray = false;
     c
 }
@@ -106,14 +106,14 @@ fn check_live(name: &str, caps: Capabilities, live: Live) {
     }
     let actual = serde_json::to_string_pretty(&report).unwrap() + "\n";
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden").join(format!("{name}.json"));
-    if std::env::var_os("UPDATE_GOLDEN").is_some() {
-        std::fs::write(&path, &actual).unwrap();
-    }
     // The goldens hold what an installed VoiceFlow says; tests run as a dev or test build.
     let me = vf_core::Profile::current();
     let actual = actual
         .replace(&format!("{}:", me.app_id), "io.github.infiniv.VoiceFlow:")
         .replace(&format!("{}:", me.name), "VoiceFlow:");
+    if std::env::var_os("UPDATE_GOLDEN").is_some() {
+        std::fs::write(&path, &actual).unwrap();
+    }
     let expected = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     assert_eq!(actual, expected, "{name}: report differs from {}", path.display());
 }
@@ -121,6 +121,12 @@ fn check_live(name: &str, caps: Capabilities, live: Live) {
 #[test]
 fn gnome_report() {
     check("gnome", gnome());
+}
+
+/// From the AppImage, before the user has agreed.
+#[test]
+fn gnome_asks_report() {
+    check("gnome-asks", Capabilities { inject: vec![InjectMethod::RemoteDesktop], ..gnome() });
 }
 
 #[test]
@@ -156,6 +162,50 @@ fn sway_report() {
 #[test]
 fn x11_report() {
     check("x11", x11());
+}
+
+/// GNOME and KDE in every state of pasting: the user reads what works, or the one thing to do.
+#[test]
+fn paste_row_says_what_to_do() {
+    use InjectMethod::{RemoteDesktop, Uinput};
+    let mut said = Vec::new();
+    for (desktop, base) in [("GNOME", gnome()), ("KDE", kde())] {
+        for (inject, works, rule) in [
+            (vec![Uinput, RemoteDesktop], true, true),
+            (vec![RemoteDesktop], true, false),
+            (vec![RemoteDesktop], false, false),
+            (vec![Uinput, RemoteDesktop], false, true),
+            (vec![Uinput], false, true),
+            (vec![], false, true),
+            (vec![], false, false),
+        ] {
+            let caps = Capabilities { inject: inject.clone(), ..base.clone() };
+            let row = paste_row(&caps, &PasteNow { works, rule });
+            assert_eq!(row.state == CheckState::Ok, works, "{desktop} {inject:?}: {}", row.why);
+            assert_eq!(row.why.starts_with("Works"), works, "{desktop} {inject:?}: {}", row.why);
+            assert_eq!(row.state == CheckState::Missing, row.fix.is_some(), "{desktop} {inject:?}");
+            assert!(works || row.why.contains("copies the text"), "{}", row.why);
+            let to_do = row.fix.map(|f| match f {
+                Fix::Allow { label } | Fix::Command { label, .. } => label,
+                other => panic!("{other:?}"),
+            });
+            said.push(format!("{desktop} {inject:?} works={works} rule={rule}\n  {}\n  {to_do:?}\n", row.why));
+        }
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/paste.txt");
+    if std::env::var_os("UPDATE_GOLDEN").is_some() {
+        std::fs::write(&path, said.concat()).unwrap();
+    }
+    assert_eq!(said.concat(), std::fs::read_to_string(&path).unwrap());
+}
+
+/// The command is shown to be pasted into a shell as root, so it says exactly what the packaged rule says.
+#[test]
+fn the_command_installs_the_packaged_rule() {
+    let row = paste_row(&sway(), &PasteNow { works: false, rule: false });
+    let Some(Fix::Command { cmd, needs_root: true, .. }) = row.fix else { panic!("{row:?}") };
+    let packaged = include_str!("../../../packaging/linux/70-voiceflow-uinput.rules");
+    assert!(cmd.starts_with(&format!("echo '{}' | sudo tee /etc/", packaged.lines().last().unwrap())), "{cmd}");
 }
 
 #[test]

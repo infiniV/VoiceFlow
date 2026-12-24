@@ -153,14 +153,16 @@ impl Core {
 
     pub fn report(&self) -> vf_core::CapabilityReport {
         let settings = self.settings();
-        let caps = self.caps_now();
+        let caps = crate::windows::shown_caps(self);
         // Lazily, here rather than in probe(): one read-only `hyprctl binds -j` (capped at 500 ms) tells whether the
         // user added the portal hold bind, which no portal call reports.
         let hyprland = vf_core::Session::Wayland { compositor: vf_core::Compositor::Hyprland };
         let binds = (self.caps.session == hyprland).then(vf_platform::hypr_binds::query).flatten();
         // Busy only for the moment the keys are being changed.
         let reach = self.hotkeys.try_lock().ok().and_then(|h| h.as_ref().map(|h| h.reach())).unwrap_or_default();
-        let mut report = vf_platform::report_live(&caps, &settings, &vf_platform::Live { binds, reach });
+        let paste = Some(vf_platform::PasteNow::new(self.output.may_paste()));
+        let live = vf_platform::Live { binds, reach, paste };
+        let mut report = vf_platform::report_live(&caps, &settings, &live);
         // Without the permission the key's own error only repeats what the row already says.
         if !vf_platform::waits_for_permission(&caps)
             && let Some(why) = lock(&self.hotkey_error).clone()
@@ -221,6 +223,9 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
     #[cfg(feature = "e2e")]
     vf_llm::secrets::install(Arc::new(vf_llm::secrets::FileStore::new(paths.data_dir.join("secrets.json"))));
 
+    #[cfg(feature = "e2e")]
+    let caps = crate::e2e::pretended().unwrap_or_else(vf_platform::probe);
+    #[cfg(not(feature = "e2e"))]
     let caps = vf_platform::probe();
     log::info!("probe: {caps:?}");
     let (settings, lost) = store.load_settings().unwrap_or_else(|e| {
@@ -240,7 +245,11 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
     let downloader = Arc::new(Downloader::new(paths.models.clone()));
     let hands = Arc::new(vf_input::Hands::default());
     let on_keys = hands.clone();
-    let output = output_for(&caps).with_modifier_probe(Arc::new(move || on_keys.on_keys(Instant::now())));
+    let permission = Arc::new(PastePermission { store: store.clone(), app: app.clone() });
+    let own_keys = hands.clone();
+    let output = output_for(&caps, permission)
+        .with_modifier_probe(Arc::new(move || on_keys.on_keys(Instant::now())))
+        .with_keys_notice(Arc::new(move |chord| own_keys.pasting(chord, Instant::now())));
 
     let (job_tx, job_rx) = mpsc::channel::<JobUpdate>(64);
     let jobs = JobQueue::new(meet_stt.clone() as Arc<dyn SpeechEngine>, None, job_tx);
@@ -319,19 +328,47 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
     Ok(core)
 }
 
+/// The desktop's permission to paste, kept beside the history. Every page hears when it comes or goes.
+struct PastePermission {
+    store: Arc<Store>,
+    app: AppHandle,
+}
+
+const PASTE_TOKEN: &str = "paste_token";
+
+impl vf_output::PasteMemory for PastePermission {
+    fn token(&self) -> Option<String> {
+        self.store.meta(PASTE_TOKEN).ok().flatten().filter(|t| !t.is_empty())
+    }
+
+    fn keep(&self, token: Option<&str>) {
+        if let Err(e) = self.store.set_meta(PASTE_TOKEN, token.unwrap_or_default()) {
+            log::error!("keeping the permission to paste: {e:#}");
+        }
+        if let Some(core) = self.app.try_state::<Arc<Core>>() {
+            CapabilitiesEvent(core.report()).emit(&self.app).ok();
+        }
+    }
+}
+
 #[cfg(feature = "e2e")]
-fn output_for(caps: &Capabilities) -> vf_output::Output {
+fn output_for(caps: &Capabilities, permission: Arc<PastePermission>) -> vf_output::Output {
     if headless() {
         let sink = crate::e2e::E2eDir::current().sink();
         log::info!("headless: delivering to {}", sink.display());
-        return vf_output::Output::file_sink(&sink, Some(Arc::new(crate::e2e::keys::any_down)));
+        let fingers = || {
+            crate::e2e::keys::echo_paste();
+            crate::e2e::keys::any_down()
+        };
+        let output = vf_output::Output::file_sink(&sink, Some(Arc::new(fingers)));
+        return if crate::e2e::pretended().is_some() { output.with_ladder(&caps.inject) } else { output };
     }
-    vf_output::Output::new(caps)
+    vf_output::Output::new(caps, permission)
 }
 
 #[cfg(not(feature = "e2e"))]
-fn output_for(caps: &Capabilities) -> vf_output::Output {
-    vf_output::Output::new(caps)
+fn output_for(caps: &Capabilities, permission: Arc<PastePermission>) -> vf_output::Output {
+    vf_output::Output::new(caps, permission)
 }
 
 /// The history of VoiceFlow 1 that can still be copied.
@@ -470,7 +507,13 @@ async fn start_hotkeys(core: Arc<Core>) {
 pub async fn handle_keys(core: Arc<Core>, mut rx: mpsc::Receiver<vf_input::KeyEdge>) {
     use vf_input::{Action, KeyEdge};
     while let Some(edge) = rx.recv().await {
-        core.hands.edge(&edge, Instant::now());
+        let action = match edge {
+            KeyEdge::Down(action) | KeyEdge::Up { action, .. } => action,
+        };
+        if !core.hands.edge(&edge, || trigger(&core, action), Instant::now()) {
+            log::debug!("hotkeys: {} was the app's own paste", action.id());
+            continue;
+        }
         match edge {
             KeyEdge::Down(Action::PasteLast) => {
                 // Its own task: the paste waits for the key to come up, which is a later edge on this channel.
@@ -489,6 +532,24 @@ pub async fn handle_keys(core: Arc<Core>, mut rx: mpsc::Receiver<vf_input::KeyEd
             }
         }
     }
+}
+
+/// The keys `action` is on: what the desktop says, which can differ from what was asked for, else the settings.
+fn trigger(core: &Core, action: vf_input::Action) -> String {
+    use vf_input::Action;
+    let given = core.hotkeys.try_lock().ok().and_then(|h| {
+        let given = h.as_ref()?.triggers().into_iter().find(|(a, t)| *a == action && !t.is_empty())?;
+        Some(given.1)
+    });
+    let hotkeys = core.settings().hotkeys;
+    let set = match action {
+        Action::Hold => hotkeys.hold,
+        Action::Toggle => hotkeys.toggle,
+        Action::FixLast => hotkeys.fix_last,
+        Action::PasteLast => hotkeys.paste_last,
+        Action::LanguageHold => hotkeys.language_hold,
+    };
+    given.or(set.map(|c| c.to_string())).unwrap_or_default()
 }
 
 /// What a key edge means to the take machine, if it is about dictation.
@@ -648,7 +709,7 @@ mod tests {
         for (at, ev) in heard {
             tokio::time::sleep_until((t0 + Duration::from_millis(*at)).into()).await;
             for edge in wd.event(*ev, t0.elapsed()) {
-                hands.edge(&edge, Instant::now());
+                assert!(hands.edge(&edge, || "Ctrl+Super".into(), Instant::now()));
                 let Some(event) = take_event(edge) else { continue };
                 let mut effects = machine.step(event, *at);
                 if let Some(Effect::OpenMic(s)) = effects.last().cloned() {

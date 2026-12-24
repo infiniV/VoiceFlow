@@ -44,6 +44,8 @@ pub enum HotkeyMethod {
 pub enum InjectMethod {
     VirtualKeyboard,
     Uinput,
+    /// The desktop presses the keys, once the user has agreed (GNOME and KDE).
+    RemoteDesktop,
     XTest,
     WtypeBin,
     /// Hyprland sends the keys to one window, whether or not it has the focus.
@@ -104,10 +106,27 @@ pub struct CheckRow {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 pub enum Fix {
-    Snippet { label: String, text: String },
-    Command { label: String, cmd: String, needs_root: bool },
-    Link { label: String, url: String },
-    OpenSettings { label: String, pane: String },
+    Snippet {
+        label: String,
+        text: String,
+    },
+    Command {
+        label: String,
+        cmd: String,
+        needs_root: bool,
+    },
+    Link {
+        label: String,
+        url: String,
+    },
+    OpenSettings {
+        label: String,
+        pane: String,
+    },
+    /// A button. The desktop then asks the user whether VoiceFlow may paste.
+    Allow {
+        label: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
