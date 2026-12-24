@@ -57,11 +57,13 @@ const DAY_MS = 86_400_000;
 /** Whether a take without text can still be saved, and until when. */
 export function recordingNote(t: Take): string {
   if (!t.has_audio) return "There is no recording of it.";
-  if (t.saved) return "Your recording is safe, and kept while it is starred.";
-  if (!t.ended_at) return "Your recording is safe.";
+  // "Safe" is for words that were lost, not for a silent microphone.
+  const start = wantsRetry(t) ? "Your recording is safe, and kept" : "The recording is kept";
+  if (t.saved) return `${start} while it is starred.`;
+  if (!t.ended_at) return `${start}.`;
   const until = new Date(Date.parse(t.ended_at) + DAY_MS).toISOString();
   const day = dayLabel(until);
-  return `Your recording is safe, and kept until ${day === "Today" ? "today" : "tomorrow"} ${timeOfDay(until)}.`;
+  return `${start} until ${day === "Today" ? "today" : "tomorrow"} ${timeOfDay(until)}.`;
 }
 
 /** Letters and digits only, so "Lease," and "lease" are the same word. */

@@ -1,4 +1,5 @@
 import { events } from "@/lib/bindings";
+import { marks, textOf } from "@/dashboard/takes";
 import { deepMerge } from "@/lib/merge";
 import type {
   DictionaryEntry_Serialize,
@@ -162,8 +163,8 @@ export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandH
       return row;
     },
     historyList: ({ query }) => {
-      const q = query.search?.toLowerCase().trim();
-      const hits = q ? history.filter((h) => (h.fin ?? h.pasted).toLowerCase().includes(q)) : history;
+      const terms = query.search?.trim().split(/\s+/).filter(Boolean) ?? [];
+      const hits = history.filter((h) => terms.every((q) => marks(textOf(h), q).some((m) => m.hit)));
       return { items: hits.slice(query.offset, query.offset + query.limit), total: hits.length };
     },
     historyEdit: ({ id, fin }) => {

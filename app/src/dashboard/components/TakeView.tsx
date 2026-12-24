@@ -69,12 +69,13 @@ export function TakeView({ take, lead = false, query = "", draft, saving, playin
       <Action onClick={on.remove}>Delete</Action>
     </>
   );
+  const Retry = lead ? Button : Action;
   const again = !has && take.has_audio && (
     <>
-      <Button variant={lead ? "main" : undefined} data-do="retry" disabled={second?.busy} onClick={() => on.tryAgain()}>
+      <Retry {...(lead ? { variant: "main" } : { strong: true })} data-do="retry" disabled={second?.busy} onClick={() => on.tryAgain()}>
         {second?.busy ? "Writing it down again…" : "Try again"}
-      </Button>
-      <Play button playing={playing} on={on} total={take.audio_ms} />
+      </Retry>
+      <Play button={lead} playing={playing} on={on} total={take.audio_ms} />
     </>
   );
 
@@ -96,9 +97,12 @@ export function TakeView({ take, lead = false, query = "", draft, saving, playin
     return (
       <article aria-label="Latest dictation" data-take={take.id} className="grid gap-4">
         <div>
-          <p className="small soft" role="status">
-            {what}
-            {what && " "}
+          {what && (
+            <p className="small soft" role="status">
+              {what}
+            </p>
+          )}
+          <p className="small soft">
             {dayLabel(take.created_at)} at {timeOfDay(take.created_at)}
             {take.app ? ", in " : ", "}
             {about}
@@ -216,7 +220,7 @@ function Editor({ draft, saving, on }: { draft: string; saving: boolean; on: Tak
         className="read"
         value={draft}
         disabled={saving}
-        rows={Math.min(14, Math.max(3, Math.ceil(draft.length / 62) + 1))}
+        rows={Math.min(14, Math.max(3, Math.ceil(draft.length / 76) + 1))}
         onFocus={(e) => e.target.setSelectionRange(e.target.value.length, e.target.value.length)}
         onChange={(e) => on.type(e.target.value)}
         onKeyDown={(e) => {
