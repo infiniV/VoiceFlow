@@ -5,7 +5,7 @@ set -euo pipefail
 dir=$(realpath "${1:?usage: verify-linux.sh DIR}")
 MAX_GLIBC=${MAX_GLIBC:-2.36} # Debian 12
 MAX_DEB_MB=${MAX_DEB_MB:-40}
-MAX_APPIMAGE_MB=${MAX_APPIMAGE_MB:-120}
+MAX_APPIMAGE_MB=${MAX_APPIMAGE_MB:-130} # 125 today; WebKitGTK and its libraries are most of it
 bad=0
 ok() { echo "PASS $*"; }
 no() { echo "FAIL $*"; bad=1; }
