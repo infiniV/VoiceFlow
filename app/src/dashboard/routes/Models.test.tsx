@@ -12,6 +12,13 @@ describe("Models", () => {
     expect(screen.getByRole("progressbar", { name: /Whisper Large v3 Turbo/ })).toBeInTheDocument();
   });
 
+  it("labels model families for display", async () => {
+    renderRoute("/models");
+    const row = await screen.findByTestId("model-qwen3-asr-0.6b-q8");
+    expect(within(row).getByText(/^Qwen3-ASR · /)).toBeInTheDocument();
+    expect(within(screen.getByTestId("model-cohere-transcribe-2b")).getByText(/^Cohere Transcribe · /)).toBeInTheDocument();
+  });
+
   it("downloads a model and follows model events", async () => {
     const { calls } = renderRoute("/models");
     const row = await screen.findByTestId("model-whisper-base-en");

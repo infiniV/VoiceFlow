@@ -186,6 +186,7 @@ export function modelsFixture(): ModelRow_Serialize[] {
     { spec: spec("whisper-base-en", "Whisper Base (English)", "Whisper", 148_000_000, "LowRam", ["en"]), status: "Missing", selected: false },
     { spec: spec("whisper-large-v3-turbo", "Whisper Large v3 Turbo", "Whisper", 1_620_000_000, "Multilingual", ["99 languages"], { gpu_recommended: true }), status: { Downloading: { done: 712_000_000, total: 1_620_000_000, bps: 18_400_000 } }, selected: false },
     { spec: spec("cohere-transcribe-2b", "Cohere Transcribe 2B", "CohereTranscribe", 2_100_000_000, "Accurate", ["en", "+13"], { gpu_recommended: true }), status: "Missing", selected: false },
+    { spec: spec("qwen3-asr-0.6b-q8", "Qwen3-ASR 0.6B", "Qwen3Asr", 850_000_000, "Multilingual", ["zh", "en", "+28"]), status: "Missing", selected: false },
     { spec: spec("whisper-small", "Whisper Small", "Whisper", 488_000_000, "Dictionary", ["99 languages"]), status: { Failed: { error: "checksum mismatch" } }, selected: false },
     { spec: spec("silero-vad-5", "Silero VAD 5", "Vad", 2_300_000, "Aux", []), status: "Ready", selected: false },
   ];

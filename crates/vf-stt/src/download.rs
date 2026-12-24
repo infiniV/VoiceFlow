@@ -253,6 +253,10 @@ fn family_of(arch: &str) -> ModelFamily {
         ModelFamily::Parakeet
     } else if a.contains("cohere") {
         ModelFamily::CohereTranscribe
+    } else if a.contains("qwen") {
+        ModelFamily::Qwen3Asr
+    } else if a.contains("gigaam") {
+        ModelFamily::GigaAm
     } else if a.contains("silero") || a.contains("vad") {
         ModelFamily::Vad
     } else {
@@ -471,6 +475,15 @@ mod tests {
         dl.delete(&spec).unwrap();
         assert_eq!(dl.status(&spec), ModelStatus::Missing);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn family_of_detects_new_archs() {
+        assert_eq!(family_of("qwen3_asr"), ModelFamily::Qwen3Asr);
+        assert_eq!(family_of("gigaam"), ModelFamily::GigaAm);
+        assert_eq!(family_of("parakeet"), ModelFamily::Parakeet);
+        assert_eq!(family_of("cohere_transcribe"), ModelFamily::CohereTranscribe);
+        assert_eq!(family_of("whisper"), ModelFamily::Whisper);
     }
 
     #[test]

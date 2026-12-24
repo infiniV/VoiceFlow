@@ -2,8 +2,18 @@ use crate::{AppId, Chord, DeviceKey, HotkeyMethod, ModelId, ProviderId};
 use serde::{Deserialize, Serialize};
 
 /// Catalog ids `validate` accepts. Imported model files use the `custom:` prefix.
-pub const KNOWN_MODELS: &[&str] =
-    &["cohere-2-nano-q8", "cohere-2-nano-q4", "parakeet-v3-q8", "parakeet-110m-q8", "cohere-2-q4", "whisper-turbo-q4"];
+pub const KNOWN_MODELS: &[&str] = &[
+    "cohere-2-nano-q8",
+    "cohere-2-nano-q4",
+    "parakeet-v3-q8",
+    "parakeet-110m-q8",
+    "cohere-2-q4",
+    "whisper-turbo-q4",
+    "parakeet-unified-en-q8",
+    "qwen3-asr-0.6b-q8",
+    "qwen3-asr-1.7b-q4",
+    "gigaam-v4-q8",
+];
 pub const DEFAULT_MODEL: &str = "cohere-2-nano-q8";
 pub const CUSTOM_MODEL_PREFIX: &str = "custom:";
 

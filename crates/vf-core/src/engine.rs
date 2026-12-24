@@ -26,6 +26,8 @@ pub enum ModelFamily {
     Whisper,
     Diarization,
     Vad,
+    Qwen3Asr,
+    GigaAm,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]

@@ -527,7 +527,7 @@ export type ModelEvent = {
 	status: ModelStatus,
 };
 
-export type ModelFamily = "CohereTranscribe" | "Parakeet" | "Whisper" | "Diarization" | "Vad";
+export type ModelFamily = "CohereTranscribe" | "Parakeet" | "Whisper" | "Diarization" | "Vad" | "Qwen3Asr" | "GigaAm";
 
 export type ModelId = string;
 
