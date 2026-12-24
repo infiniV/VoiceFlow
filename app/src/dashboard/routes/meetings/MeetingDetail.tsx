@@ -68,7 +68,7 @@ export function MeetingDetailPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const audio = useRef<HTMLAudioElement>(null);
-  const { data, error, reload, setData } = useLoad(() => commands.recordingGet(id), [id]);
+  const { data, error, reload, setData } = useLoad(() => commands.recordingGet(id), id);
   const [active, setActive] = useState<number | null>(null);
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
   const [format, setFormat] = useState<ExportFormat>("Md");
