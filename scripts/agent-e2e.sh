@@ -85,7 +85,7 @@ done < <("$ROOT/scripts/e2e-data.sh" "$RES/data" 2>"$RES/data.err")
 while read -r verdict name detail; do
   case $verdict in PASS | FAIL) pred "$verdict" "$name" "${detail#:: }" ;; esac
 done < <("$ROOT/scripts/e2e-privacy.sh" "$RES/privacy" 2>"$RES/privacy.err")
-[ "$(grep -c ' privacy\.' "$SUMMARY")" -ge 27 ] || pred FAIL privacy.ran "$(tail -3 "$RES/privacy.err")"
+[ "$(grep -c ' privacy\.' "$SUMMARY")" -ge 31 ] || pred FAIL privacy.ran "$(tail -3 "$RES/privacy.err")"
 
 # The app finds this git first. It is the real one, and hangs while the file `slow` is there.
 mkdir -p "$RES/bin"

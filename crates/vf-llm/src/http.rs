@@ -13,7 +13,7 @@ pub enum LlmError {
         message: String,
     },
     Timeout,
-    /// The user turned the network off. Nothing was sent.
+    /// The user turned the network off, before the request or while it was under way.
     Offline,
     Network(String),
     /// The provider declined to answer (Anthropic `stop_reason: "refusal"`).

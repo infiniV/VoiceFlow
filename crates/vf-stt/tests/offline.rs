@@ -21,7 +21,7 @@ async fn a_download_obeys_the_offline_switch() {
             seen.fetch_add(1, Ordering::SeqCst);
             tokio::spawn(async move {
                 let mut buf = [0u8; 2048];
-                sock.read(&mut buf).await.ok();
+                let _request = sock.read(&mut buf).await;
                 // A thousand bytes of a million, then silence.
                 sock.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 1000000\r\n\r\n").await.ok();
                 sock.write_all(&[7u8; 1000]).await.ok();

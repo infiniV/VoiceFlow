@@ -50,9 +50,10 @@ watched() { strace -f -qq -s 0 -e trace=connect,sendto,sendmsg,sendmmsg -e signa
 # Everything sent to an internet address, a name lookup too.
 seen() { grep -cE 'sa_family=AF_INET' "$TRACE" 2>/dev/null; }
 
-# A server that counts connections and answers like an AI service. Under /bad its error quotes what it was sent.
+# A server that counts connections and answers like an AI service. Under /bad its error quotes what it was sent, and
+# under /slow it takes longer than anybody waits.
 python3 -I -c "
-import http.server, json, re, sys
+import http.server, json, re, sys, time
 class S(http.server.ThreadingHTTPServer):
     def get_request(self):
         got = super().get_request(); open(sys.argv[1], 'a').write('x'); return got
@@ -64,6 +65,7 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         said = json.loads(self.rfile.read(int(self.headers['content-length'])))['messages'][-1]['content']
         said = re.sub('</?transcript>', '', said).strip()
+        if self.path.startswith('/slow'): open(sys.argv[1] + '.slow', 'a').write('x'); time.sleep(40)
         if self.path.startswith('/bad'): self.reply(400, {'error': {'message': 'cannot process: ' + said}})
         else: self.reply(200, {'choices': [{'message': {'content': said + '!'}, 'finish_reason': 'stop'}]})
     def log_message(self, *a): pass
@@ -117,7 +119,7 @@ take() { # take [words the speech model shall hear]: one dictation; prints its t
   "$A" wait TakeEvent --since "$m" --timeout 120 >/dev/null || { echo "never ended"; return; }
   newest
 }
-service() { # service <good|bad>
+service() { # service <good|bad|slow>
   call provider_upsert "{\"provider\":{\"id\":\"fake-$1\",\"kind\":\"OpenAiCompatible\",\"name\":\"Fake\",\"base_url\":\"http://127.0.0.1:$PORT/$1\",\"default_model\":\"m\"},\"api_key\":\"$KEY\"}" >/dev/null
   change "s['text']['cleanup'].update(enabled=True, provider='fake-$1')"
 }
@@ -159,6 +161,36 @@ change "s['general']['offline']=False; s['meetings']['auto_summarize']=False"
 call provider_test '{"id":"fake-good"}' >/dev/null
 [ "$(hits)" -gt "$before" ] && [ "$(seen)" -gt 0 ] && pass "online_is_counted" || fail "online_is_counted :: $(hits) after $before, strace $(seen)"
 is take_names_the_service "$(take "$SAID")" "$SAID!|{\"Service\": \"Fake\"}"
+
+# The switch moves while a take is under way. Every take ends once, as delivered, and is not kept waiting for a service.
+offline() { change "s['general']['offline']=$1"; }
+moving() { # moving <name> <service> <switch before> <recording|rewriting: when it moves> <want>: text|where|outcome|ends
+  local m t ms got
+  service "$2"; offline "$3"; : >"$work/hits.slow"
+  call hear "{\"text\":\"$SAID\"}" >/dev/null
+  m=$("$A" mark)
+  "$A" ptt start --audio-file "$CLIP" >/dev/null
+  "$A" wait AudioFileEnd --contains Dictation --since "$m" --timeout 60 >/dev/null
+  [ "$4" = recording ] && { [ "$3" = True ] && offline False || offline True; }
+  t=$(date +%s%3N)
+  "$A" ptt stop >/dev/null
+  if [ "$4" = rewriting ]; then
+    for _ in $(seq 200); do [ -s "$work/hits.slow" ] && break; sleep 0.05; done
+    [ -s "$work/hits.slow" ] || fail "$1.the_service_was_asked"
+    t=$(date +%s%3N); offline True
+  fi
+  "$A" wait TakeEvent --since "$m" --timeout 60 >/dev/null
+  ms=$(($(date +%s%3N) - t)); sleep 0.5
+  got=$(call history_list '{"query":{"search":null,"offset":0,"limit":0}}' | py 'x=max(d["ok"]["items"],key=lambda x:x["id"]); print(x["pasted"], json.dumps(x["sent_to"]), json.dumps(x["outcome"]), sep="|")')
+  got="$got|$(tail -n +$((m + 1)) "$D/e2e/events.jsonl" | grep -c '"TakeEvent"')"
+  [ "$ms" -lt 5000 ] || fail "$1.at_once :: $ms ms"
+  is "$1" "$got" "$5" "$ms ms"
+}
+moving switched_on_while_recording slow False recording "$SAID|\"Nobody\"|\"Delivered\"|1"
+moving switched_on_while_rewriting slow False rewriting "$SAID|{\"Service\": \"Fake\"}|\"Delivered\"|1"
+moving switched_off_while_recording good True recording "$SAID!|{\"Service\": \"Fake\"}|\"Delivered\"|1"
+moving offline_never_waits_for_a_service slow True never "$SAID|\"Nobody\"|\"Delivered\"|1"
+offline False
 
 # 3. One word in every place that a log, a crash file or a report could take it from.
 service bad
