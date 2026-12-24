@@ -9,6 +9,7 @@ import type {
   Settings_Deserialize,
   Settings_Serialize,
   Suggestion,
+  UpdateState,
 } from "@/lib/bindings";
 import {
   capabilitiesFixture,
@@ -26,6 +27,7 @@ import {
   settingsFixture,
   statsFixture,
   suggestionsFixture,
+  updatesFixture,
 } from "@/mock/fixtures";
 import { pillShown } from "@/mock/pill";
 
@@ -64,11 +66,14 @@ export type MockOptions = {
   v1?: boolean;
   /** The last run ended in a crash. */
   crashed?: boolean;
+  /** What the updater found. */
+  update?: UpdateState;
 };
 
 export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandHandlers> {
   const live = opts.live ?? false;
   let v1 = opts.v1 ?? false;
+  let updates = updatesFixture(opts.update);
   let settings: Settings_Serialize = deepMerge(settingsFixture(), opts.settings);
   if (opts.onboarded === false) settings.general.onboarding_done = false;
   let history = opts.history ?? historyFixture();
@@ -153,6 +158,14 @@ export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandH
     crashedBefore: () => opts.crashed ?? false,
     reportText: () => reportFixture(),
     reportSave: () => null,
+    updates: () => updates,
+    updateCheck: () => {
+      online();
+      updates = updatesFixture(opts.update ?? "Nothing");
+      void events.updateEvent.emit(updates);
+      return null;
+    },
+    updateInstall: () => null,
     resetAll: ({ confirm, models: too }) => {
       if (confirm !== "RESET") throw { code: "confirm", message: "Type RESET to confirm" };
       settings = settingsFixture();

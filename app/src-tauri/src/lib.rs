@@ -19,6 +19,7 @@ pub mod reset;
 mod take;
 pub mod transcribe_cli;
 mod tray;
+mod updates;
 mod windows;
 
 use cli::Cli;
@@ -42,6 +43,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             report_text,
             report_save,
             crashed_before,
+            updates,
+            update_check,
+            update_install,
             dictation_start,
             dictation_stop,
             dictation_cancel,
@@ -105,6 +109,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             JobEvent,
             CapabilitiesEvent,
             LearnedEvent,
+            UpdateEvent,
         ])
         .dangerously_cast_bigints_to_number()
         .mocks()
@@ -196,6 +201,7 @@ pub fn run(cli: Cli) {
             #[cfg(feature = "e2e")]
             e2e::start_events(&handle);
             let core = core::start(&handle).map_err(|e| -> Box<dyn std::error::Error> { format!("{e:#}").into() })?;
+            updates::start(&core);
             #[cfg(feature = "e2e")]
             e2e::start_control(&handle);
             if core::headless() {
@@ -221,11 +227,11 @@ pub fn run(cli: Cli) {
         })
         .build(context)
         .expect("build tauri app");
-    app.run(|_, event| {
+    app.run(|app, event| match event {
         // Closing the last window keeps the tray app alive; only Quit exits.
-        if let RunEvent::ExitRequested { api, code: None, .. } = event {
-            api.prevent_exit();
-        }
+        RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
+        RunEvent::Exit => updates::on_quit(app),
+        _ => {}
     });
 }
 

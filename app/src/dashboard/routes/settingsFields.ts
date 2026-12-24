@@ -40,6 +40,7 @@ const defs = [
   { id: "look", group: "voiceflow", label: "Look", words: "appearance colour color dark light mode" },
   { id: "retention", group: "voiceflow", label: "Keep dictations for", help: "Older ones are deleted. Starred ones stay.", words: "delete privacy storage days" },
   { id: "recordings", group: "voiceflow", label: "Keep recordings for a day", help: "So you can play one back or try again. They stay on this computer. If no text came out, the recording is kept for a day either way.", words: "audio history privacy sound play save" },
+  { id: "updates", group: "voiceflow", label: "Updates", help: "Looks once a day and gets a new version while you do nothing else. The request says only which version you have, and GitHub, where the files are, sees your internet address. A new version goes to a few people first. When it is your turn is decided on this computer and never sent. “Check now” gets it at once.", words: "upgrade new version release check download install" },
   { id: "offline", group: "voiceflow", label: "Stay offline", help: "VoiceFlow makes no connection at all. Dictation works as before. Downloading speech models, Rewrite with AI, summaries of meetings and looking for updates stop until you turn this off.", words: "network internet connection privacy private airplane local cloud" },
 
   { id: "paste", group: "rare", label: "Paste the last one again", words: "hotkey shortcut repeat" },
@@ -72,6 +73,7 @@ export const fields: readonly Field[] = [
   { path: "general.onboarding_done", was: "Onboarding finished", as: "automatic", decidedBy: "Finishing setup. “Set up again” opens it." },
   { path: "general.launch_at_login", was: "Launch at login", as: "shown", row: "login" },
   { path: "general.learning", was: "Learn from corrections", as: "automatic", decidedBy: "Always on. It asks before it uses a word." },
+  { path: "general.updates", was: "Automatic updates", as: "shown", row: "updates" },
   { path: "general.offline", was: "Offline mode", as: "shown", row: "offline" },
 
   { path: "hotkeys.hold", was: "Dictation key", as: "shown", row: "talk" },

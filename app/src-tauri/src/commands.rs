@@ -9,7 +9,7 @@ use vf_core::{
     CapabilityReport, CorrectionEvent, DeviceInfo, DeviceKey, DeviceKind, DictationId, DictationRecord,
     DictionaryEntry, EngineInfo, EntryId, EntrySource, EntryStatus, ExportFormat, HistoryQuery, JobKind, JobState,
     LearningMetrics, ModelId, ModelRow, ModelStatus, Page, Paths, Provider, ProviderId, ProviderRow, Recording,
-    RecordingDetail, RecordingId, RecordingState, Settings, Stage, Stats, SttOptions, Suggestion,
+    RecordingDetail, RecordingId, RecordingState, Settings, Stage, Stats, SttOptions, Suggestion, Updates,
 };
 use vf_meetings::Job;
 
@@ -39,7 +39,7 @@ type Res<T> = Result<T, AppError>;
 pub static FILES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Says no at once, where a job in the background could only fail later.
-fn online() -> Res<()> {
+pub fn online() -> Res<()> {
     vf_net::allowed().map_err(|e| AppError::new(OFFLINE, e.to_string()))
 }
 
@@ -91,6 +91,9 @@ pub async fn settings_changed(core: &Arc<Core>, old: &Settings, new: &Settings) 
         && let Err(e) = h.update(&new.hotkeys).await
     {
         log::warn!("rebinding hotkeys: {e:#}");
+    }
+    if old.general.updates != new.general.updates {
+        crate::updates::settings_changed(core);
     }
     if old.ui.overlay != new.ui.overlay {
         crate::windows::sync_overlay(core);
@@ -199,6 +202,24 @@ pub async fn report_save(path: PathBuf) -> Res<()> {
 #[tauri::command]
 pub async fn crashed_before() -> Res<bool> {
     Ok(crate::crash::before())
+}
+
+/// Which version this is, whether there is a newer one, and what the updater is doing.
+#[tauri::command]
+pub async fn updates(app: AppHandle) -> Res<Updates> {
+    Ok(crate::updates::now(&core::get(&app)))
+}
+
+/// Looks for a new version now and downloads it. `UpdateEvent` tells how it goes.
+#[tauri::command]
+pub async fn update_check(app: AppHandle) -> Res<()> {
+    crate::updates::check(&core::get(&app))
+}
+
+/// Installs the version that is ready and starts it. `busy` while something is dictated, recorded or written down.
+#[tauri::command]
+pub async fn update_install(app: AppHandle) -> Res<()> {
+    crate::updates::install(&core::get(&app)).await
 }
 
 #[tauri::command]
@@ -836,6 +857,7 @@ pub async fn recording_export(app: AppHandle, id: RecordingId, format: ExportFor
 
 #[tauri::command]
 pub async fn recording_import(app: AppHandle, path: PathBuf) -> Res<Recording> {
+    let _work = crate::updates::file_work();
     let core = core::get(&app);
     let now = now_iso();
     let (dest, channels, duration_ms) = match vf_meetings::read_wav_info(&path) {
@@ -921,6 +943,7 @@ pub async fn history_retention_preview(app: AppHandle, retention: vf_core::Reten
 #[tauri::command]
 pub async fn history_retranscribe(app: AppHandle, id: DictationId, model: Option<ModelId>) -> Res<String> {
     use crate::take::Retry;
+    let _work = crate::updates::file_work();
     crate::take::retry(&core::get(&app), id, model).await.map_err(|e| match e.downcast_ref() {
         Some(Retry::NotFound) => not_found("dictation"),
         Some(Retry::Running) => still_running(),

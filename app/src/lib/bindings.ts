@@ -35,6 +35,12 @@ export const commands = {
 	reportSave: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("report_save", { path }, options),
 	/** Did VoiceFlow crash the last time it ran? */
 	crashedBefore: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("crashed_before", undefined, options),
+	/** Which version this is, whether there is a newer one, and what the updater is doing. */
+	updates: (options?: InvokeOptions) => __TAURI_INVOKE<Updates_Serialize>("updates", undefined, options),
+	/** Looks for a new version now and downloads it. `UpdateEvent` tells how it goes. */
+	updateCheck: (options?: InvokeOptions) => __TAURI_INVOKE<null>("update_check", undefined, options),
+	/** Installs the version that is ready and starts it. `busy` while something is dictated, recorded or written down. */
+	updateInstall: (options?: InvokeOptions) => __TAURI_INVOKE<null>("update_install", undefined, options),
 	dictationStart: (options?: InvokeOptions) => __TAURI_INVOKE<null>("dictation_start", undefined, options),
 	dictationStop: (options?: InvokeOptions) => __TAURI_INVOKE<null>("dictation_stop", undefined, options),
 	dictationCancel: (options?: InvokeOptions) => __TAURI_INVOKE<null>("dictation_cancel", undefined, options),
@@ -116,6 +122,7 @@ export const events = {
 	phaseEvent: makeEvent<PhaseEvent, PhaseEvent>("phase-event"),
 	pillEvent: makeEvent<PillEvent_Serialize, PillEvent_Deserialize>("pill-event"),
 	takeEvent: makeEvent<TakeEvent_Serialize, TakeEvent_Deserialize>("take-event"),
+	updateEvent: makeEvent<UpdateEvent_Serialize, UpdateEvent_Deserialize>("update-event"),
 };
 
 /** Built-in Tauri events */
@@ -528,6 +535,8 @@ export type General_Deserialize = {
 	learning?: boolean,
 	/**  VoiceFlow uses no network at all. Everything that needs it says so. */
 	offline?: boolean,
+	/**  Looks for a new version once a day and installs it on quit. Off: only when the user asks. */
+	updates?: boolean,
 };
 
 export type General_Serialize = {
@@ -536,6 +545,8 @@ export type General_Serialize = {
 	learning: boolean,
 	/**  VoiceFlow uses no network at all. Everything that needs it says so. */
 	offline: boolean,
+	/**  Looks for a new version once a day and installs it on quit. Off: only when the user asks. */
+	updates: boolean,
 };
 
 export type History = History_Serialize | History_Deserialize;
@@ -1261,6 +1272,71 @@ export type Ui_Serialize = {
 /**  How long the dictation STT worker may sit idle before it exits to return its memory. */
 export type UnloadAfter = "Never" | "Min5" | "Min15" | "Hour1";
 
+/**  At most 4 Hz. */
+export type UpdateEvent = UpdateEvent_Serialize | UpdateEvent_Deserialize;
+
+/**  At most 4 Hz. */
+export type UpdateEvent_Deserialize = Updates_Deserialize;
+
+/**  At most 4 Hz. */
+export type UpdateEvent_Serialize = Updates_Serialize;
+
+/**  What the updater is doing. Sizes are bytes. */
+export type UpdateState = ({ Off: UpdatesOff }) & { Available?: never; Downloading?: never; Failed?: never; Ready?: never } | 
+/**  Nothing to say. */
+"Idle" | 
+/**  The user asked, and there is nothing for this copy. */
+"Nothing" | 
+/**  It looks once the dictation, meeting or file job is over. */
+"Waiting" | "Checking" | 
+/**  `paused`: until the dictation, meeting or file job is over. */
+({ Downloading: {
+	version: string,
+	done: number,
+	total: number,
+	paused: boolean,
+} }) & { Available?: never; Failed?: never; Off?: never; Ready?: never } | 
+/**  Downloaded and checked. It is installed on quit, or when the user asks. */
+({ Ready: {
+	version: string,
+} }) & { Available?: never; Downloading?: never; Failed?: never; Off?: never } | 
+/**  This copy can't replace itself; the user gets the new one at `link`. */
+({ Available: {
+	version: string,
+	link: string,
+} }) & { Downloading?: never; Failed?: never; Off?: never; Ready?: never } | 
+/**  The user asked and it did not work. `why` is a sentence for them. */
+({ Failed: {
+	why: string,
+} }) & { Available?: never; Downloading?: never; Off?: never; Ready?: never };
+
+export type Updates = Updates_Serialize | Updates_Deserialize;
+
+/**  Why this copy never looks for updates. */
+export type UpdatesOff = 
+/**  Not an installed VoiceFlow. */
+"NotInstalled" | 
+/**  Built before there was a key to check updates with. */
+"NoKey" | 
+/**  Built without the updater, for a package manager that does it. */
+"PackageManager";
+
+export type Updates_Deserialize = {
+	state: UpdateState,
+	/**  The version that is running. */
+	version: string,
+	/**  When the server last gave an answer that could be used, in seconds since 1970. */
+	last_check?: number | null,
+};
+
+export type Updates_Serialize = {
+	state: UpdateState,
+	/**  The version that is running. */
+	version: string,
+	/**  When the server last gave an answer that could be used, in seconds since 1970. */
+	last_check: number | null,
+};
+
 export type V1Import = {
 	dictations: number,
 	meetings: number,
@@ -1309,6 +1385,9 @@ export type MockCommandHandlers = {
     reportText: () => string | Promise<string>,
     reportSave: (args: { path: string }) => null | Promise<null>,
     crashedBefore: () => boolean | Promise<boolean>,
+    updates: () => Updates_Serialize | Promise<Updates_Serialize>,
+    updateCheck: () => null | Promise<null>,
+    updateInstall: () => null | Promise<null>,
     dictationStart: () => null | Promise<null>,
     dictationStop: () => null | Promise<null>,
     dictationCancel: () => null | Promise<null>,
@@ -1456,6 +1535,9 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): MockC
             case "report_text": calls.push({ command: "reportText", args }); return mockCommandHandler(mockHandlers.reportText, "report_text", args);
             case "report_save": calls.push({ command: "reportSave", args }); return mockCommandHandler(mockHandlers.reportSave, "report_save", args);
             case "crashed_before": calls.push({ command: "crashedBefore", args }); return mockCommandHandler(mockHandlers.crashedBefore, "crashed_before", args);
+            case "updates": calls.push({ command: "updates", args }); return mockCommandHandler(mockHandlers.updates, "updates", args);
+            case "update_check": calls.push({ command: "updateCheck", args }); return mockCommandHandler(mockHandlers.updateCheck, "update_check", args);
+            case "update_install": calls.push({ command: "updateInstall", args }); return mockCommandHandler(mockHandlers.updateInstall, "update_install", args);
             case "dictation_start": calls.push({ command: "dictationStart", args }); return mockCommandHandler(mockHandlers.dictationStart, "dictation_start", args);
             case "dictation_stop": calls.push({ command: "dictationStop", args }); return mockCommandHandler(mockHandlers.dictationStop, "dictation_stop", args);
             case "dictation_cancel": calls.push({ command: "dictationCancel", args }); return mockCommandHandler(mockHandlers.dictationCancel, "dictation_cancel", args);

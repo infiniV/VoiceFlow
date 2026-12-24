@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { Settings_Deserialize, Settings_Serialize } from "@/lib/bindings";
+import { events } from "@/lib/bindings";
+import type { Settings_Deserialize, Settings_Serialize, UpdateState } from "@/lib/bindings";
 import { callsOf, renderRoute } from "@/test/render";
 import { deepMerge } from "@/lib/merge";
-import { desktopFixture, settingsFixture } from "@/mock/fixtures";
+import { desktopFixture, settingsFixture, updatesFixture } from "@/mock/fixtures";
 import { fields, matches, rows } from "@/dashboard/routes/settingsFields";
 import type { RowId } from "@/dashboard/routes/settingsFields";
 import { keyFromEvent, normalizeChord } from "@/dashboard/components/ChordInput";
@@ -46,7 +47,7 @@ const F8 = { key: "F8", code: "F8" };
 
 /** Every field away from its default, as an old version could have stored it. */
 const OLD: Settings_Deserialize = {
-  general: { onboarding_done: true, launch_at_login: true, learning: false, offline: true },
+  general: { onboarding_done: true, launch_at_login: true, learning: false, offline: true, updates: false },
   hotkeys: { hold: ["Alt", { Named: "Space" }], toggle: ["Ctrl", "Shift", { F: 9 }], fix_last: ["Super", { Char: "f" }], paste_last: ["Super", { Char: "v" }], language_hold: ["Ctrl", "Alt"], method: { Force: "Portal" } },
   audio: { input: "alsa:usb-yeti", cues: false },
   stt: { model: "parakeet-v3-q8", language: { Code: "de" }, compute: "Gpu", alt_language: { Code: "fr" }, unload_after: "Hour1" },
@@ -76,9 +77,9 @@ describe("the table of fields", () => {
 });
 
 describe("the page", () => {
-  it("shows 14 rows, and the rest under Rarely needed", async () => {
+  it("shows 15 rows, and the rest under Rarely needed", async () => {
     const { visible } = await open();
-    expect(visible()).toHaveLength(14);
+    expect(visible()).toHaveLength(15);
     expect(visible()).toEqual(rows.filter((r) => r.group !== "rare").map((r) => r.id));
     fireEvent.click(screen.getByText("Rarely needed"));
     await waitFor(() => expect(visible()).toEqual(rows.filter((r) => r.id !== "older" && r.id !== "v1").map((r) => r.id)));
@@ -114,7 +115,7 @@ describe("the page", () => {
     fireEvent.change(search, { target: { value: query } });
     expect(visible()).toEqual(found);
     fireEvent.change(search, { target: { value: "" } });
-    expect(visible()).toHaveLength(14);
+    expect(visible()).toHaveLength(15);
   });
 
   it("says so when nothing matches", async () => {
@@ -138,7 +139,7 @@ describe("the page", () => {
     await user.keyboard("{Control>}f{/Control}");
     expect(search).toHaveFocus();
     await user.keyboard("{Escape}");
-    expect(visible()).toHaveLength(14);
+    expect(visible()).toHaveLength(15);
   });
 });
 
@@ -406,5 +407,75 @@ describe("Pasting", () => {
     await open({}, { override: { getCapabilities: () => desktopFixture("ready") } });
     await screen.findByText("Same as the system");
     expect(screen.queryByRole("link", { name: "See what to do" })).not.toBeInTheDocument();
+  });
+});
+
+describe("updates", () => {
+  const say = (state: UpdateState) => ({ override: { updates: () => updatesFixture(state) } });
+
+  it("is one row: a switch, the last check and Check now", async () => {
+    const { calls, row, stored } = await open();
+    expect(await row("updates").findByText(/^This is version 2\.0\.0\. Last checked: /)).toBeInTheDocument();
+    fireEvent.click(row("updates").getByRole("button", { name: "Check now" }));
+    await waitFor(() => expect(callsOf(calls, "updateCheck")).toHaveLength(1));
+    expect(await row("updates").findByText("There is no newer version for you to get.")).toBeInTheDocument();
+    fireEvent.click(row("updates").getByRole("switch", { name: "Updates" }));
+    await waitFor(() => expect(stored().general.updates).toBe(false));
+  });
+
+  it("says what is sent and what stays here", async () => {
+    const { row } = await open();
+    expect(row("updates").getByText(/says only which version you have.*sees your internet address.*never sent/)).toBeInTheDocument();
+  });
+
+  it("follows a download, which waits while the user talks", async () => {
+    const { row } = await open();
+    const at = (paused: boolean) => events.updateEvent.emit(updatesFixture({ Downloading: { version: "2.1.0", done: 50_000_000, total: 100_000_000, paused } }));
+    await row("updates").findByRole("button", { name: "Check now" });
+    await act(() => at(false));
+    expect(await row("updates").findByRole("progressbar")).toHaveAttribute("aria-valuenow", "50");
+    expect(row("updates").getByRole("button", { name: "Check now" })).toBeDisabled();
+    await act(() => at(true));
+    expect(row("updates").getByText("Version 2.1.0 waits until you are done.")).toBeInTheDocument();
+  });
+
+  it("installs a ready one only when asked, and says why it could not", async () => {
+    const { calls, row } = await open({}, { override: { ...say({ Ready: { version: "2.1.0" } }).override, updateInstall: () => { throw { code: "busy", message: "Not while you are recording." }; } } });
+    expect(await row("updates").findByText("Version 2.1.0 is ready. It is installed when you quit VoiceFlow.")).toBeInTheDocument();
+    expect(callsOf(calls, "updateInstall")).toHaveLength(0);
+    fireEvent.click(row("updates").getByRole("button", { name: "Install and restart" }));
+    expect(await row("updates").findByRole("alert")).toHaveTextContent("Not while you are recording.");
+    expect(row("updates").getByRole("button", { name: "Install and restart" })).toBeEnabled();
+  });
+
+  it("does not promise to install on quit while updates are off", async () => {
+    const { row } = await open({ general: { updates: false } }, say({ Ready: { version: "2.1.0" } }));
+    expect(await row("updates").findByText(/^Version 2\.1\.0 is ready\. Updates are off/)).toBeInTheDocument();
+  });
+
+  it("links to a version this copy can't install", async () => {
+    const link = "https://github.com/infiniV/VoiceFlow/releases/tag/v2.1.0";
+    const { row } = await open({}, say({ Available: { version: "2.1.0", link } }));
+    expect(await row("updates").findByRole("link", { name: "Get version 2.1.0" })).toHaveAttribute("href", link);
+    expect(row("updates").queryByRole("button", { name: /Install/ })).not.toBeInTheDocument();
+    expect(await screen.findByText("VoiceFlow 2.1.0 is available.")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["NotInstalled", /built from source/],
+    ["NoKey", /no key to check updates with/],
+    ["PackageManager", /package manager updates VoiceFlow/],
+  ] as const)("has nothing to press when it is off (%s)", async (why, words) => {
+    const { row } = await open({}, say({ Off: why }));
+    expect(await row("updates").findByText(words)).toBeInTheDocument();
+    expect(row("updates").queryByRole("button")).not.toBeInTheDocument();
+    expect(row("updates").queryByRole("switch")).not.toBeInTheDocument();
+  });
+
+  it("does not look while VoiceFlow stays offline", async () => {
+    const { row } = await open({ general: { offline: true } });
+    const check = await row("updates").findByRole("button", { name: "Check now" });
+    expect(check).toBeDisabled();
+    expect(check).toHaveAccessibleDescription(/doesn't look for updates/);
   });
 });

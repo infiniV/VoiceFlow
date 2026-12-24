@@ -11,6 +11,8 @@ pub mod faults;
 pub mod keys;
 pub mod mic;
 pub mod source;
+#[cfg(feature = "updater")]
+pub mod updates;
 
 use crate::commands::{self, AppError};
 use serde::de::DeserializeOwned;
@@ -82,6 +84,9 @@ pub async fn dispatch(app: AppHandle, command: &str, args: &Value) -> Result<Val
         "report_text" => ok(commands::report_text(a).await),
         "report_save" => ok(commands::report_save(arg(args, "path")?).await),
         "crashed_before" => ok(commands::crashed_before().await),
+        "updates" => ok(commands::updates(a).await),
+        "update_check" => ok(commands::update_check(a).await),
+        "update_install" => ok(commands::update_install(a).await),
         "dictation_start" => ok(commands::dictation_start(a).await),
         "dictation_stop" => ok(commands::dictation_stop(a).await),
         "dictation_cancel" => ok(commands::dictation_cancel(a).await),

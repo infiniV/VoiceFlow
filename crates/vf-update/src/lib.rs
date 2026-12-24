@@ -12,7 +12,7 @@ mod manifest;
 mod updater;
 
 pub use install::{After, Install};
-pub use manifest::{Fail, File, Key, Manifest, Release, Verdict, judge};
+pub use manifest::{Fail, Key};
 pub use updater::{Config, Host, Updater};
 
 /// What the operator puts in place of the text in this file is the public half of the key that signs releases.

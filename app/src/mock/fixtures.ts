@@ -13,6 +13,8 @@ import type {
   Settings_Serialize,
   Stats_Serialize,
   Suggestion,
+  UpdateState,
+  Updates,
 } from "@/lib/bindings";
 
 const MIN = 60_000;
@@ -21,7 +23,7 @@ const at = (minutesAgo: number) => new Date(Date.UTC(2026, 11, 24, 10, 0) - minu
 export function settingsFixture(): Settings_Serialize {
   return {
     version: 2,
-    general: { onboarding_done: true, launch_at_login: false, learning: true, offline: false },
+    general: { onboarding_done: true, launch_at_login: false, learning: true, offline: false, updates: true },
     hotkeys: {
       hold: ["Ctrl", "Super"],
       toggle: ["Ctrl", "Alt", { Char: "d" }],
@@ -468,4 +470,8 @@ export function pathsFixture(): Paths {
     exports: `${root}/exports`,
     logs: `${root}/logs`,
   };
+}
+
+export function updatesFixture(state: UpdateState = "Idle"): Updates {
+  return { state, version: "2.0.0", last_check: Math.floor(Date.now() / 1000) - 3600 };
 }

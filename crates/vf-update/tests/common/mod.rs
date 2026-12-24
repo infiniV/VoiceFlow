@@ -1,4 +1,5 @@
 //! A server of its own on this computer, and a key made for each run.
+#![allow(dead_code, reason = "each test program uses a part of it")]
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
@@ -213,7 +214,7 @@ impl Copy {
     pub fn is_untouched(&self) {
         assert_eq!(std::fs::read(self.program()).unwrap(), OLD_APP);
         assert!(!matches!(self.state(), UpdateState::Ready { .. }), "{:?}", self.state());
-        assert!(self.up.install().is_err());
+        assert!(self.up.install(true).is_err());
         assert_eq!(std::fs::read(self.program()).unwrap(), OLD_APP);
         let beside: Vec<_> = std::fs::read_dir(self.tmp.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(beside.len(), 2, "{beside:?}");

@@ -37,7 +37,7 @@ async fn a_release_reaches_the_buckets_below_its_percentage() {
     // "Check now" gets it whatever the number is.
     later.up.run(true).await;
     assert_eq!(later.state(), ready("2.1.0"));
-    assert_eq!(later.up.install().unwrap(), After::Restart);
+    assert_eq!(later.up.install(true).unwrap(), After::Restart);
     assert_eq!(std::fs::read(later.program()).unwrap(), NEW_APP);
 }
 
@@ -125,6 +125,9 @@ async fn an_older_version_and_a_replayed_list_are_refused() {
     server.offer(&signer, "2.1.0-beta.1", 100, NEW_APP);
     copy.up.run(true).await;
     assert_eq!(copy.state(), UpdateState::Nothing);
+    server.offer(&signer, "2.0.1", 1, NEW_APP);
+    copy.up.run(false).await;
+    assert_eq!(copy.state(), UpdateState::Idle, "a test version is not what later lists are measured by");
 
     // 2.1.0 was stopped and 2.1.1 is out. The old list for 2.1.0, still signed and at 100 percent, comes again.
     server.offer(&signer, "2.1.0", 100, NEW_APP);
@@ -204,7 +207,7 @@ async fn a_download_that_is_cut_off_changes_nothing_and_goes_on_from_there() {
     copy.up.run(true).await;
     assert_eq!(copy.state(), ready("2.1.0"));
     assert_eq!(server.count("/file") - before, 3);
-    copy.up.install().unwrap();
+    copy.up.install(true).unwrap();
     assert_eq!(std::fs::read(copy.program()).unwrap(), file);
 }
 
@@ -241,10 +244,10 @@ async fn a_dictation_holds_the_check_and_the_download() {
     assert_eq!(server.count("/file"), asked + 1, "it went on where it was");
 
     copy.app.busy.store(true, Ordering::SeqCst);
-    assert!(copy.up.install().unwrap_err().to_string().contains("is still"));
+    assert!(copy.up.install(true).unwrap_err().to_string().contains("is still"));
     assert_eq!(std::fs::read(copy.program()).unwrap(), OLD_APP);
     copy.app.busy.store(false, Ordering::SeqCst);
-    copy.up.install().unwrap();
+    copy.up.install(true).unwrap();
     assert_eq!(std::fs::read(copy.program()).unwrap(), file);
 }
 
@@ -278,7 +281,7 @@ async fn a_swap_that_fails_leaves_the_old_program_and_can_be_tried_again() {
     let mode = |m| std::fs::set_permissions(copy.tmp.path(), std::fs::Permissions::from_mode(m)).unwrap();
     mode(0o500);
     if std::fs::write(copy.tmp.path().join("probe"), "").is_err() {
-        assert!(copy.up.install().is_err());
+        assert!(copy.up.install(true).is_err());
         assert_eq!(std::fs::read(copy.program()).unwrap(), OLD_APP);
         assert_eq!(copy.state(), ready("2.1.0"));
     }
@@ -286,12 +289,12 @@ async fn a_swap_that_fails_leaves_the_old_program_and_can_be_tried_again() {
     // What waits was changed after the check.
     let waiting = copy.tmp.path().join("updates/voiceflow-2.1.0.AppImage");
     std::fs::write(&waiting, b"#!/bin/sh\necho something else").unwrap();
-    assert!(copy.up.install().unwrap_err().to_string().contains("thrown away"));
+    assert!(copy.up.install(true).unwrap_err().to_string().contains("thrown away"));
     copy.is_untouched();
 
     copy.up.run(false).await;
     // The program is started through a link, as launchers do.
-    copy.up.install().unwrap();
+    copy.up.install(true).unwrap();
     assert_eq!(std::fs::read(copy.program()).unwrap(), NEW_APP);
     assert_eq!(copy.program().metadata().unwrap().permissions().mode() & 0o777, 0o750, "who may run it stays");
     assert!(!waiting.exists());

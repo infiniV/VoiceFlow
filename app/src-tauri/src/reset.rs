@@ -91,6 +91,7 @@ async fn stop_work(core: &Core) {
     specs.iter().for_each(|m| core.downloader.cancel(&m.id));
     core.store.recordings().unwrap_or_default().iter().for_each(|r| core.jobs.cancel(r.id));
     core.jobs.set_llm(None);
+    crate::updates::forget(core).await;
     let loading = || specs.iter().any(|m| matches!(core.downloader.status(m), ModelStatus::Downloading { .. }));
     let since = std::time::Instant::now();
     while (loading() || !core.jobs.is_idle()) && since.elapsed() < STOPPING {
@@ -130,7 +131,11 @@ fn files(paths: &Paths, models: bool) -> Vec<String> {
     if models {
         parts.push((&paths.models, "The speech models"));
     }
-    let own = [("backups", "The older copies of your history"), ("secrets.json", "The file with your keys")];
+    let own = [
+        ("backups", "The older copies of your history"),
+        ("secrets.json", "The file with your keys"),
+        ("updates", "The updater's files"),
+    ];
     let named = parts.iter().filter_map(|(p, what)| Some((p.file_name()?.to_str()?, *what))).chain(own);
     let mut left: Vec<String> =
         named.filter_map(|(name, what)| said(what, vf_core::clear_inside(&paths.data_dir, name))).collect();
