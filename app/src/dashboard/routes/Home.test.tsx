@@ -23,17 +23,19 @@ describe("Home", () => {
     expect(callsOf(calls, "historyList").at(-1)?.args).toMatchObject({ query: { search: "quarterly" } });
   });
 
-  it("inline edit calls history_edit and toasts what was learned, with undo", async () => {
+  it("inline edit calls history_edit and asks before learning the fix", async () => {
     const { calls } = renderRoute("/");
     fireEvent.click(await screen.findByText(/cooper net ease cluster/));
     const box = screen.getByLabelText("Edit dictation");
     fireEvent.change(box, { target: { value: "Can you deploy the Kubernetes cluster before the standup tomorrow?" } });
     fireEvent.click(screen.getByRole("button", { name: /Save and learn/ }));
     expect(await screen.findByText(/“Kubernetes”/)).toBeInTheDocument();
-    expect(screen.getByText(/was “cooper net ease”/)).toBeInTheDocument();
+    expect(screen.getByText(/for “cooper net ease”\?/)).toBeInTheDocument();
     expect(callsOf(calls, "historyEdit")[0].args).toEqual({ id: 12, fin: "Can you deploy the Kubernetes cluster before the standup tomorrow?" });
-    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
-    await waitFor(() => expect(callsOf(calls, "dictionarySetStatus")[0]?.args).toMatchObject({ status: "Rejected" }));
+    expect(callsOf(calls, "suggestionAnswer")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Yes" }));
+    expect(await screen.findByText("From now on “cooper net ease” becomes “Kubernetes”.")).toBeInTheDocument();
+    expect(callsOf(calls, "suggestionAnswer")[0]?.args).toMatchObject({ yes: true });
   });
 
   it("star toggles saved through history_set_saved", async () => {

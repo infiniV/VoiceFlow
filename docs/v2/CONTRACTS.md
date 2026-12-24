@@ -252,6 +252,7 @@ pub struct ReplacementRule {
     pub apps: Vec<AppId>, pub priority: i32, pub phase: RulePhase, pub status: EntryStatus,
     pub hit_count: u32, pub last_hit_at: Option<String>,
 }
+pub struct Suggestion { pub id: i64 /* rule */, pub entry: EntryId, pub heard: String, pub term: String }
 pub enum EditOp { Sub { from: String, to: String, at: u32 }, Ins { to: String, at: u32 }, Del { from: String, at: u32 } }
 pub enum Stage { Stt, Rules, Llm }
 pub struct CorrectionEvent {
@@ -268,7 +269,7 @@ pub struct DictationRecord {
 }
 ```
 
-Promotion rule: a (heard, fixed) pair becomes `Active` after 2 occurrences, or after 1 when the user confirms it. Rules run after STT and again after the LLM, so the LLM can't undo a learned spelling. The STT gets the top 50 active vocab terms (scoped to the focused app first) when `ModelSpec.vocabulary` is true. Passive observation of the focused field is v2.1, not v2.0.0.
+A (heard, fixed) pair from a correction is a `Suggestion`: a `Candidate` rule that nothing uses. Only the user's yes makes it `Active`, however often the same fix is made; a no makes it `Rejected` and it is not suggested again. An `Active` entry lists only accepted forms in `heard_as`, one rule each: removing a form removes its rule. Rules run after STT and again after the LLM, so the LLM can't undo a learned spelling. The STT gets the top 50 active vocab terms (scoped to the focused app first) when `ModelSpec.vocabulary` is true. Passive observation of the focused field is v2.1, not v2.0.0.
 
 ### 3.9 Meetings
 
@@ -357,8 +358,8 @@ The shapes named here but not in §3 (`Paths`, `ModelRow`, `HistoryQuery`, `Page
 | dictation | `dictation_start`, `dictation_stop`, `dictation_cancel`, `paste_last` |
 | audio | `list_devices -> Vec<DeviceInfo>`, `mic_test(on: bool)` |
 | models | `list_models -> Vec<ModelRow>`, `download_model(id)`, `cancel_download(id)`, `delete_model(id)`, `select_model(id)`, `import_model_file(path)` |
-| history | `history_list(HistoryQuery) -> Page<DictationRecord>`, `history_edit(id, fin) -> Vec<DictionaryEntry>` (learned), `history_delete(id)`, `stats -> Stats`, `learning_metrics -> LearningMetrics` |
-| dictionary | `dictionary_list`, `dictionary_upsert(DictionaryEntry)`, `dictionary_set_status(id, EntryStatus)`, `dictionary_delete(id)` |
+| history | `history_list(HistoryQuery) -> Page<DictationRecord>`, `history_edit(id, fin) -> Vec<Suggestion>`, `history_delete(id)`, `stats -> Stats`, `learning_metrics -> LearningMetrics` |
+| dictionary | `dictionary_list`, `dictionary_upsert(DictionaryEntry)`, `dictionary_set_status(id, EntryStatus)`, `dictionary_delete(id)`, `suggestions_list -> Vec<Suggestion>`, `suggestion_answer(id, yes) -> DictionaryEntry` |
 | providers | `providers_list`, `provider_upsert(Provider, api_key: Option<String>)`, `provider_delete(id)`, `provider_test(id) -> u64 /* ms */`, `provider_models(id) -> Vec<String>` |
 | meetings | `meeting_sources -> Vec<DeviceInfo>`, `meeting_start(mic, loopback)`, `meeting_pause`, `meeting_resume`, `meeting_stop -> Recording`, `recordings_list`, `recording_get(id) -> RecordingDetail`, `recording_update(id, title, notes)`, `recording_delete(id)`, `recording_transcribe(id, model: Option<ModelId>)`, `recording_summarize(id)`, `recording_cancel_job(id)`, `recording_export(id, ExportFormat) -> PathBuf`, `recording_import(path)` |
 | app | `open_dashboard(route: String)`, `quit` |
@@ -375,7 +376,7 @@ Events (typed `tauri_specta::Event`):
 | `MeetingEvent` | `{ id, state, elapsed_ms, level_l, level_r }` | ≤ 10 Hz |
 | `JobEvent` | `{ id: RecordingId, kind: JobKind, state: JobState }` | ≤ 2 Hz |
 | `CapabilitiesEvent` | `CapabilityReport` | on re-probe |
-| `LearnedEvent` | `DictionaryEntry` | per promotion |
+| `LearnedEvent` | `DictionaryEntry` | per accepted suggestion |
 
 Audio playback in the UI uses Tauri's asset protocol (`convertFileSrc`) scoped to the data dir and, for imported v1 rows, `~/.VoiceFlow/recordings`.
 

@@ -6,25 +6,29 @@ describe("Dictionary", () => {
   it("renders every tab with its entries", async () => {
     renderRoute("/dictionary");
     expect(await screen.findByText("PipeWire")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: /Candidates/ }));
-    expect(await screen.findByText("Parakeet")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: /Auto-learned/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /Suggested/ }));
+    expect(await screen.findByText("“Parakeet”")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: /^Learned/ }));
     expect(await screen.findByText("Hyprland")).toBeInTheDocument();
-    expect(screen.getByText("tauri-specta")).toBeInTheDocument();
+    expect(screen.queryByText("tauri-specta")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: /Rejected/ }));
     expect(await screen.findByText("gonna")).toBeInTheDocument();
   });
 
-  it("promotes a candidate and undoes an auto-learned entry", async () => {
+  it("answers suggestions with yes or no and undoes a learned word", async () => {
     const { calls } = renderRoute("/dictionary");
     await screen.findByText("PipeWire");
-    fireEvent.click(screen.getByRole("tab", { name: /Candidates/ }));
-    const row = (await screen.findByText("Parakeet")).closest("div.flex-wrap")!.parentElement!.parentElement!;
-    fireEvent.click(within(row).getByRole("button", { name: "Promote" }));
-    await screen.findByText(/Promoted/);
-    expect(callsOf(calls, "dictionarySetStatus").at(-1)?.args).toEqual({ id: 6, status: "Active" });
+    fireEvent.click(screen.getByRole("tab", { name: /Suggested/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Yes, always write Parakeet for para keet" }));
+    await screen.findByText("From now on “para keet” becomes “Parakeet”.");
+    expect(callsOf(calls, "suggestionAnswer").at(-1)?.args).toEqual({ id: 52, yes: true });
+    fireEvent.click(screen.getByRole("button", { name: "No, keep tauri specta" }));
+    await screen.findByText("“tauri specta” stays as it is.");
+    expect(callsOf(calls, "suggestionAnswer").at(-1)?.args).toEqual({ id: 51, yes: false });
+    expect(await screen.findByText("No suggestions")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("tab", { name: /Auto-learned/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /^Learned/ }));
+    expect(await screen.findByText("Parakeet")).toBeInTheDocument();
     const learned = (await screen.findByText("Hyprland")).closest("div.flex-wrap")!.parentElement!.parentElement!;
     fireEvent.click(within(learned).getByRole("button", { name: /Undo/ }));
     await screen.findByText(/Unlearned/);

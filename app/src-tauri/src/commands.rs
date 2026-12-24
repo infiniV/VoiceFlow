@@ -7,10 +7,9 @@ use tauri::AppHandle;
 use tauri_specta::Event;
 use vf_core::{
     CapabilityReport, CaptureSource, CorrectionEvent, DeviceInfo, DeviceKey, DeviceKind, DictationId, DictationRecord,
-    DictionaryEntry, EngineInfo, EntryId, EntryKind, EntrySource, EntryStatus, ExportFormat, HistoryQuery, Input,
-    JobKind, JobState, LearningMetrics, MatchMode, ModelId, ModelRow, ModelStatus, Page, Paths, Provider, ProviderId,
-    ProviderRow, Recording, RecordingDetail, RecordingId, RecordingState, ReplacementRule, RulePhase, Settings, Stage,
-    Stats, SttOptions,
+    DictionaryEntry, EngineInfo, EntryId, EntrySource, EntryStatus, ExportFormat, HistoryQuery, Input, JobKind,
+    JobState, LearningMetrics, ModelId, ModelRow, ModelStatus, Page, Paths, Provider, ProviderId, ProviderRow,
+    Recording, RecordingDetail, RecordingId, RecordingState, Settings, Stage, Stats, SttOptions, Suggestion,
 };
 use vf_meetings::Job;
 
@@ -294,68 +293,31 @@ pub async fn history_list(app: AppHandle, query: HistoryQuery) -> Res<Page<Dicta
     Ok(page)
 }
 
-/// Returns the dictionary entries this edit taught.
+/// Returns the spellings this edit suggests. None applies until `suggestion_answer` says yes.
 #[tauri::command]
-pub async fn history_edit(app: AppHandle, id: DictationId, fin: String) -> Res<Vec<DictionaryEntry>> {
-    history_edit_impl(&core::get(&app), id, &fin, EntrySource::HistoryEdit)
+pub async fn history_edit(app: AppHandle, id: DictationId, fin: String) -> Res<Vec<Suggestion>> {
+    let core = core::get(&app);
+    learn_edit(&core.store, &core.settings(), id, &fin, EntrySource::HistoryEdit)
 }
 
-/// Learns from `fin`, records the correction with `via`, sets `fin`, and
-/// announces each promoted entry with a `LearnedEvent`.
-pub(crate) fn history_edit_impl(
-    core: &Core,
-    id: DictationId,
-    fin: &str,
-    via: EntrySource,
-) -> Res<Vec<DictionaryEntry>> {
-    let promoted = learn_edit(&core.store, &core.settings(), id, fin, via)?;
-    for e in &promoted {
-        log::info!("learned entry {}: {:?}", e.id.0, e.status);
-        LearnedEvent(e.clone()).emit(&core.app).ok();
-    }
-    Ok(promoted)
-}
-
-/// The `Core`-free part of a correction: learning, the `corrections` row, and `fin`.
+/// Everything a correction changes: the suggestions, the `corrections` row, and `fin`.
 pub(crate) fn learn_edit(
     store: &vf_store::Store,
     settings: &Settings,
     id: DictationId,
     fin: &str,
     via: EntrySource,
-) -> Res<Vec<DictionaryEntry>> {
+) -> Res<Vec<Suggestion>> {
     let rec = store.dictation(id)?.ok_or_else(|| not_found("dictation"))?;
     let now = now_iso();
     let ops = vf_text::learn::align(&rec.pasted, fin);
     let edit_rate = vf_text::metrics::edit_rate(&rec.pasted, fin);
-    let mut promoted = Vec::new();
-    if settings.general.learning {
-        let dictionary = store.dictionary()?;
-        let rules = store.rules()?;
-        let learned = vf_text::learn::observe(&ops, &dictionary, &rules, via, true, &now);
-        let mut new_ids: Vec<(String, EntryId)> = Vec::new();
-        for e in &learned.entries {
-            let eid = store.upsert_entry(e)?;
-            if e.id.0 == 0 {
-                new_ids.push((e.term.clone(), eid));
-            }
-        }
-        for r in &learned.rules {
-            let mut r = r.clone();
-            if r.entry == Some(EntryId(0)) {
-                r.entry = new_ids.iter().find(|(t, _)| *t == r.replace).map(|(_, id)| *id);
-            }
-            store.upsert_rule(&r)?;
-        }
-        for mut e in learned.promoted {
-            if e.id.0 == 0
-                && let Some((_, id)) = new_ids.iter().find(|(t, _)| *t == e.term)
-            {
-                e.id = *id;
-            }
-            promoted.push(e);
-        }
-    }
+    let suggested = if settings.general.learning {
+        let l = vf_text::learn::observe(&ops, &store.dictionary()?, &store.rules()?, via, &now);
+        store.save_learned(&l.entries, &l.rules, &l.asked)?
+    } else {
+        Vec::new()
+    };
     let stage = if rec.after_llm.is_some() {
         Stage::Llm
     } else if rec.after_rules != rec.raw {
@@ -375,7 +337,7 @@ pub(crate) fn learn_edit(
         created_at: now,
     })?;
     store.set_fin(id, fin, edit_rate)?;
-    Ok(promoted)
+    Ok(suggested)
 }
 
 #[tauri::command]
@@ -390,7 +352,10 @@ pub async fn history_delete(app: AppHandle, id: DictationId) -> Res<()> {
 
 #[tauri::command]
 pub async fn stats(app: AppHandle) -> Res<Stats> {
-    let stats = core::get(&app).store.stats(&now_iso())?;
+    let store = &core::get(&app).store;
+    let now = now_iso();
+    // `Store::stats` counts the UTC day; the user's day is what "today" means.
+    let stats = Stats { words_today: store.words_on_local_day(&now)?, ..store.stats(&now)? };
     log::debug!("stats: {stats:?}");
     Ok(stats)
 }
@@ -401,14 +366,13 @@ pub async fn learning_metrics(app: AppHandle) -> Res<LearningMetrics> {
     let rates = core.store.recent_edit_rates(100)?;
     let corrections = core.store.corrections(500)?;
     let rules = core.store.rules()?;
-    let dict = core.store.dictionary()?;
     let mean = if rates.is_empty() { 0.0 } else { rates.iter().sum::<f32>() / rates.len() as f32 };
     Ok(LearningMetrics {
         edits_per_100_words: mean * 100.0,
         zero_edit_rate: vf_text::metrics::zero_edit_rate(&rates),
         repeat_error_rate: vf_text::metrics::repeat_error_rate(&corrections),
         active_rules: rules.iter().filter(|r| r.status == EntryStatus::Active).count() as u32,
-        candidates: dict.iter().filter(|e| e.status == EntryStatus::Candidate).count() as u32,
+        candidates: core.store.suggestions()?.len() as u32,
         window: rates.len() as u32,
     })
 }
@@ -418,10 +382,9 @@ pub async fn dictionary_list(app: AppHandle) -> Res<Vec<DictionaryEntry>> {
     Ok(core::get(&app).store.dictionary()?)
 }
 
-/// `id <= 0` inserts. Replacement and snippet entries get a rule per heard form.
+/// `id <= 0` inserts. Every heard form gets a rule, and a removed heard form loses its rule.
 #[tauri::command]
 pub async fn dictionary_upsert(app: AppHandle, entry: DictionaryEntry) -> Res<DictionaryEntry> {
-    let core = core::get(&app);
     let mut entry = entry;
     if entry.id.0 <= 0 {
         entry.id = EntryId(0);
@@ -429,43 +392,30 @@ pub async fn dictionary_upsert(app: AppHandle, entry: DictionaryEntry) -> Res<Di
             entry.created_at = now_iso();
         }
     }
-    entry.id = core.store.upsert_entry(&entry)?;
-    if entry.kind != EntryKind::Vocab {
-        let replace = match entry.kind {
-            EntryKind::Snippet => entry.expansion.clone().unwrap_or_else(|| entry.term.clone()),
-            _ => entry.term.clone(),
-        };
-        let rules = core.store.rules()?;
-        for heard in &entry.heard_as {
-            let existing = rules.iter().find(|r| r.entry == Some(entry.id) && r.pattern.eq_ignore_ascii_case(heard));
-            let rule = ReplacementRule {
-                id: existing.map_or(0, |r| r.id),
-                entry: Some(entry.id),
-                pattern: heard.clone(),
-                mode: if entry.case_sensitive { MatchMode::Exact } else { MatchMode::WordCi },
-                replace: replace.clone(),
-                apps: entry.apps.clone(),
-                priority: existing.map_or(0, |r| r.priority),
-                phase: RulePhase::Both,
-                status: entry.status,
-                hit_count: existing.map_or(0, |r| r.hit_count),
-                last_hit_at: existing.and_then(|r| r.last_hit_at.clone()),
-            };
-            core.store.upsert_rule(&rule)?;
-        }
-    }
-    Ok(entry)
+    Ok(core::get(&app).store.save_entry(&entry)?)
 }
 
 #[tauri::command]
 pub async fn dictionary_set_status(app: AppHandle, id: EntryId, status: EntryStatus) -> Res<()> {
+    Ok(core::get(&app).store.set_entry_status(id, status)?)
+}
+
+/// Spellings learned from corrections that wait for a yes or no, newest first.
+#[tauri::command]
+pub async fn suggestions_list(app: AppHandle) -> Res<Vec<Suggestion>> {
+    Ok(core::get(&app).store.suggestions()?)
+}
+
+/// `yes` uses the spelling from the next dictation on and emits `LearnedEvent`; no never suggests that pair again.
+#[tauri::command]
+pub async fn suggestion_answer(app: AppHandle, id: i64, yes: bool) -> Res<DictionaryEntry> {
     let core = core::get(&app);
-    core.store.set_entry_status(id, status)?;
-    for mut r in core.store.rules()?.into_iter().filter(|r| r.entry == Some(id)) {
-        r.status = status;
-        core.store.upsert_rule(&r)?;
+    let entry = core.store.answer_suggestion(id, yes)?;
+    log::info!("suggestion {id}: {}", if yes { "accepted" } else { "refused" });
+    if yes {
+        LearnedEvent(entry.clone()).emit(&core.app).ok();
     }
-    Ok(())
+    Ok(entry)
 }
 
 #[tauri::command]
@@ -855,14 +805,14 @@ pub async fn quit(app: AppHandle) -> Res<()> {
 
 /// Fix-last: learn from the corrected text like a history edit, then copy it.
 #[tauri::command]
-pub async fn fix_last_apply(app: AppHandle, id: DictationId, fin: String) -> Res<Vec<DictionaryEntry>> {
+pub async fn fix_last_apply(app: AppHandle, id: DictationId, fin: String) -> Res<Vec<Suggestion>> {
     let core = core::get(&app);
-    let promoted = history_edit_impl(&core, id, &fin, EntrySource::FixLast)?;
+    let suggested = learn_edit(&core.store, &core.settings(), id, &fin, EntrySource::FixLast)?;
     let mut o = core.settings().output;
     o.mode = vf_core::OutputMode::ClipboardOnly;
     o.prepend_space = false;
     core.output.deliver(&fin, None, &o).await?;
-    Ok(promoted)
+    Ok(suggested)
 }
 
 #[tauri::command]
@@ -901,7 +851,7 @@ mod tests {
     use vf_core::{AppId, Delivery, InjectMethod};
 
     #[test]
-    fn fix_last_learns_with_fix_last_source() {
+    fn fix_last_suggests_with_fix_last_source() {
         let store = vf_store::Store::open_in_memory().unwrap();
         let pasted = "I love Americans.";
         let id = store
@@ -931,9 +881,12 @@ mod tests {
             )
             .unwrap();
         let fin = "I love Amerikans.";
-        let promoted = learn_edit(&store, &Settings::default(), id, fin, EntrySource::FixLast).unwrap();
-        assert_eq!(promoted.iter().map(|e| e.term.as_str()).collect::<Vec<_>>(), ["Amerikans"]);
-        assert_eq!(promoted[0].source, EntrySource::FixLast);
+        let suggested = learn_edit(&store, &Settings::default(), id, fin, EntrySource::FixLast).unwrap();
+        assert_eq!(
+            suggested.iter().map(|s| (s.heard.as_str(), s.term.as_str())).collect::<Vec<_>>(),
+            [("Americans", "Amerikans")]
+        );
+        assert_eq!(store.dictionary().unwrap()[0].source, EntrySource::FixLast);
 
         let corrections = store.corrections(10).unwrap();
         assert_eq!(corrections.len(), 1);
@@ -945,7 +898,7 @@ mod tests {
         assert!(
             rules
                 .iter()
-                .any(|r| r.pattern == "Americans" && r.replace == "Amerikans" && r.status == EntryStatus::Active),
+                .any(|r| r.pattern == "Americans" && r.replace == "Amerikans" && r.status == EntryStatus::Candidate),
             "{rules:?}"
         );
         assert_eq!(store.dictation(id).unwrap().unwrap().fin.as_deref(), Some(fin));

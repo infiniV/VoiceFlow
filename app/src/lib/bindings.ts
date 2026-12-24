@@ -34,16 +34,20 @@ export const commands = {
 	selectModel: (id: ModelId, options?: InvokeOptions) => __TAURI_INVOKE<null>("select_model", { id }, options),
 	importModelFile: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<ModelRow_Serialize>("import_model_file", { path }, options),
 	historyList: (query: HistoryQuery_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Page<DictationRecord_Serialize>>("history_list", { query }, options),
-	/** Returns the dictionary entries this edit taught. */
-	historyEdit: (id: DictationId, fin: string, options?: InvokeOptions) => __TAURI_INVOKE<DictionaryEntry_Serialize[]>("history_edit", { id, fin }, options),
+	/** Returns the spellings this edit suggests. None applies until `suggestion_answer` says yes. */
+	historyEdit: (id: DictationId, fin: string, options?: InvokeOptions) => __TAURI_INVOKE<Suggestion[]>("history_edit", { id, fin }, options),
 	historyDelete: (id: DictationId, options?: InvokeOptions) => __TAURI_INVOKE<null>("history_delete", { id }, options),
 	stats: (options?: InvokeOptions) => __TAURI_INVOKE<Stats_Serialize>("stats", undefined, options),
 	learningMetrics: (options?: InvokeOptions) => __TAURI_INVOKE<LearningMetrics>("learning_metrics", undefined, options),
 	dictionaryList: (options?: InvokeOptions) => __TAURI_INVOKE<DictionaryEntry_Serialize[]>("dictionary_list", undefined, options),
-	/** `id <= 0` inserts. Replacement and snippet entries get a rule per heard form. */
+	/** `id <= 0` inserts. Every heard form gets a rule, and a removed heard form loses its rule. */
 	dictionaryUpsert: (entry: DictionaryEntry_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<DictionaryEntry_Serialize>("dictionary_upsert", { entry }, options),
 	dictionarySetStatus: (id: EntryId, status: EntryStatus, options?: InvokeOptions) => __TAURI_INVOKE<null>("dictionary_set_status", { id, status }, options),
 	dictionaryDelete: (id: EntryId, options?: InvokeOptions) => __TAURI_INVOKE<null>("dictionary_delete", { id }, options),
+	/** Spellings learned from corrections that wait for a yes or no, newest first. */
+	suggestionsList: (options?: InvokeOptions) => __TAURI_INVOKE<Suggestion[]>("suggestions_list", undefined, options),
+	/** `yes` uses the spelling from the next dictation on and emits `LearnedEvent`; no never suggests that pair again. */
+	suggestionAnswer: (id: number, yes: boolean, options?: InvokeOptions) => __TAURI_INVOKE<DictionaryEntry_Serialize>("suggestion_answer", { id, yes }, options),
 	providersList: (options?: InvokeOptions) => __TAURI_INVOKE<ProviderRow_Serialize[]>("providers_list", undefined, options),
 	providerUpsert: (provider: Provider_Deserialize, apiKey: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("provider_upsert", { provider, apiKey }, options),
 	providerDelete: (id: ProviderId, options?: InvokeOptions) => __TAURI_INVOKE<null>("provider_delete", { id }, options),
@@ -65,7 +69,7 @@ export const commands = {
 	recordingExport: (id: RecordingId, format: ExportFormat, options?: InvokeOptions) => __TAURI_INVOKE<string>("recording_export", { id, format }, options),
 	recordingImport: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<Recording_Serialize>("recording_import", { path }, options),
 	/** Fix-last: learn from the corrected text like a history edit, then copy it. */
-	fixLastApply: (id: DictationId, fin: string, options?: InvokeOptions) => __TAURI_INVOKE<DictionaryEntry_Serialize[]>("fix_last_apply", { id, fin }, options),
+	fixLastApply: (id: DictationId, fin: string, options?: InvokeOptions) => __TAURI_INVOKE<Suggestion[]>("fix_last_apply", { id, fin }, options),
 	historySetSaved: (id: DictationId, saved: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("history_set_saved", { id, saved }, options),
 	/** How many dictations `retention` would delete now (starred rows are never counted). */
 	historyRetentionPreview: (retention: Retention, options?: InvokeOptions) => __TAURI_INVOKE<number>("history_retention_preview", { retention }, options),
@@ -916,6 +920,18 @@ export type Stt_Serialize = {
 
 export type Style = "Natural" | "Formal" | "Casual" | "Code";
 
+/**
+ *  A spelling the user has not said yes or no to: write `term` where `heard` was transcribed. It is a `Candidate`
+ *  rule, so nothing uses it yet.
+ */
+export type Suggestion = {
+	/**  The rule's id. */
+	id: number,
+	entry: EntryId,
+	heard: string,
+	term: string,
+};
+
 export type Text = Text_Serialize | Text_Deserialize;
 
 export type Text_Deserialize = {
@@ -1002,7 +1018,7 @@ export type MockCommandHandlers = {
     selectModel: (args: { id: ModelId }) => null | Promise<null>,
     importModelFile: (args: { path: string }) => ModelRow_Serialize | Promise<ModelRow_Serialize>,
     historyList: (args: { query: HistoryQuery_Deserialize }) => Page<DictationRecord_Serialize> | Promise<Page<DictationRecord_Serialize>>,
-    historyEdit: (args: { id: DictationId; fin: string }) => DictionaryEntry_Serialize[] | Promise<DictionaryEntry_Serialize[]>,
+    historyEdit: (args: { id: DictationId; fin: string }) => Suggestion[] | Promise<Suggestion[]>,
     historyDelete: (args: { id: DictationId }) => null | Promise<null>,
     stats: () => Stats_Serialize | Promise<Stats_Serialize>,
     learningMetrics: () => LearningMetrics | Promise<LearningMetrics>,
@@ -1010,6 +1026,8 @@ export type MockCommandHandlers = {
     dictionaryUpsert: (args: { entry: DictionaryEntry_Deserialize }) => DictionaryEntry_Serialize | Promise<DictionaryEntry_Serialize>,
     dictionarySetStatus: (args: { id: EntryId; status: EntryStatus }) => null | Promise<null>,
     dictionaryDelete: (args: { id: EntryId }) => null | Promise<null>,
+    suggestionsList: () => Suggestion[] | Promise<Suggestion[]>,
+    suggestionAnswer: (args: { id: number; yes: boolean }) => DictionaryEntry_Serialize | Promise<DictionaryEntry_Serialize>,
     providersList: () => ProviderRow_Serialize[] | Promise<ProviderRow_Serialize[]>,
     providerUpsert: (args: { provider: Provider_Deserialize; apiKey: string | null }) => null | Promise<null>,
     providerDelete: (args: { id: ProviderId }) => null | Promise<null>,
@@ -1029,7 +1047,7 @@ export type MockCommandHandlers = {
     recordingCancelJob: (args: { id: RecordingId }) => null | Promise<null>,
     recordingExport: (args: { id: RecordingId; format: ExportFormat }) => string | Promise<string>,
     recordingImport: (args: { path: string }) => Recording_Serialize | Promise<Recording_Serialize>,
-    fixLastApply: (args: { id: DictationId; fin: string }) => DictionaryEntry_Serialize[] | Promise<DictionaryEntry_Serialize[]>,
+    fixLastApply: (args: { id: DictationId; fin: string }) => Suggestion[] | Promise<Suggestion[]>,
     historySetSaved: (args: { id: DictationId; saved: boolean }) => null | Promise<null>,
     historyRetentionPreview: (args: { retention: Retention }) => number | Promise<number>,
     historyRetranscribe: (args: { id: DictationId; model: ModelId | null }) => string | Promise<string>,
@@ -1147,6 +1165,8 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): MockC
             case "dictionary_upsert": calls.push({ command: "dictionaryUpsert", args }); return mockCommandHandler(mockHandlers.dictionaryUpsert, "dictionary_upsert", args);
             case "dictionary_set_status": calls.push({ command: "dictionarySetStatus", args }); return mockCommandHandler(mockHandlers.dictionarySetStatus, "dictionary_set_status", args);
             case "dictionary_delete": calls.push({ command: "dictionaryDelete", args }); return mockCommandHandler(mockHandlers.dictionaryDelete, "dictionary_delete", args);
+            case "suggestions_list": calls.push({ command: "suggestionsList", args }); return mockCommandHandler(mockHandlers.suggestionsList, "suggestions_list", args);
+            case "suggestion_answer": calls.push({ command: "suggestionAnswer", args }); return mockCommandHandler(mockHandlers.suggestionAnswer, "suggestion_answer", args);
             case "providers_list": calls.push({ command: "providersList", args }); return mockCommandHandler(mockHandlers.providersList, "providers_list", args);
             case "provider_upsert": calls.push({ command: "providerUpsert", args }); return mockCommandHandler(mockHandlers.providerUpsert, "provider_upsert", args);
             case "provider_delete": calls.push({ command: "providerDelete", args }); return mockCommandHandler(mockHandlers.providerDelete, "provider_delete", args);

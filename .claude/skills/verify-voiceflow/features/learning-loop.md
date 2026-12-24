@@ -1,19 +1,21 @@
 # Learning loop
 
-When the user corrects a dictation in History (or with Fix last), VoiceFlow aligns the edit against what it delivered, learns a replacement rule (`heard_as → term`), and applies it to every later dictation.
+When the user corrects a dictation in History (or with Fix last), VoiceFlow aligns the edit against what it delivered and suggests a replacement (`heard → term`). Nothing changes until the user says yes; from then on it applies to every later dictation. A no is remembered for that pair.
 
 ## Sub-features
 
-- `learn-edit` a history edit returns the dictionary entries it learned.
-- `learn-active` the learned entry is stored with status `Active`.
+- `learn-edit` a history edit returns the suggestions it makes, and no rule becomes active.
+- `learn-answer` `suggestion_answer` with `yes: true` stores the word as `Active`; `yes: false` stores it as `Rejected` and the pair is not suggested again.
+- `learn-remove` taking a heard form off a word (`dictionary_upsert`) removes its rule.
 - `learn-apply` the next dictation of the same audio delivers the corrected term.
-- `learn-fixlast` the fix-last path (`fix_last_apply`) learns the same way.
+- `learn-fixlast` the fix-last path (`fix_last_apply`) suggests the same way.
 - `learn-metrics` `learning_metrics` and `stats` reflect the correction.
 
 ## How to get to it (user POV)
 
 - Dashboard → History → edit a row's text → save. (Not reachable headless; same command: `history_edit`.)
 - The fix-last hotkey or tray "Fix last dictation" → edit → apply. (Window not reachable headless; same command: `fix_last_apply`.)
+- Answer in the toast after the edit, or later in Dictionary → Suggested. (Same command: `suggestion_answer`.)
 
 ## Driving it with vf-agent
 
@@ -22,11 +24,12 @@ Preconditions:
 - Baseline from `README.md` and one JFK dictation already delivered (run the `dictation.md` steps up to **History row**), so `history_list` has one item with id 1 and "Americans" in `pasted`.
 - `EV=/tmp/voiceflow-verify/$(date +%Y%m%d-%H%M%S)-learning; mkdir -p $EV`.
 
-- **Edit the row.** Replace "Americans" with "Amerikans" and save. Run `scripts/vf-agent call history_edit '{"id":1,"fin":"And so, my fellow Amerikans. Ask not! What your country can do for you. Ask what you can do for your country."}' | tee $EV/learned.json`. The reply's `ok` array holds an entry with `heard_as` `["Americans"]`, `term` `Amerikans`, `status` `Active`; `events.jsonl` gains a `LearnedEvent`.
-- **Stored rule.** Run `scripts/vf-agent call dictionary_list | tee $EV/dictionary.json`. The `Amerikans` entry is present and `Active`.
+- **Edit the row.** Replace "Americans" with "Amerikans" and save. Run `scripts/vf-agent call history_edit '{"id":1,"fin":"And so, my fellow Amerikans. Ask not! What your country can do for you. Ask what you can do for your country."}' | tee $EV/learned.json`. The reply's `ok` array holds a suggestion with an `id`, `heard` `Americans`, `term` `Amerikans`. `learning_metrics` says `active_rules` 0 and `candidates` 1, and `suggestions_list` returns the same suggestion.
+- **Say yes.** Run `scripts/vf-agent call suggestion_answer '{"id":<id>,"yes":true}'`. The reply is the word with `heard_as` `["Americans"]` and `status` `Active`; `events.jsonl` gains a `LearnedEvent`. Answering the same id again is an error.
+- **Stored word.** Run `scripts/vf-agent call dictionary_list | tee $EV/dictionary.json`. The `Amerikans` entry is present and `Active`.
 - **Dictate again.** Repeat the dictation hold with the same clip (`dictation.md`, **Start the hold** → **Release**). The bytes appended to `delivered.txt` contain `Amerikans` and not `Americans`.
 - **Second row.** Run `scripts/vf-agent call history_list '{"query":{"search":null,"offset":0,"limit":1}}'`. The newest item's `after_rules`/`pasted` contain `Amerikans`; `raw` still says `Americans` (the rule runs after STT).
-- **Fix last.** Run `scripts/vf-agent call fix_last_apply '{"id":2,"fin":"<pasted with one more word changed>"}'`. The reply lists what it learned; `history_list` shows `fin` set on row 2.
+- **Fix last.** Run `scripts/vf-agent call fix_last_apply '{"id":2,"fin":"<pasted with one more word changed>"}'`. The reply lists what it suggests; `history_list` shows `fin` set on row 2.
 - **Metrics.** Run `scripts/vf-agent call learning_metrics` and `scripts/vf-agent call stats`. Edit counts are non-zero.
 - **Proof.** Run `scripts/vf-agent collect $EV`.
 
@@ -34,5 +37,6 @@ Preconditions:
 
 - `history_edit` takes the full corrected text as `fin`, not a diff. Build it from the row's `pasted` (agent-e2e does `pasted.replace("Americans","Amerikans")`).
 - `fix_last_apply` also copies the text to the clipboard in a desktop build; headless the clipboard is the in-process sink clipboard, so the operator's clipboard is untouched.
-- An edit that changes many words may learn nothing (the aligner only promotes small, confident substitutions). That is expected behaviour, not a failure; use the one-word edit above as the proof.
+- An edit that changes many words may suggest nothing (only small, sound-alike substitutions are suggested). That is expected behaviour, not a failure; use the one-word edit above as the proof.
+- Making the same correction again returns the same suggestion; repeating never activates it.
 - The second dictation must use the same clip; a different recording may never produce "Americans".
