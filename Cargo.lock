@@ -5933,6 +5933,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "vf-bench"
+version = "2.0.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "transcribe-cpp",
+ "vf-core",
+ "vf-stt",
+ "vf-text",
+]
+
+[[package]]
 name = "vf-core"
 version = "2.0.0"
 dependencies = [
@@ -5998,11 +6011,14 @@ dependencies = [
  "evdev",
  "log",
  "rustix",
+ "serde_json",
  "tokio",
+ "unicode-segmentation",
  "vf-core",
  "wayland-client",
  "wayland-protocols-misc",
  "wayland-protocols-wlr",
+ "wayland-server",
  "windows-sys 0.61.2",
  "x11rb",
 ]
@@ -6269,6 +6285,7 @@ dependencies = [
  "wayland-backend",
  "wayland-client",
  "wayland-scanner",
+ "wayland-server",
 ]
 
 [[package]]
@@ -6295,6 +6312,7 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "wayland-scanner",
+ "wayland-server",
 ]
 
 [[package]]
@@ -6306,6 +6324,19 @@ dependencies = [
  "proc-macro2",
  "quick-xml 0.41.0",
  "quote",
+]
+
+[[package]]
+name = "wayland-server"
+version = "0.31.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0dde9c29be0f723a573977de51ee455bf3dfa03652730a74f9dd3b337e374d75"
+dependencies = [
+ "bitflags 2.13.2",
+ "downcast-rs",
+ "rustix",
+ "wayland-backend",
+ "wayland-scanner",
 ]
 
 [[package]]

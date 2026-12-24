@@ -56,8 +56,11 @@ pub struct MeetingEvent {
     pub id: RecordingId,
     pub state: RecordingState,
     pub elapsed_ms: u64,
-    pub level_l: f32,
-    pub level_r: f32,
+    /// `None` for a side that is not recorded.
+    pub level_l: Option<f32>,
+    pub level_r: Option<f32>,
+    /// The call side has been silent for a minute.
+    pub call_quiet: bool,
 }
 
 /// At most 2 Hz.

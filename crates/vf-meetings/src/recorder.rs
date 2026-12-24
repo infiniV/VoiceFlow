@@ -1,8 +1,9 @@
 use crate::clock::Clock;
 use crate::wav::WavWriter;
 use anyhow::{Context, anyhow, bail};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use tokio::sync::mpsc;
@@ -18,12 +19,19 @@ const MAX_AHEAD: i64 = 15 * FRAMES_PER_MS;
 const MAX_BEHIND: i64 = 20 * FRAMES_PER_MS;
 const LAG_WINDOW: i64 = 1000 * FRAMES_PER_MS;
 const CHANNEL_CAPACITY: usize = 1024;
+/// Deleting a file that is open is no write error, so the writer looks for it this often.
+const LOOK_MS: u64 = 500;
+/// Below this loudness (RMS) nothing plays. The quietest speech is about ten times louder.
+const SILENCE: f32 = 0.0005;
+const QUIET_CALL_MS: u64 = 60_000;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Finished {
     pub path: PathBuf,
     pub duration_ms: u64,
     pub channels: u8,
+    /// `Finished`, or why the recording had already stopped by itself.
+    pub state: RecordingState,
 }
 
 struct Timing {
@@ -43,10 +51,21 @@ struct Shared {
     timing: Mutex<Timing>,
     stop: AtomicBool,
     levels: [AtomicU32; 2],
+    /// Why the writer gave up, and the recorded time that reached the file.
+    failed: Mutex<Option<(RecordingState, u64)>>,
+    /// The recorded time at which the call was last heard.
+    call_heard_ms: AtomicU64,
 }
 
 impl Shared {
+    fn failed(&self) -> Option<(RecordingState, u64)> {
+        *self.failed.lock().unwrap()
+    }
+
     fn elapsed_ms(&self, clock: &dyn Clock) -> u64 {
+        if let Some((_, at)) = self.failed() {
+            return at;
+        }
         let now = clock.now_ms();
         self.timing.lock().unwrap().elapsed_ms(now)
     }
@@ -56,9 +75,10 @@ pub struct Recorder {
     shared: Arc<Shared>,
     clock: Arc<dyn Clock>,
     sources: Vec<Box<dyn CaptureSource>>,
-    writer: Option<JoinHandle<Result<u64>>>,
+    writer: Option<JoinHandle<u64>>,
     path: PathBuf,
     channels: u8,
+    sides: (bool, bool),
 }
 
 impl Recorder {
@@ -69,6 +89,7 @@ impl Recorder {
         path: &Path,
         clock: Arc<dyn Clock>,
     ) -> Result<Recorder> {
+        let sides = (mic.is_some(), loopback.is_some());
         let mut inputs: Vec<(usize, Box<dyn CaptureSource>)> = Vec::new();
         inputs.extend(mic.map(|s| (0, s)));
         inputs.extend(loopback.map(|s| (1, s)));
@@ -76,11 +97,18 @@ impl Recorder {
             bail!("a meeting recording needs a mic or a loopback source");
         }
         let channels = inputs.len() as u8;
-        let wav = WavWriter::create(path, channels as u16)?;
+        let wav = WavWriter::create(path, channels as u16).map_err(|e| match e.downcast_ref::<io::Error>() {
+            Some(io) if why(io) == RecordingState::OutOfSpace => {
+                anyhow!("The disk is full. Make some room, then record again.")
+            }
+            _ => e,
+        })?;
         let shared = Arc::new(Shared {
             timing: Mutex::new(Timing { start_ms: clock.now_ms(), paused_at: None, paused_total: 0 }),
             stop: AtomicBool::new(false),
             levels: [AtomicU32::new(0), AtomicU32::new(0)],
+            failed: Mutex::new(None),
+            call_heard_ms: AtomicU64::new(0),
         });
         let mut sources: Vec<Box<dyn CaptureSource>> = Vec::new();
         let mut lanes = Vec::new();
@@ -97,14 +125,14 @@ impl Recorder {
             lanes.push(Lane::new(rx, level_slot));
         }
         let writer = {
-            let (shared, clock) = (shared.clone(), clock.clone());
+            let (shared, clock, path) = (shared.clone(), clock.clone(), path.to_path_buf());
             std::thread::Builder::new()
                 .name("vf-meeting-writer".into())
-                .spawn(move || write_loop(lanes, wav, &shared, &*clock))
+                .spawn(move || write(lanes, wav, &path, &shared, &*clock))
                 .context("spawning the meeting writer")?
         };
         log::info!("meeting recording started: {} ({channels} ch)", path.display());
-        Ok(Recorder { shared, clock, sources, writer: Some(writer), path: path.to_path_buf(), channels })
+        Ok(Recorder { shared, clock, sources, writer: Some(writer), path: path.to_path_buf(), channels, sides })
     }
 
     pub fn pause(&mut self) -> Result<()> {
@@ -125,15 +153,18 @@ impl Recorder {
         Ok(())
     }
 
+    /// `OutOfSpace` or `WriteFailed` once the recording has stopped by itself. `stop` still has to be called.
     pub fn state(&self) -> RecordingState {
-        if self.shared.timing.lock().unwrap().paused_at.is_some() {
+        if let Some((why, _)) = self.shared.failed() {
+            why
+        } else if self.shared.timing.lock().unwrap().paused_at.is_some() {
             RecordingState::Paused
         } else {
             RecordingState::Recording
         }
     }
 
-    /// Recorded time, excluding pauses.
+    /// Recorded time, excluding pauses. It stands still once the recording has stopped by itself.
     pub fn elapsed_ms(&self) -> u64 {
         self.shared.elapsed_ms(&*self.clock)
     }
@@ -144,14 +175,27 @@ impl Recorder {
         (f32::from_bits(l.load(Ordering::Relaxed)), f32::from_bits(r.load(Ordering::Relaxed)))
     }
 
+    /// Whether the (mic, loopback) are recorded at all.
+    pub fn sides(&self) -> (bool, bool) {
+        self.sides
+    }
+
+    /// True while the call side has been silent for the last minute of recorded time.
+    pub fn call_is_quiet(&self) -> bool {
+        let heard = self.shared.call_heard_ms.load(Ordering::Relaxed);
+        self.sides.1 && self.shared.failed().is_none() && self.elapsed_ms().saturating_sub(heard) >= QUIET_CALL_MS
+    }
+
+    /// Ends the recording. One that could not be written to its end keeps what was, and `Finished::state` says why.
     pub fn stop(mut self) -> Result<Finished> {
         self.stop_sources();
         self.shared.stop.store(true, Ordering::Release);
         let writer = self.writer.take().expect("writer runs until stop");
-        let frames = writer.join().map_err(|_| anyhow!("meeting writer panicked"))??;
+        let frames = writer.join().map_err(|_| anyhow!("meeting writer panicked"))?;
         let duration_ms = frames * 1000 / SAMPLE_RATE as u64;
         log::info!("meeting recording stopped: {} ({duration_ms} ms)", self.path.display());
-        Ok(Finished { path: self.path.clone(), duration_ms, channels: self.channels })
+        let state = self.shared.failed().map_or(RecordingState::Finished, |(why, _)| why);
+        Ok(Finished { path: self.path.clone(), duration_ms, channels: self.channels, state })
     }
 
     fn stop_sources(&mut self) {
@@ -173,8 +217,42 @@ impl Drop for Recorder {
     }
 }
 
-fn write_loop(mut lanes: Vec<Lane>, mut wav: WavWriter, shared: &Shared, clock: &dyn Clock) -> Result<u64> {
+fn why(e: &io::Error) -> RecordingState {
+    match e.kind() {
+        io::ErrorKind::StorageFull | io::ErrorKind::FileTooLarge | io::ErrorKind::QuotaExceeded => {
+            RecordingState::OutOfSpace
+        }
+        _ => RecordingState::WriteFailed,
+    }
+}
+
+/// Records until it is told to stop or the file can't be written, and returns the frames in the file.
+fn write(lanes: Vec<Lane>, mut wav: WavWriter, path: &Path, shared: &Shared, clock: &dyn Clock) -> u64 {
+    let e = match write_loop(lanes, &mut wav, path, shared, clock) {
+        Ok(frames) => return frames,
+        Err(e) => e,
+    };
+    // Said before the file is put right, which can take a while.
+    *shared.failed.lock().unwrap() = Some((why(&e), wav.frames() * 1000 / SAMPLE_RATE as u64));
+    for level in &shared.levels {
+        level.store(0, Ordering::Relaxed);
+    }
+    log::error!("meeting recording stopped, {} can't be written: {e}", path.display());
+    wav.salvage(path).unwrap_or_else(|e| {
+        log::error!("keeping what was recorded in {}: {e}", path.display());
+        0
+    })
+}
+
+fn write_loop(
+    mut lanes: Vec<Lane>,
+    wav: &mut WavWriter,
+    path: &Path,
+    shared: &Shared,
+    clock: &dyn Clock,
+) -> io::Result<u64> {
     let mut committed: i64 = 0;
+    let mut looked = clock.now_ms();
     loop {
         let stopping = shared.stop.load(Ordering::Acquire);
         let (paused, now_frames) = {
@@ -205,6 +283,13 @@ fn write_loop(mut lanes: Vec<Lane>, mut wav: WavWriter, shared: &Shared, clock: 
         if stopping {
             return wav.finish();
         }
+        let now = clock.now_ms();
+        if now.saturating_sub(looked) >= LOOK_MS {
+            looked = now;
+            if !path.exists() {
+                return Err(io::Error::new(io::ErrorKind::NotFound, "the file is gone"));
+            }
+        }
         clock.wait_ms(TICK_MS);
     }
 }
@@ -229,6 +314,9 @@ impl Lane {
     fn push(&mut self, chunk: PcmChunk, now: i64, committed: i64, paused: bool, shared: &Shared) {
         let level = if paused || chunk.samples.is_empty() { 0.0 } else { rms(&chunk.samples) };
         shared.levels[self.level_slot].store(level.to_bits(), Ordering::Relaxed);
+        if self.level_slot == 1 && level > SILENCE {
+            shared.call_heard_ms.store((now / FRAMES_PER_MS) as u64, Ordering::Relaxed);
+        }
 
         let samples = &chunk.samples[..];
         let start = now - samples.len() as i64;

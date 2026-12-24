@@ -95,7 +95,7 @@ export const events = {
 	jobEvent: makeEvent<JobEvent, JobEvent>("job-event"),
 	learnedEvent: makeEvent<LearnedEvent_Serialize, LearnedEvent_Deserialize>("learned-event"),
 	levelEvent: makeEvent<LevelEvent, LevelEvent>("level-event"),
-	meetingEvent: makeEvent<MeetingEvent, MeetingEvent>("meeting-event"),
+	meetingEvent: makeEvent<MeetingEvent_Serialize, MeetingEvent_Deserialize>("meeting-event"),
 	modelEvent: makeEvent<ModelEvent, ModelEvent>("model-event"),
 	partialEvent: makeEvent<PartialEvent, PartialEvent>("partial-event"),
 	phaseEvent: makeEvent<PhaseEvent, PhaseEvent>("phase-event"),
@@ -285,24 +285,63 @@ export type DeliveredEvent_Serialize = {
 export type Delivery = Delivery_Serialize | Delivery_Deserialize;
 
 export type Delivery_Deserialize = 
-/**  Rows from before Type mode was removed say `Typed`. */
+/**
+ *  The window the user spoke to read the text. Rows from before `Sent` say this for every paste, and rows from
+ *  before Type mode was removed say `Typed`.
+ */
 ({ Pasted: {
 	method: InjectMethod,
-} }) & { Copied?: never; Typed?: never } | 
-/**  Rows from before Type mode was removed say `Typed`. */
+} }) & { Copied?: never; NotPasted?: never; Sent?: never; Typed?: never } | 
+/**
+ *  The window the user spoke to read the text. Rows from before `Sent` say this for every paste, and rows from
+ *  before Type mode was removed say `Typed`.
+ */
 ({ Typed: {
 	method: InjectMethod,
-} }) & { Copied?: never; Pasted?: never } | ({ Copied: {
+} }) & { Copied?: never; NotPasted?: never; Pasted?: never; Sent?: never } | 
+/**  The keys went out and the text was read, or this desktop cannot see reads. It does not say by whom. */
+({ Sent: {
+	method: InjectMethod,
+} }) & { Copied?: never; NotPasted?: never; Pasted?: never; Typed?: never } | 
+/**  On the clipboard, as asked. */
+({ Copied: {
 	reason: string,
-} }) & { Pasted?: never; Typed?: never };
+} }) & { NotPasted?: never; Pasted?: never; Sent?: never; Typed?: never } | 
+/**
+ *  It should have been pasted and is on the clipboard instead. `press` is the key that pastes it by hand. `rest`:
+ *  the first parts of a long text went out, and the clipboard has what comes after them.
+ */
+({ NotPasted: {
+	reason: string,
+	press: PasteChord,
+	rest: boolean,
+} }) & { Copied?: never; Pasted?: never; Sent?: never; Typed?: never };
 
 export type Delivery_Serialize = 
-/**  Rows from before Type mode was removed say `Typed`. */
+/**
+ *  The window the user spoke to read the text. Rows from before `Sent` say this for every paste, and rows from
+ *  before Type mode was removed say `Typed`.
+ */
 ({ Pasted: {
 	method: InjectMethod,
-} }) & { Copied?: never } | ({ Copied: {
+} }) & { Copied?: never; NotPasted?: never; Sent?: never } | 
+/**  The keys went out and the text was read, or this desktop cannot see reads. It does not say by whom. */
+({ Sent: {
+	method: InjectMethod,
+} }) & { Copied?: never; NotPasted?: never; Pasted?: never } | 
+/**  On the clipboard, as asked. */
+({ Copied: {
 	reason: string,
-} }) & { Pasted?: never };
+} }) & { NotPasted?: never; Pasted?: never; Sent?: never } | 
+/**
+ *  It should have been pasted and is on the clipboard instead. `press` is the key that pastes it by hand. `rest`:
+ *  the first parts of a long text went out, and the clipboard has what comes after them.
+ */
+({ NotPasted: {
+	reason: string,
+	press: PasteChord,
+	rest: boolean,
+} }) & { Copied?: never; Pasted?: never; Sent?: never };
 
 export type DeviceInfo = {
 	key: DeviceKey,
@@ -531,7 +570,9 @@ export type Hotkeys_Serialize = {
 	method: MethodPref<HotkeyMethod_Serialize>,
 };
 
-export type InjectMethod = "VirtualKeyboard" | "Uinput" | "XTest" | "WtypeBin" | "MacCgEvent" | "WinSendInput" | 
+export type InjectMethod = "VirtualKeyboard" | "Uinput" | "XTest" | "WtypeBin" | 
+/**  Hyprland sends the keys to one window, whether or not it has the focus. */
+"HyprlandShortcut" | "MacCgEvent" | "WinSendInput" | 
 /**  Test builds only (`e2e`): the text was appended to a file, nothing reached the desktop. */
 "FileSink";
 
@@ -590,12 +631,30 @@ export type LevelEvent = {
 };
 
 /**  At most 10 Hz. */
-export type MeetingEvent = {
+export type MeetingEvent = MeetingEvent_Serialize | MeetingEvent_Deserialize;
+
+/**  At most 10 Hz. */
+export type MeetingEvent_Deserialize = {
 	id: RecordingId,
 	state: RecordingState,
 	elapsed_ms: number,
+	/**  `None` for a side that is not recorded. */
+	level_l?: number | null,
+	level_r?: number | null,
+	/**  The call side has been silent for a minute. */
+	call_quiet: boolean,
+};
+
+/**  At most 10 Hz. */
+export type MeetingEvent_Serialize = {
+	id: RecordingId,
+	state: RecordingState,
+	elapsed_ms: number,
+	/**  `None` for a side that is not recorded. */
 	level_l: number | null,
 	level_r: number | null,
+	/**  The call side has been silent for a minute. */
+	call_quiet: boolean,
 };
 
 export type MeetingSegment = {
@@ -837,23 +896,27 @@ export type Pill_Deserialize = "Hidden" |
 	latched: boolean,
 	quiet: boolean,
 	finish: Chord,
-} }) & { Copied?: never; Kept?: never; NoText?: never; Silent?: never } | "Writing" | "Sent" | 
+} }) & { Copied?: never; Kept?: never; NoText?: never; Rest?: never; Silent?: never } | "Writing" | "Sent" | 
 /**  The text is on the clipboard. `failed`: it should have been pasted. */
 ({ Copied: {
 	press: PasteChord,
 	failed: boolean,
-} }) & { Kept?: never; NoText?: never; Recording?: never; Silent?: never } | 
+} }) & { Kept?: never; NoText?: never; Recording?: never; Rest?: never; Silent?: never } | 
+/**  The first parts of a long text were pasted, and the rest is on the clipboard. */
+({ Rest: {
+	press: PasteChord,
+} }) & { Copied?: never; Kept?: never; NoText?: never; Recording?: never; Silent?: never } | 
 /**  `retry`: the key that tries again. */
 ({ NoText: {
 	kept: boolean,
 	retry?: Chord | null,
-} }) & { Copied?: never; Kept?: never; Recording?: never; Silent?: never } | 
+} }) & { Copied?: never; Kept?: never; Recording?: never; Rest?: never; Silent?: never } | 
 /**  The take ended by itself, so its text went to history only. */
 ({ Kept: {
 	why: Kept,
-} }) & { Copied?: never; NoText?: never; Recording?: never; Silent?: never } | ({ Silent: {
+} }) & { Copied?: never; NoText?: never; Recording?: never; Rest?: never; Silent?: never } | ({ Silent: {
 	mic?: string | null,
-} }) & { Copied?: never; Kept?: never; NoText?: never; Recording?: never } | "NothingHeard" | "NoMic";
+} }) & { Copied?: never; Kept?: never; NoText?: never; Recording?: never; Rest?: never } | "NothingHeard" | "NoMic";
 
 export type Pill_Serialize = "Hidden" | 
 /**  `latched`: a tap started it, so pressing `finish` ends it. `quiet`: no voice for a minute. */
@@ -862,23 +925,27 @@ export type Pill_Serialize = "Hidden" |
 	latched: boolean,
 	quiet: boolean,
 	finish: Chord,
-} }) & { Copied?: never; Kept?: never; NoText?: never; Silent?: never } | "Writing" | "Sent" | 
+} }) & { Copied?: never; Kept?: never; NoText?: never; Rest?: never; Silent?: never } | "Writing" | "Sent" | 
 /**  The text is on the clipboard. `failed`: it should have been pasted. */
 ({ Copied: {
 	press: PasteChord,
 	failed: boolean,
-} }) & { Kept?: never; NoText?: never; Recording?: never; Silent?: never } | 
+} }) & { Kept?: never; NoText?: never; Recording?: never; Rest?: never; Silent?: never } | 
+/**  The first parts of a long text were pasted, and the rest is on the clipboard. */
+({ Rest: {
+	press: PasteChord,
+} }) & { Copied?: never; Kept?: never; NoText?: never; Recording?: never; Silent?: never } | 
 /**  `retry`: the key that tries again. */
 ({ NoText: {
 	kept: boolean,
 	retry: Chord | null,
-} }) & { Copied?: never; Kept?: never; Recording?: never; Silent?: never } | 
+} }) & { Copied?: never; Kept?: never; Recording?: never; Rest?: never; Silent?: never } | 
 /**  The take ended by itself, so its text went to history only. */
 ({ Kept: {
 	why: Kept,
-} }) & { Copied?: never; NoText?: never; Recording?: never; Silent?: never } | ({ Silent: {
+} }) & { Copied?: never; NoText?: never; Recording?: never; Rest?: never; Silent?: never } | ({ Silent: {
 	mic: string | null,
-} }) & { Copied?: never; Kept?: never; NoText?: never; Recording?: never } | "NothingHeard" | "NoMic";
+} }) & { Copied?: never; Kept?: never; NoText?: never; Recording?: never; Rest?: never } | "NothingHeard" | "NoMic";
 
 export type Provider = Provider_Serialize | Provider_Deserialize;
 
@@ -932,7 +999,13 @@ export type RecordingDetail_Serialize = {
 
 export type RecordingId = number;
 
-export type RecordingState = "Recording" | "Paused" | "Finished" | "Recovered";
+export type RecordingState = "Recording" | "Paused" | "Finished" | 
+/**  VoiceFlow closed while recording; the file was repaired at the next start. */
+"Recovered" | 
+/**  The disk got full, and the recording stopped there. */
+"OutOfSpace" | 
+/**  The file could not be written any more for another reason, and the recording stopped there. */
+"WriteFailed";
 
 export type Recording_Deserialize = {
 	id: RecordingId,

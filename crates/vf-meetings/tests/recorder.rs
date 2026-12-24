@@ -144,7 +144,7 @@ fn two_hour_recording_with_pauses_keeps_duration_and_alignment() {
     let fin = rec.stop().unwrap();
     let sim_secs = started.elapsed().as_secs_f64();
 
-    assert_eq!(fin.channels, 2);
+    assert_eq!((fin.channels, fin.state), (2, RecordingState::Finished));
     assert_eq!(max_elapsed_err, 0, "elapsed_ms tracks wall time minus pauses");
     let wall_minus_pauses = wall_end - sc.paused_before(wall_end);
     let duration_err = fin.duration_ms as i64 - wall_minus_pauses as i64;
@@ -245,4 +245,36 @@ fn start_needs_a_source_and_cleans_up_when_one_fails() {
     assert!(format!("{err:#}").contains("device busy"));
     assert!(!feed.is_open(), "the mic that did start is stopped again");
     assert!(!path.exists());
+}
+
+#[test]
+fn a_call_that_is_silent_for_a_minute_is_noticed_and_taken_back() {
+    let path = tmp("quiet-call.wav");
+    let clock = Arc::new(FakeClock::default());
+    let (mic, mic_feed) = FakeSource::create(DeviceKind::Mic);
+    let (lb, lb_feed) = FakeSource::create(DeviceKind::Loopback);
+    let mut rec = Recorder::start(Some(mic), Some(lb), &path, clock.clone()).unwrap();
+    let mut wall = 0;
+    let mut run = |ms: u64, call: f32| {
+        for _ in 0..ms / STEP_MS {
+            clock.advance(STEP_MS);
+            wall += STEP_MS;
+            mic_feed.send(wall, vec![0.2; 1600]);
+            lb_feed.send(wall, vec![call; 1600]);
+        }
+        clock.advance(0);
+    };
+    run(10_000, 0.1);
+    run(59_000, 0.0);
+    assert!(!rec.call_is_quiet());
+    rec.pause().unwrap();
+    run(30_000, 0.0);
+    assert!(!rec.call_is_quiet(), "a pause does not count");
+    rec.resume().unwrap();
+    run(2_000, 0.0);
+    assert!(rec.call_is_quiet());
+    run(200, 0.1);
+    assert!(!rec.call_is_quiet());
+    clock.release();
+    rec.stop().unwrap();
 }

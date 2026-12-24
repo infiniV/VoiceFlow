@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { histories, record } from "@/mock/fixtures";
-import { excerpt, marks, paragraphs, wantsRetry, wordDiff } from "@/dashboard/takes";
+import { excerpt, marks, paragraphs, wantsRetry, whatHappened, wordDiff } from "@/dashboard/takes";
 import type { Take } from "@/dashboard/takes";
 
 const cut = (t: Take) => paragraphs(t).map((p) => `${p.at_ms} ${p.text}`);
@@ -36,6 +36,16 @@ describe("paragraphs", () => {
   it("a row from before the times is one paragraph", () => {
     expect(cut(record(1, 1, "Old and plain."))).toEqual(["0 Old and plain."]);
   });
+});
+
+it("says pasted only when it was, and why not when it wasn't", () => {
+  const says = (delivery: Take["delivery"]) => whatHappened(record(1, 1, "A text.", { delivery }));
+  expect(says({ Pasted: { method: "FileSink" } })).toBeNull();
+  expect(says({ Sent: { method: "VirtualKeyboard" } })?.says).toBe("Sent.");
+  expect(says({ Copied: { reason: "clipboard-only mode" } })).toEqual({ says: "Copied, not pasted.", bad: false });
+  const reason = "You had moved to another window.";
+  expect(says({ NotPasted: { reason, press: "CtrlV", rest: false } })).toEqual({ says: "Copied, not pasted.", bad: false, why: reason });
+  expect(says({ NotPasted: { reason, press: "CtrlV", rest: true } })?.says).toBe("Only the first part was pasted. The rest was copied.");
 });
 
 describe("search", () => {

@@ -1,9 +1,13 @@
+//! Text to the window the user spoke to, or to the clipboard with a reason. `pipeline` decides, the rest is how each
+//! desktop does it.
+
 mod pipeline;
 mod restore;
-#[cfg(feature = "file-sink")]
-mod sink;
+mod terminal;
 
 mod arboard_clip;
+#[cfg(any(test, feature = "file-sink"))]
+pub mod desk;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -12,49 +16,64 @@ mod macos;
 mod windows;
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use vf_core::{AppId, Capabilities, Delivery, PasteChord, Result};
 
-pub use pipeline::{ClipboardSink, Injector, ModifierProbe};
+use pipeline::{ClipboardSink, Desktop, Injector, Pipeline};
+pub use pipeline::{HANDS_WAIT, ModifierProbe};
 
-/// Longest wait for the target to read the pasted text before the previous clipboard comes back.
-pub const RESTORE_CAP: Duration = Duration::from_millis(1500);
+/// A window text can be pasted into.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Window {
+    /// Tells it from every other window. Where a desktop has no such thing it is the app's id, so two windows of one
+    /// app look the same.
+    pub id: String,
+    pub app: Option<AppId>,
+}
 
 #[derive(Clone)]
 pub struct Output {
-    inner: Arc<pipeline::Pipeline>,
+    inner: Pipeline,
+    #[cfg(feature = "file-sink")]
+    desk: Option<Arc<desk::Desk>>,
 }
 
 impl Output {
     pub fn new(caps: &Capabilities) -> Output {
-        let (clipboard, injectors) = platform_parts(caps);
+        let (clipboard, desktop, injectors) = platform_parts(caps);
         Output {
-            inner: Arc::new(pipeline::Pipeline { clipboard, injectors, probe: None, platform_block: platform_block() }),
+            inner: Pipeline { clipboard, desktop, injectors, probe: None },
+            #[cfg(feature = "file-sink")]
+            desk: None,
         }
     }
 
-    /// `file-sink` only: delivers into `path` (appended) instead of the desktop. The clipboard is in-process, the
-    /// paste chord appends the clipboard text and reports `InjectMethod::FileSink`. A paste while `keys_down` is true writes an escape code, as a terminal would.
+    /// `file-sink` only: delivers to a desktop in memory, whose windows append what they get to `path`. See [`desk`].
+    /// A paste while `keys_down` is true writes an escape code, as a terminal would.
     #[cfg(feature = "file-sink")]
     pub fn file_sink(path: &std::path::Path, keys_down: Option<ModifierProbe>) -> Output {
-        let clip = Arc::new(sink::MemClipboard::default());
-        let injector = sink::FileInjector { clip: clip.clone(), path: path.to_path_buf(), keys_down };
+        let desk = Arc::new(desk::Desk::sink(path.to_path_buf(), keys_down));
         Output {
-            inner: Arc::new(pipeline::Pipeline {
-                clipboard: clip,
-                injectors: vec![Arc::new(injector)],
+            inner: Pipeline {
+                clipboard: desk.clone(),
+                desktop: desk.clone(),
+                injectors: vec![desk.clone()],
                 probe: None,
-                platform_block: || None,
-            }),
+            },
+            desk: Some(desk),
         }
     }
 
-    /// Reports whether a hand may still be on the hotkey; `deliver` waits for it to let go.
-    pub fn with_modifier_probe(self, probe: ModifierProbe) -> Output {
-        let mut p = Arc::try_unwrap(self.inner).unwrap_or_else(|a| a.as_ref().clone());
-        p.probe = Some(probe);
-        Output { inner: Arc::new(p) }
+    /// The desktop behind [`Output::file_sink`].
+    #[cfg(feature = "file-sink")]
+    pub fn desk(&self) -> Option<&Arc<desk::Desk>> {
+        self.desk.as_ref()
+    }
+
+    /// Reports whether a hand may still be on the hotkey; a paste waits for it to let go.
+    pub fn with_modifier_probe(mut self, probe: ModifierProbe) -> Output {
+        self.inner.probe = Some(probe);
+        self
     }
 
     /// The injector methods in ladder order.
@@ -62,82 +81,62 @@ impl Output {
         self.inner.injectors.iter().map(|i| i.method()).collect()
     }
 
-    /// Waits for the hand to leave the hotkey, sets CLIPBOARD and PRIMARY, sends the paste chord through the first
-    /// working injector, then restores the previous clipboard. Never sends Enter (R17).
-    pub async fn deliver(&self, text: &str, app: Option<&AppId>, settings: &vf_core::Output) -> Result<Delivery> {
-        let inner = self.inner.clone();
-        let text = text.to_owned();
-        let app = app.cloned();
-        let settings = settings.clone();
-        tokio::task::spawn_blocking(move || inner.deliver(&text, app.as_ref(), &settings)).await?
+    /// The window that has the focus; `None` when none has, or the desktop does not say.
+    pub fn focused(&self) -> Option<Window> {
+        self.inner.desktop.focused()
+    }
+
+    /// Pastes `text` into `target`, the window that had the focus when the user finished speaking, or leaves it on the
+    /// clipboard and says why. A long text goes into a terminal in parts. Never sends Enter (R17).
+    pub async fn deliver(&self, text: &str, target: Option<&Window>, settings: &vf_core::Output) -> Result<Delivery> {
+        let (inner, text, target, settings) = (self.inner.clone(), text.to_owned(), target.cloned(), settings.clone());
+        tokio::task::spawn_blocking(move || inner.deliver(&text, target.as_ref(), &settings)).await?
+    }
+
+    /// For a caller that waited [`HANDS_WAIT`] itself: the text goes on the clipboard instead.
+    pub async fn keys_held(&self, text: &str, target: Option<&Window>, settings: &vf_core::Output) -> Result<Delivery> {
+        let (inner, text, target, settings) = (self.inner.clone(), text.to_owned(), target.cloned(), settings.clone());
+        tokio::task::spawn_blocking(move || inner.keys_held(&text, target.as_ref(), &settings)).await?
     }
 
     /// Puts `text` on the clipboard only.
     pub async fn copy(&self, text: &str) -> Result<()> {
-        let inner = self.inner.clone();
-        let text = text.to_owned();
+        let (inner, text) = (self.inner.clone(), text.to_owned());
         tokio::task::spawn_blocking(move || inner.clipboard.copy(&text)).await?
     }
 }
 
-/// The paste chord for `app`: its override, else the setting, else the platform default for `Auto`.
+/// The paste chord for `app`: its override, else the setting, else what that kind of app listens to.
 pub fn resolve_chord(settings: &vf_core::Output, app: Option<&AppId>) -> PasteChord {
     let over = app
         .and_then(|app| settings.per_app.iter().find(|o| o.app.0.eq_ignore_ascii_case(&app.0)).and_then(|o| o.chord));
     match over.filter(|c| *c != PasteChord::Auto).unwrap_or(settings.chord) {
-        PasteChord::Auto => default_chord(),
+        PasteChord::Auto if cfg!(target_os = "macos") => PasteChord::CmdV,
+        PasteChord::Auto if app.is_some_and(terminal::is_terminal) => PasteChord::CtrlShiftV,
+        PasteChord::Auto => PasteChord::CtrlV,
         c => c,
     }
 }
 
-fn default_chord() -> PasteChord {
-    if cfg!(target_os = "macos") {
-        PasteChord::CmdV
-    } else if cfg!(target_os = "windows") {
-        PasteChord::CtrlV
-    } else {
-        PasteChord::ShiftInsert
-    }
-}
-
-/// The focused window's app id (wlr-foreign-toplevel, X11 WM_CLASS, bundle id, exe name).
-pub fn focused_app() -> Option<AppId> {
-    #[cfg(target_os = "linux")]
-    return linux::focused_app();
-    #[cfg(target_os = "macos")]
-    return macos::focused_app();
-    #[cfg(target_os = "windows")]
-    return windows::focused_app();
-    #[allow(unreachable_code, reason = "fallback for targets without a cfg branch above")]
-    None
-}
+type Parts = (Arc<dyn ClipboardSink>, Arc<dyn Desktop>, Vec<Arc<dyn Injector>>);
 
 #[cfg(target_os = "linux")]
-fn platform_parts(caps: &Capabilities) -> (Arc<dyn ClipboardSink>, Vec<Arc<dyn Injector>>) {
+fn platform_parts(caps: &Capabilities) -> Parts {
     linux::parts(caps)
 }
 
 #[cfg(target_os = "macos")]
-fn platform_parts(_caps: &Capabilities) -> (Arc<dyn ClipboardSink>, Vec<Arc<dyn Injector>>) {
-    (Arc::new(arboard_clip::ArboardClipboard::new()), vec![Arc::new(macos::CgEventInjector)])
+fn platform_parts(_caps: &Capabilities) -> Parts {
+    (Arc::new(arboard_clip::ArboardClipboard::new()), Arc::new(macos::Mac), vec![Arc::new(macos::CgEventInjector)])
 }
 
 #[cfg(target_os = "windows")]
-fn platform_parts(_caps: &Capabilities) -> (Arc<dyn ClipboardSink>, Vec<Arc<dyn Injector>>) {
-    (Arc::new(arboard_clip::ArboardClipboard::new()), vec![Arc::new(windows::SendInputInjector)])
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-fn platform_parts(_caps: &Capabilities) -> (Arc<dyn ClipboardSink>, Vec<Arc<dyn Injector>>) {
-    (Arc::new(arboard_clip::ArboardClipboard::new()), vec![])
-}
-
-/// A reason the foreground window cannot receive injected keys (Windows UIPI).
-fn platform_block() -> fn() -> Option<String> {
-    #[cfg(target_os = "windows")]
-    return windows::foreground_blocked;
-    #[allow(unreachable_code, reason = "fallback for targets without a cfg branch above")]
-    || None
+fn platform_parts(_caps: &Capabilities) -> Parts {
+    (
+        Arc::new(arboard_clip::ArboardClipboard::new()),
+        Arc::new(windows::Win),
+        vec![Arc::new(windows::SendInputInjector)],
+    )
 }
 
 #[cfg(test)]
@@ -151,14 +150,6 @@ mod tests {
 
     fn app(id: &str) -> AppId {
         AppId(id.into())
-    }
-
-    #[test]
-    fn auto_resolves_to_platform_default() {
-        let s = vf_core::Output::default();
-        assert_eq!(resolve_chord(&s, None), default_chord());
-        #[cfg(target_os = "linux")]
-        assert_eq!(resolve_chord(&s, None), PasteChord::ShiftInsert);
     }
 
     #[test]
@@ -190,6 +181,17 @@ mod tests {
         };
         assert_eq!(resolve_chord(&s, Some(&app("foot"))), PasteChord::CtrlShiftV);
         s.chord = PasteChord::Auto;
-        assert_eq!(resolve_chord(&s, Some(&app("foot"))), default_chord());
+        assert_ne!(resolve_chord(&s, Some(&app("foot"))), PasteChord::Auto);
+    }
+
+    #[test]
+    fn terminals_get_ctrl_shift_v_and_the_rest_ctrl_v() {
+        let s = vf_core::Output::default();
+        let mac = cfg!(target_os = "macos").then_some(PasteChord::CmdV);
+        for id in ["foot", "kitty", "Alacritty", "com.mitchellh.ghostty", "org.wezfurlong.wezterm"] {
+            assert_eq!(resolve_chord(&s, Some(&app(id))), mac.unwrap_or(PasteChord::CtrlShiftV), "{id}");
+        }
+        assert_eq!(resolve_chord(&s, Some(&app("firefox"))), mac.unwrap_or(PasteChord::CtrlV));
+        assert_eq!(resolve_chord(&s, None), mac.unwrap_or(PasteChord::CtrlV));
     }
 }

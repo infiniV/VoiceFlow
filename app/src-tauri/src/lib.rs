@@ -9,6 +9,7 @@ pub mod core;
 pub mod e2e;
 pub mod events;
 mod idle;
+mod meetings;
 pub mod pill;
 mod take;
 pub mod transcribe_cli;

@@ -171,7 +171,7 @@ export function Try({ settings, save, heard, modelReady, onPassed, onDone, onBac
       )}
       {passed && (
         <>
-          {written.how !== "pasted" && <NotPasted how={written.how} paste={paste} />}
+          {written.how !== "pasted" && <NotPasted how={written.how} why={written.why} paste={paste} />}
           <p className="lead">
             It works the same in every app, and in your agent's prompt. For a long one, tap <Keys chord={talk} /> to start and tap it again to finish.
           </p>
@@ -238,7 +238,13 @@ function NeedsChange({ row, report }: { row: CheckRow_Serialize; report: Capabil
   );
 }
 
-function NotPasted({ how, paste }: { how: "copied" | "late"; paste: CheckRow_Serialize | undefined }) {
+const NOT_PASTED = {
+  copied: "That one was copied, not pasted.",
+  part: "Only the first part was pasted.",
+  late: "That one waited for the speech model, so it wasn't pasted.",
+};
+
+function NotPasted({ how, why, paste }: { how: keyof typeof NOT_PASTED; why?: string; paste: CheckRow_Serialize | undefined }) {
   if (paste?.state === "Missing") {
     return (
       <div className="note">
@@ -257,7 +263,7 @@ function NotPasted({ how, paste }: { how: "copied" | "late"; paste: CheckRow_Ser
   return (
     <div className="note">
       <p>
-        {how === "late" ? "That one waited for the speech model, so it wasn't pasted." : "That one was copied, not pasted."} Dictate once more into the box to see that pasting works here.
+        {NOT_PASTED[how]} {why && `${why} `}Dictate once more into the box to see that pasting works here.
       </p>
     </div>
   );

@@ -187,10 +187,12 @@ fn hears(e: &DictionaryEntry, heard: &str) -> bool {
 fn follow(rule: &mut ReplacementRule, e: &DictionaryEntry) {
     rule.mode = if e.case_sensitive { MatchMode::Exact } else { MatchMode::WordCi };
     rule.replace = match (e.kind, &e.expansion) {
-        (EntryKind::Snippet, Some(expansion)) => expansion.clone(),
+        (EntryKind::Snippet, Some(expansion)) if !expansion.trim().is_empty() => expansion.clone(),
         _ => e.term.clone(),
     };
     rule.apps.clone_from(&e.apps);
+    // Text that contains its own name would grow again after the AI pass.
+    rule.phase = if e.kind == EntryKind::Snippet { RulePhase::PostStt } else { RulePhase::Both };
 }
 
 /// One heard form has one spelling: drops other words' rules and suggestions for `rule`'s heard form. A learned word
@@ -237,6 +239,10 @@ impl Store {
         let tx = conn.transaction()?;
         let mut e = entry.clone();
         let mut seen = HashSet::new();
+        if e.kind == EntryKind::Snippet && e.expansion.as_ref().is_some_and(|x| !x.trim().is_empty()) {
+            // Its name is what you say to get the longer text.
+            e.heard_as.push(e.term.clone());
+        }
         e.heard_as = e.heard_as.iter().map(|h| h.trim().to_string()).filter(|h| !h.is_empty()).collect();
         e.heard_as.retain(|h| seen.insert(form_key(entry, h)));
         if e.id.0 == 0 {

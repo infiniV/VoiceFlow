@@ -2,29 +2,41 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::anyhow;
-use arboard::Clipboard;
+use arboard::{Clipboard, ImageData};
 use vf_core::Result;
 
-use crate::pipeline::ClipboardSink;
-use crate::restore::{Pending, Role};
+use crate::pipeline::{After, ClipboardSink, Hold, Read};
+use crate::restore::Pending;
 
-/// The OS clipboard through arboard (X11, macOS, Windows). No read receipt here, so the previous text comes back
-/// at the 1.5 s cap, and only if the clipboard still holds the transient text.
+/// Gives clipboard managers a moment to read, or to take the text over.
+const SETTLE: Duration = Duration::from_millis(20);
+
+/// The OS clipboard through arboard (X11, macOS, Windows). Nothing here says when the text was read, so what was there
+/// before comes back after 1.5 s, and only if the clipboard still holds our text.
 pub(crate) struct ArboardClipboard {
     state: Arc<Mutex<State>>,
 }
 
 struct State {
     clipboard: Option<Clipboard>,
+    /// Our text of the paste that runs, or that waits to restore.
     transient: Option<String>,
-    pending: Option<Pending<Option<String>>>,
+    before: Option<Before>,
+    /// Tells a restore that another paste has started since.
     generation: u64,
+}
+
+#[derive(Clone)]
+enum Before {
+    Nothing,
+    Text(String),
+    Image(ImageData<'static>),
 }
 
 impl ArboardClipboard {
     pub fn new() -> ArboardClipboard {
         ArboardClipboard {
-            state: Arc::new(Mutex::new(State { clipboard: None, transient: None, pending: None, generation: 0 })),
+            state: Arc::new(Mutex::new(State { clipboard: None, transient: None, before: None, generation: 0 })),
         }
     }
 
@@ -41,6 +53,27 @@ impl State {
         Ok(self.clipboard.as_mut().expect("opened"))
     }
 
+    fn read(&mut self) -> Result<Before> {
+        let cb = self.clipboard()?;
+        Ok(match cb.get_text() {
+            Ok(text) => Before::Text(text),
+            Err(_) => cb.get_image().map_or(Before::Nothing, Before::Image),
+        })
+    }
+
+    fn has(&mut self, text: Option<&str>) -> bool {
+        text.is_some() && self.clipboard().ok().and_then(|cb| cb.get_text().ok()).as_deref() == text
+    }
+
+    fn put(&mut self, before: Before) -> Result<()> {
+        match before {
+            Before::Nothing => self.clipboard()?.clear()?,
+            Before::Text(text) => self.write(&text, false)?,
+            Before::Image(image) => self.clipboard()?.set_image(image)?,
+        }
+        Ok(())
+    }
+
     fn write(&mut self, text: &str, sensitive: bool) -> Result<()> {
         let cb = self.clipboard()?;
         set_text(cb, text, sensitive)
@@ -49,16 +82,10 @@ impl State {
 
 #[cfg(target_os = "linux")]
 fn set_text(cb: &mut Clipboard, text: &str, sensitive: bool) -> Result<()> {
-    use arboard::{LinuxClipboardKind, SetExtLinux};
-    for (primary, kind) in [(false, LinuxClipboardKind::Clipboard), (true, LinuxClipboardKind::Primary)] {
-        let set = cb.set().clipboard(kind);
-        let set = if sensitive { set.exclude_from_history() } else { set };
-        let r = set.text(text);
-        if !primary {
-            r.map_err(|e| anyhow!("could not set the clipboard: {e}"))?;
-        }
-    }
-    Ok(())
+    use arboard::SetExtLinux;
+    let set = cb.set();
+    let set = if sensitive { set.exclude_from_history() } else { set };
+    set.text(text).map_err(|e| anyhow!("could not set the clipboard: {e}"))
 }
 
 #[cfg(target_os = "macos")]
@@ -83,67 +110,58 @@ fn set_text(cb: &mut Clipboard, text: &str, _sensitive: bool) -> Result<()> {
 }
 
 impl ClipboardSink for ArboardClipboard {
-    fn set_transient(&self, text: &str, restore: bool) -> Result<()> {
+    fn offer(&self, text: &str) -> Result<()> {
         let mut st = self.lock();
         st.generation += 1;
-        st.pending = if restore {
-            let previous = match (st.pending.take(), st.transient.take()) {
-                (Some(p), Some(_)) => p.saved(Role::Clipboard).cloned().flatten(),
-                _ => st.clipboard()?.get_text().ok(),
-            };
-            Some(Pending::new(previous, None))
-        } else {
-            None
-        };
+        // `before` is still set while a paste runs, and while the last one waits to restore.
+        let ours = st.transient.clone();
+        if st.before.is_none() || !st.has(ours.as_deref()) {
+            st.before = Some(st.read()?);
+        }
         st.write(text, true)?;
         st.transient = Some(text.to_owned());
         Ok(())
     }
 
-    fn arm(&self, chord_at: Instant) {
+    fn confirm(&self) -> Hold {
+        std::thread::sleep(SETTLE);
         let mut st = self.lock();
-        let Some(p) = &mut st.pending else { return };
-        p.arm(chord_at);
-        let Some(deadline) = p.deadline() else { return };
-        let generation = st.generation;
+        let ours = st.transient.clone();
+        if st.has(ours.as_deref()) { Hold::Blind } else { Hold::Lost }
+    }
+
+    fn wait_read(&self, _since: Instant, _cap: Duration) -> Read {
+        Read::Never
+    }
+
+    fn finish(&self, after: After) {
+        let generation = self.lock().generation;
         let state = self.state.clone();
+        let pending = Pending::new(after, Instant::now(), None);
         std::thread::spawn(move || {
-            std::thread::sleep(deadline.saturating_duration_since(Instant::now()) + Duration::from_millis(1));
+            std::thread::sleep(pending.deadline().saturating_duration_since(Instant::now()));
             let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             if st.generation != generation {
                 return;
             }
-            let Some(due) = st.pending.as_mut().and_then(|p| p.take_due(Instant::now())) else { return };
-            st.pending = None;
-            let transient = st.transient.take();
-            let current = st.clipboard().ok().map(|cb| cb.get_text().ok());
-            if current != Some(transient) {
+            let (before, ours) = (st.before.take(), st.transient.take());
+            if !st.has(ours.as_deref()) {
                 return;
             }
-            match due {
-                [Some(Some(previous)), _] => {
-                    let _ = st.write(&previous, false);
-                }
-                _ => {
-                    if let Ok(cb) = st.clipboard() {
-                        let _ = cb.clear();
-                    }
-                }
+            let next = match pending.into_next() {
+                After::Before => before.unwrap_or(Before::Nothing),
+                After::Text(text) => Before::Text(text),
+            };
+            if let Err(e) = st.put(next) {
+                log::warn!("restoring the clipboard: {e:#}");
             }
         });
-    }
-
-    fn disarm(&self) {
-        let mut st = self.lock();
-        st.pending = None;
-        st.transient = None;
     }
 
     fn copy(&self, text: &str) -> Result<()> {
         let mut st = self.lock();
         st.generation += 1;
-        st.pending = None;
-        st.transient = None;
+        (st.before, st.transient) = (None, None);
         st.write(text, false)
     }
 }

@@ -8,20 +8,28 @@ use vf_stt::Supervisor;
 use vf_stt::worker::{Decoded, Engine, Fault};
 
 const GPU_FAULT_SAMPLE: f32 = 9.0;
+/// ggml aborts the whole process on some memory errors instead of returning them.
+const GPU_ABORT_SAMPLE: f32 = 8.0;
 
 struct Fake {
     gpu: bool,
 }
 
 impl Engine for Fake {
-    fn load(&mut self, spec: &ModelSpec, _: &Path, compute: ComputePref) -> Result<EngineInfo, Fault> {
+    fn load(&mut self, spec: &ModelSpec, path: &Path, compute: ComputePref) -> Result<EngineInfo, Fault> {
         self.gpu = compute != ComputePref::Cpu;
+        if self.gpu && path.ends_with("gpu-load-aborts.gguf") {
+            std::process::exit(134);
+        }
         let backend = if self.gpu { "vulkan:fake" } else { "cpu" };
         Ok(EngineInfo { model: spec.id.clone(), backend: backend.into(), load_ms: 1 })
     }
     fn decode(&mut self, pcm: &[f32], _: &SttOptions, _: bool) -> Result<Decoded, Fault> {
         if self.gpu && pcm.contains(&GPU_FAULT_SAMPLE) {
-            return Err(Fault { message: "device lost".into(), gpu: true });
+            return Err(Fault { message: "out of device memory".into(), gpu: true });
+        }
+        if self.gpu && pcm.contains(&GPU_ABORT_SAMPLE) {
+            std::process::exit(134);
         }
         Ok(Decoded { text: format!("{} samples", pcm.len()), ..Default::default() })
     }
@@ -101,15 +109,60 @@ async fn restarts_after_the_worker_is_killed() {
     assert_eq!(dictate(&sup, 3, vec![0.0; 3_200]).await.unwrap(), "3200 samples");
 }
 
-async fn gpu_fault_restarts_cpu_only() {
+async fn a_gpu_fault_costs_one_take_on_the_cpu() {
     let sup = supervisor();
     let info = sup.load(&spec(), Path::new("/fake.gguf"), ComputePref::Gpu).await.unwrap();
     assert_eq!(info.backend, "vulkan:fake");
+    for (i, sample) in [GPU_FAULT_SAMPLE, GPU_ABORT_SAMPLE].into_iter().enumerate() {
+        let i = i as u64;
+        let mut pcm = vec![0.0; 16_000];
+        pcm[100] = sample;
+        assert_eq!(dictate(&sup, 2 * i + 1, pcm).await.unwrap(), "16000 samples", "the take survives");
+        assert_eq!(sup.info().unwrap().backend, "cpu", "this take ran on the CPU");
+        assert_eq!(sup.restarts().await, i as u32 + 1);
+
+        assert_eq!(dictate(&sup, 2 * i + 2, vec![0.0; 3_200]).await.unwrap(), "3200 samples");
+        assert_eq!(sup.info().unwrap().backend, "vulkan:fake", "the next take is back on the GPU");
+        assert_eq!(sup.restarts().await, i as u32 + 1, "going back to the GPU is a reload, not a crash");
+    }
+}
+
+async fn a_gpu_that_cannot_load_the_model_leaves_takes_on_the_cpu() {
+    let sup = supervisor();
+    let info = sup.load(&spec(), Path::new("/gpu-load-aborts.gguf"), ComputePref::Auto).await.unwrap();
+    assert_eq!(info.backend, "cpu");
+    let pid = sup.worker_pid().await;
+    assert_eq!(dictate(&sup, 1, vec![0.0; 3_200]).await.unwrap(), "3200 samples");
+    assert_eq!(sup.worker_pid().await, pid, "a driver that crashes on load is not tried before every take");
+}
+
+async fn a_file_job_keeps_the_held_take() {
+    let sup = supervisor();
+    sup.load(&spec(), Path::new("/fake.gguf"), ComputePref::Gpu).await.unwrap();
     let mut pcm = vec![0.0; 16_000];
     pcm[100] = GPU_FAULT_SAMPLE;
-    assert_eq!(dictate(&sup, 1, pcm).await.unwrap(), "16000 samples");
-    assert_eq!(sup.info().unwrap().backend, "cpu");
-    assert_eq!(sup.restarts().await, 1);
+    dictate(&sup, 1, pcm.clone()).await.unwrap();
+
+    let dir = std::env::temp_dir().join(format!("vf-stt-held-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let wav = dir.join("a.wav");
+    let ws = hound::WavSpec {
+        channels: 1,
+        sample_rate: 16_000,
+        bits_per_sample: 32,
+        sample_format: hound::SampleFormat::Float,
+    };
+    let mut w = hound::WavWriter::create(&wav, ws).unwrap();
+    pcm.iter().for_each(|v| w.write_sample(*v).unwrap());
+    w.finalize().unwrap();
+    let s = SessionId(2);
+    sup.begin(s, SttOptions::default()).await.unwrap();
+    sup.push(s, vec![0.0; 8_000]).await.unwrap();
+    let file = sup.transcribe_file(&wav, Channel::Mono, SttOptions::default(), tokio::sync::mpsc::channel(8).0).await;
+    assert_eq!(file.unwrap().text, "16000 samples", "the file job falls back to the CPU too");
+    sup.push(s, vec![0.0; 8_000]).await.unwrap();
+    assert_eq!(sup.finish(s).await.unwrap().text, "16000 samples", "the worker was replaced under a held take");
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 async fn transcribe_file_reports_progress() {
@@ -191,9 +244,14 @@ fn main() {
     }
     let filter = std::env::args().skip(1).find(|a| !a.starts_with('-'));
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
-    let tests: [(&str, Test); 4] = [
+    let tests: [(&str, Test); 6] = [
         ("restarts_after_the_worker_is_killed", Box::pin(restarts_after_the_worker_is_killed())),
-        ("gpu_fault_restarts_cpu_only", Box::pin(gpu_fault_restarts_cpu_only())),
+        ("a_gpu_fault_costs_one_take_on_the_cpu", Box::pin(a_gpu_fault_costs_one_take_on_the_cpu())),
+        (
+            "a_gpu_that_cannot_load_the_model_leaves_takes_on_the_cpu",
+            Box::pin(a_gpu_that_cannot_load_the_model_leaves_takes_on_the_cpu()),
+        ),
+        ("a_file_job_keeps_the_held_take", Box::pin(a_file_job_keeps_the_held_take())),
         ("transcribe_file_reports_progress", Box::pin(transcribe_file_reports_progress())),
         ("unload_stops_worker_and_reload_works", Box::pin(unload_stops_worker_and_reload_works())),
     ];

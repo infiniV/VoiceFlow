@@ -28,7 +28,7 @@ const wrote = (delivery) => [...talk, emit("phaseEvent", { Transcribing: { s: 1 
 const landed = `(() => { const box = document.querySelector("textarea"); const data = new DataTransfer(); data.setData("text", ${JSON.stringify(SAID)});
   box.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true }));
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(box, ${JSON.stringify(SAID)}); box.dispatchEvent(new Event("input", { bubbles: true })); })()`;
-const pasted = [...talk, landed, emit("phaseEvent", { Transcribing: { s: 1 } }), emit("deliveredEvent", { text: SAID, delivery: { Pasted: { method: "VirtualKeyboard" } } })];
+const pasted = [...talk, landed, emit("phaseEvent", { Transcribing: { s: 1 } }), emit("deliveredEvent", { text: SAID, delivery: { Sent: { method: "VirtualKeyboard" } } })];
 const notThere = { Failed: { error: `model ${MODEL} is not downloaded` } };
 const kept = [...talk, emit("phaseEvent", { Transcribing: { s: 1 } }), emit("takeEvent", { id: 7, outcome: notThere, notice: null })];
 
@@ -45,7 +45,8 @@ const STATES = {
   "3-desktop-needs-lines": ["nomodel&desktop=lines", 2, [loading(391)]],
   "3-cannot-paste": ["desktop=copy", 2, []],
   "4-done": ["", 2, pasted],
-  "4-done-only-copied": ["desktop=copy", 2, wrote({ Copied: { reason: "no paste injector available" } })],
+  "4-done-only-copied": ["desktop=copy", 2, wrote({ NotPasted: { reason: "VoiceFlow could not press the paste keys.", press: "CtrlV", rest: false } })],
+  "4-done-not-pasted": ["", 2, wrote({ NotPasted: { reason: "You had moved to another window.", press: "CtrlV", rest: false } })],
   "4-skipped": ["nomodel", 2, [loading(391), press("Skip")]],
 };
 const only = process.argv[3];

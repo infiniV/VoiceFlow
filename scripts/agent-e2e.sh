@@ -2,12 +2,15 @@
 # Headless end-to-end loop for agents (no window, tray, focus change, keystroke, clipboard or sound): dictate the JFK
 # clip into the file sink, correct it and accept the suggested spelling, dictate again, drive the hotkey (tap, hold, slow
 # press), lose takes in every way (noise, cancel, missed speech, a kill) and find them in history, record a file-backed meeting (mic = silence,
-# loopback = JFK) and transcribe it. Last, a second instance where setup is not done and the speech model comes late.
+# loopback = JFK) and transcribe it, delete its folder and fill its disk while it records, and kill the app twice in the
+# middle of a transcript. Last, a second instance where setup is not done and the speech model comes late.
 #
 # Env: VF_AGENT_SKIP_BUILD=1 reuse the binary; VF_AGENT_KEEP=1 keep the data dir; VF_AGENT_RESULTS results root
 # (default /tmp/vf-agent-results); plus scripts/vf-agent's (CARGO_TARGET_DIR, VF_AGENT_PROFILE, models).
 # Prints PASS/FAIL lines, writes $RES/summary.txt, stops only the PIDs it started, exits 0 only when all pass.
 set -uo pipefail
+# A file that hits its size limit is then a write error, as on a full disk, and does not kill the app (step5).
+trap '' XFSZ
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 A=$ROOT/scripts/vf-agent
 JFK=${VF_AGENT_JFK:-/data/voiceflow-v2/spikes/models/jfk.wav}
@@ -29,7 +32,7 @@ pred() { # pred <PASS|FAIL> <name> [detail]
   return 0
 }
 norm() { python3 -I -c 'import re,sys; print(" ".join(re.sub(r"[^a-z0-9 ]+"," ",sys.stdin.read().lower()).split()))'; }
-jq_py() { python3 -I -c "import json,sys; d=json.load(sys.stdin); $1"; }
+jq_py() { python3 -I -c "import json,sys; d=json.load(sys.stdin); $1" "${@:2}"; }
 CALLN=0
 call() { # call <command> [json]: prints the reply and keeps a copy in $RES
   CALLN=$((CALLN + 1))
@@ -119,6 +122,7 @@ def name(p):
     if isinstance(p, str): return p
     (k, v), = p.items()
     if k == "Copied": return f"Copied:{v["press"]}" + (":failed" if v["failed"] else "")
+    if k == "Rest": return f"Rest:{v["press"]}"
     if k == "NoText": return "NoText:" + ("kept" if v["kept"] else "lost")
     if k == "Kept": return "Kept:" + v["why"]
     return k
@@ -148,21 +152,36 @@ ok=len(it)==1 and isinstance(x.get("t_tail_ms"),int) and isinstance(x.get("t_pas
 print("OK" if ok else "BAD", len(it), " ".join(f"{k}={x.get(k)}" for k in keys), "release_to_paste_ms=%s" % ((x.get("t_tail_ms") or 0)+(x.get("t_rules_ms") or 0)+(x.get("t_paste_ms") or 0)), "delivery=%s" % json.dumps(x.get("delivery")))')
 [ "${row%% *}" = OK ] && pred PASS step2.dictation_row "${row#* }" || pred FAIL step2.dictation_row "${row#* }"
 
-edit=$(echo "$hist" | jq_py '
-x=[x for x in d["ok"]["items"] if x["stt_model"]=="'$MODEL_ID'"][0]; print(json.dumps({"id": x["id"], "fin": x["pasted"].replace("Americans","Amerikans")}))' 2>/dev/null)
-[ -n "$edit" ] || edit='{}'
+edit_row() { # edit_row <said> <fixed>
+  local e
+  e=$(echo "$hist" | jq_py '
+x=[x for x in d["ok"]["items"] if x["stt_model"]=="'$MODEL_ID'"][0]; print(json.dumps({"id": x["id"], "fin": x["pasted"].replace(sys.argv[1],sys.argv[2])}))' "$1" "$2" 2>/dev/null)
+  call history_edit "${e:-{\}}"
+}
+# One everyday word is never the start of a rule, whatever it was changed to.
+everyday=$(edit_row "Americans" "Amerikans")
+[ "$(echo "$everyday" | jq_py 'print(d.get("ok"))')" = "[]" ] && pred PASS step3.everyday_word_not_suggested ||
+  pred FAIL step3.everyday_word_not_suggested "$everyday"
 # A correction only suggests: no rule may be active until the suggestion gets a yes.
-asked=$(call history_edit "$edit")
+asked=$(edit_row "fellow Americans" "phellow Amerikans")
 active=$(call learning_metrics | jq_py 'print(d["ok"]["active_rules"], d["ok"]["candidates"])')
-sid=$(echo "$asked" | jq_py 'print(*[s["id"] for s in d.get("ok",[]) if (s["heard"], s["term"]) == ("Americans", "Amerikans")])')
+sid=$(echo "$asked" | jq_py 'print(*[s["id"] for s in d.get("ok",[]) if (s["heard"], s["term"]) == ("fellow Americans", "phellow Amerikans")])')
 [ -n "$sid" ] && [ "$active" = "0 1" ] && pred PASS step3.edit_only_suggests "active and waiting rules: $active" ||
   pred FAIL step3.edit_only_suggests "active and waiting rules: $active; $asked"
 learned=$(call suggestion_answer "{\"id\":${sid:-0},\"yes\":true}")
-echo "$learned" | jq_py 'e=d["ok"]; sys.exit((e["heard_as"], e["term"], e["status"]) != (["Americans"], "Amerikans", "Active"))' &&
-  pred PASS step3.suggestion_accepted "Americans -> Amerikans" || pred FAIL step3.suggestion_accepted "$learned"
+echo "$learned" | jq_py 'e=d["ok"]; sys.exit((e["heard_as"], e["term"], e["status"]) != (["fellow Americans"], "phellow Amerikans", "Active"))' &&
+  pred PASS step3.suggestion_accepted "fellow Americans -> phellow Amerikans" || pred FAIL step3.suggestion_accepted "$learned"
 text2=$(dictate second)
 printf '%s' "$text2" >"$RES/delivered2.txt"
-printf '%s' "$text2" | grep -q "Amerikans" && pred PASS step3.second_delivery_learned "\"$text2\"" || pred FAIL step3.second_delivery_learned "got \"$text2\""
+printf '%s' "$text2" | grep -q "phellow Amerikans" && pred PASS step3.second_delivery_learned "\"$text2\"" || pred FAIL step3.second_delivery_learned "got \"$text2\""
+# Gone again, so every later take must bring back the words as they were said.
+call dictionary_delete "{\"id\":$(echo "$learned" | jq_py 'print(d["ok"]["id"])')}" >/dev/null
+
+# A snippet from an older version is said by its name.
+snip=$(call dictionary_upsert '{"entry":{"id":0,"term":"fellow","heard_as":[],"kind":"Snippet","expansion":"dear old","apps":[],"source":"Manual","status":"Active","stt_bias":false,"case_sensitive":false,"hits":0,"misses":0,"created_at":"2026-12-01T00:00:00Z","last_used_at":null}}')
+text3=$(dictate snippet)
+printf '%s' "$text3" | grep -q "dear old Americans" && pred PASS step3.old_snippet_expands "\"$text3\"" || pred FAIL step3.old_snippet_expands "got \"$text3\" $snip"
+call dictionary_delete "{\"id\":$(echo "$snip" | jq_py 'print(d.get("ok",{}).get("id",0))')}" >/dev/null
 
 # The hotkey path: `hotkey` moves a fake key through the real watchdog, tracker, reducer and paste wait. The sink writes
 # an escape code if the paste is sent while a key is down.
@@ -182,7 +201,7 @@ hotkey_take() { # hotkey_take <name> <first press s, or hold> <last press s> [fi
   "$A" wait PhaseEvent --contains '"Idle"' --since "$m" --timeout 30 >/dev/null || { pred FAIL "$1" "never idle"; return; }
   got=$(tail -c +$((before + 1)) "$SINK" | tr '\033' '^')
   ms=$(call history_list '{"query":{"search":null,"offset":0,"limit":0}}' | jq_py 'x=max(d["ok"]["items"],key=lambda x:x["id"]); print("t_tail_ms=%s t_paste_ms=%s delivery=%s" % (x["t_tail_ms"],x["t_paste_ms"],json.dumps(x["delivery"])))')
-  [[ $ms == *Copied* ]] && copied=copied || copied=pasted
+  [[ $ms == *NotPasted* ]] && copied=copied || copied=pasted
   [ "$copied" = "$want" ] || { pred FAIL "$1" "want $want, got \"$got\" $ms"; return; }
   [ "$want" = copied ] && { [ -z "$got" ] && pred PASS "$1" "$ms" || pred FAIL "$1" "copied and pasted: \"$got\""; return; }
   case $got in
@@ -259,6 +278,63 @@ retry() { # retry <name> <row>: history_retranscribe gives the text and the row 
     pred PASS "$1" "outcome=$(field "$after" outcome)" || pred FAIL "$1" "$r row=$after"
 }
 
+# Delivery tells the truth. The desktop is in memory (vf-output's desk.rs) and the pipeline is the real one.
+desktop() { call desktop "$1" | jq_py "d=d['ok']; $2"; }
+clip_has() { desktop '{}' "sys.stdout.write(d['clipboard'] or '')"; }
+# deliver_is <name> <row> <python on x, the delivery> <what the windows got> <what the clipboard must have>
+deliver_is() {
+  local d clip; d=$(field "$2" delivery); clip=$(clip_has)
+  if ! python3 -I -c 'import json,sys; x=json.loads(sys.argv[1]); sys.exit(not eval(sys.argv[2]))' "$d" "$3"; then pred FAIL "$1" "want $3, got $d"
+  elif [ -n "$4" ]; then pred FAIL "$1" "$4"
+  elif [ "$clip" != "$5" ]; then pred FAIL "$1" "clipboard has \"$clip\", want \"$5\""
+  else pred PASS "$1" "$d"; fi
+}
+desktop '{"focus":{"id":"main","app":"foot"},"copy":"from another app"}' '' >/dev/null
+pm=$("$A" mark); n=$(sink_size); r=$(take "$CLIP" stop)
+[ "$(tail -c +$((n + 1)) "$SINK")" = "$(field "$r" pasted)" ] && bad= || bad="the window did not get the text"
+deliver_is delivery.landed_and_the_clipboard_is_back "$r" 'x == {"Pasted": {"method": "FileSink"}}' "$bad" "from another app"
+pill_says pill.landed "$pm" "Recording Writing Sent Hidden"
+
+desktop '{"late_ms":60000}' '' >/dev/null
+pm=$("$A" mark); n=$(sink_size); r=$(take "$CLIP" stop)
+[ "$(sink_size)" = "$n" ] && bad= || bad="a window that hangs got text"
+deliver_is delivery.not_landed_keeps_the_text "$r" 'x["NotPasted"]["rest"] is False' "$bad" "$(field "$r" pasted)"
+pill_says pill.names_the_terminals_key "$pm" "Recording Writing Copied:CtrlShiftV:failed"
+desktop '{"late_ms":0}' '' >/dev/null
+
+# The second press ends the take and stays down, so the text waits while the window changes.
+n=$(sink_size); m=$("$A" mark)
+key true "\"audio\":\"$CLIP\""; sleep 0.1; key false
+"$A" wait AudioFileEnd --contains Dictation --since "$m" --timeout 20 >/dev/null
+key true; desktop '{"focus":{"id":"b","app":"firefox"}}' '' >/dev/null; sleep 0.1; key false
+"$A" wait TakeEvent --since "$m" --timeout 60 >/dev/null
+r=$(newest)
+[ "$(sink_size)" = "$n" ] && [ ! -e "${SINK%.txt}.b.txt" ] && bad= || bad="a window got text"
+deliver_is delivery.changed_window_gets_nothing "$r" '"another window" in x["NotPasted"]["reason"]' "$bad" "$(field "$r" pasted)"
+pill_says pill.names_the_key_of_the_window_in_front "$m" "Recording Writing Copied:CtrlV:failed"
+
+# Over 700 characters into a terminal: whole, in parts; then the focus moves after the first one. The clip is too short
+# for that, so the newest row gets a long final text and paste_last delivers it, with the same pipeline as a take.
+LONG=$(python3 -I -c "print(''.join('Teil %d: caf\u00e9, na\u00efve, \U0001F469\u200D\U0001F4BB fertig. ' % i for i in range(60)).strip())")
+got=$(call history_edit "$(python3 -I -c 'import json,sys; print(json.dumps({"id": json.loads(sys.argv[1])["id"], "fin": sys.argv[2]}))' "$r" "$LONG")")
+[[ $got == *'"ok"'* && $got != *'"from"'* ]] || pred FAIL delivery.long_text_is_ready "$got"
+desktop '{"focus":{"id":"main","app":"foot"},"copy":"from another app"}' '' >/dev/null
+sizes() { desktop '{}' "print(*[n for _, n in d['pastes'][$1:]])"; }
+before=$(desktop '{}' "print(len(d['pastes']))"); n=$(sink_size); call paste_last >/dev/null
+parts=$(sizes "$before")
+if [ "$(tail -c +$((n + 1)) "$SINK")" != "$LONG" ]; then pred FAIL delivery.long_text_in_parts "the terminal did not get the text byte for byte, parts: $parts"
+elif ! python3 -I -c 'import sys; p=[int(x) for x in sys.argv[1:]]; sys.exit(not (len(p) > 2 and max(p) <= 700))' $parts; then pred FAIL delivery.long_text_in_parts "parts: $parts"
+elif [ "$(clip_has)" != "from another app" ]; then pred FAIL delivery.long_text_in_parts "the clipboard is not back"
+else pred PASS delivery.long_text_in_parts "parts: $parts"; fi
+
+pm=$("$A" mark); n=$(sink_size); desktop '{"move_after":1}' '' >/dev/null; call paste_last >/dev/null
+first=$(tail -c +$((n + 1)) "$SINK"; printf x); first=${first%x}; rest=$(clip_has; printf x); rest=${rest%x}
+if [ -n "$first" ] && [ -n "$rest" ] && [ "$first$rest" = "$LONG" ] && [ ! -e "${SINK%.txt}.other.txt" ]; then
+  pred PASS delivery.long_text_stops_when_the_window_changes "${#first} characters pasted, ${#rest} on the clipboard"
+else pred FAIL delivery.long_text_stops_when_the_window_changes "${#first} characters pasted, ${#rest} on the clipboard, ${#LONG} in all"; fi
+pill_says pill.names_the_key_for_the_rest "$pm" "Rest:CtrlShiftV"
+desktop '{"focus":{"id":"main","app":null}}' '' >/dev/null
+
 NOISE=$VF_AGENT_DATA/noise.wav
 python3 -I -c "
 import array,random,sys,wave
@@ -273,6 +349,24 @@ import wave,sys; w=wave.open(sys.argv[1],'wb'); w.setnchannels(1); w.setsampwidt
 w.writeframes(b'\0\0'*16000); w.close()" "$SILENCE"
 pm=$("$A" mark); row_is takes.dead_microphone "$(take "$SILENCE" stop)" DeadMic 1000 "$n"
 pill_says pill.silent_microphone "$pm" "Recording Writing Silent"
+# On half a second of nothing the model alone writes "Okay." or "Yeah.".
+TAP=$VF_AGENT_DATA/tap.wav
+python3 -I -c "
+import wave,sys; w=wave.open(sys.argv[1],'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+w.writeframes(b'\0\0'*8000); w.close()" "$TAP"
+row_is takes.empty_tap_pastes_nothing "$(take "$TAP" stop)" DeadMic 500 "$n"
+
+# So quiet that the voice gate hears nobody: the words must arrive all the same.
+QUIET=$VF_AGENT_DATA/quiet.wav
+python3 -I -c "
+import array,sys,wave
+r=wave.open(sys.argv[1]); p=array.array('h', r.readframes(r.getnframes())); w=wave.open(sys.argv[2],'wb'); w.setparams(r.getparams())
+w.writeframes(array.array('h', (round(x/600) for x in p)).tobytes()); w.close()" "$CLIP" "$QUIET"
+quiet=$(take "$QUIET" stop)
+row_is takes.quiet_take_is_delivered "$quiet" Delivered 3300
+[[ $(field "$quiet" pasted) == *"fellow Ameri"[ck]ans* ]] && pred PASS takes.quiet_take_has_its_words "$(field "$quiet" pasted)" ||
+  pred FAIL takes.quiet_take_has_its_words "$(field "$quiet" pasted)"
+
 pm=$("$A" mark); "$A" ptt start >/dev/null
 pill_says pill.no_microphone "$pm" "NoMic"
 
@@ -418,6 +512,55 @@ print(round(difflib.SequenceMatcher(None, n(sys.argv[1]), n(sys.argv[2])).ratio(
   fi
 fi
 
+# A recording that can't be written stops within a second, keeps what it has, and its row says why.
+app_pid() { sed -n 's/^app=//p' "$VF_AGENT_DATA/e2e/pids"; }
+now_ms() { date +%s%3N; }
+recording() { call recording_get "{\"id\":$1}" | jq_py 'print(json.dumps(d.get("ok",{}).get("recording",{})))'; }
+start_meeting() { call meeting_start "{\"mic\":\"file:$SILENCE\",\"loopback\":\"file:$JFK\"}" | jq_py 'print(d.get("ok",""))'; }
+stopped_at_once() { # stopped_at_once <name> <recording id> <state> <ms from the error to the news> <least ms kept>
+  local r ms="" got
+  for _ in $(seq 50); do r=$(recording "$2"); [ "$(field "$r" state)" = "$3" ] && break; sleep 0.2; done
+  ms=$(wav_ms "$(field "$r" audio_path)")
+  got="news after $4 ms, state=$(field "$r" state) row_ms=$(field "$r" duration_ms) file_ms=$ms"
+  [ "$(field "$r" state)" = "$3" ] && [ "$4" -le 1000 ] && [ "$ms" -ge "$5" ] && [ "$ms" = "$(field "$r" duration_ms)" ] &&
+    pred PASS "$1" "$got" || pred FAIL "$1" "$got"
+}
+m=$("$A" mark); gone=$(start_meeting); sleep 3
+t=$(now_ms); rm -rf "$VF_AGENT_DATA/recordings"
+"$A" wait MeetingEvent --contains WriteFailed --since "$m" --timeout 10 >/dev/null
+stopped_at_once step5.folder_deleted "$gone" WriteFailed $(($(now_ms) - t)) 2500
+
+m=$("$A" mark); full=$(start_meeting)
+wav=$(field "$(recording "$full")" audio_path)
+# Room for the database and the logs, so the recording is what hits the limit.
+limit=$(($(find "$VF_AGENT_DATA" -name models -prune -o -type f ! -name '*.wav' -printf '%s\n' | sort -n | tail -1) + 200000))
+prlimit --pid "$(app_pid)" --fsize="$limit:"
+for _ in $(seq 1500); do [ "$(stat -c %s "$wav" 2>/dev/null || echo 0)" -ge $((limit - 6400)) ] && break; sleep 0.02; done
+t=$(now_ms)
+"$A" wait MeetingEvent --contains OutOfSpace --since "$m" --timeout 10 >/dev/null
+t=$(($(now_ms) - t))
+prlimit --pid "$(app_pid)" --fsize=unlimited:
+stopped_at_once step5.full_disk "$full" OutOfSpace "$t" $((limit / 64 - 300))
+
+# VoiceFlow is killed while it writes a meeting down: once and it starts again by itself, twice and it says so.
+crash() {
+  kill -9 "$(app_pid)"
+  "$A" stop >/dev/null 2>&1
+  m=$("$A" mark)
+  "$A" start "$VF_AGENT_DATA" >"$RES/restart.txt" 2>&1 || pred FAIL step6.restart "$(tail -1 "$RES/restart.txt")"
+}
+writing() { "$A" wait JobEvent --contains Transcribe --contains Running --contains "\"id\":$full," --since "$m" --timeout 90 >/dev/null; }
+for _ in $(seq 300); do [[ $(field "$(recording "$full")" transcript) == *Done* && $(field "$(recording "$gone")" transcript) == *Done* ]] && break; sleep 0.4; done
+m=$("$A" mark); call recording_transcribe "{\"id\":$full,\"model\":null}" >/dev/null
+writing; crash
+writing && pred PASS step6.killed_once_resumes || pred FAIL step6.killed_once_resumes "$(recording "$full")"
+crash
+for _ in $(seq 100); do r=$(field "$(recording "$full")" transcript); [[ $r == *Failed* ]] && break; sleep 0.3; done
+[[ $r == *"closed twice"* ]] && pred PASS step6.killed_twice_says_so "$r" || pred FAIL step6.killed_twice_says_so "$r"
+m=$("$A" mark); call recording_transcribe "{\"id\":$full,\"model\":null}" >/dev/null
+"$A" wait JobEvent --contains Transcribe --contains '"Done"' --since "$m" --timeout 180 >/dev/null &&
+  pred PASS step6.starts_again_when_asked || pred FAIL step6.starts_again_when_asked "$(recording "$full")"
+
 grep -E "ERROR|panicked" "$VF_AGENT_DATA/e2e/app.log" | head -5 | sed 's/^/INFO app.log: /' | tee -a "$SUMMARY"
 
 # Setup, step 3, on a data dir where setup is not done: the key works before the speech model is there, that take is
@@ -439,22 +582,42 @@ else
   [ "$(echo "$s" | jq_py 'print(d["ok"]["general"]["onboarding_done"])')" = False ] && [ "$here" = Missing ] &&
     pred PASS setup.not_done_and_no_model || pred FAIL setup.not_done_and_no_model "model $here"
 
-  n=$(sink_size); m=$("$A" mark)
-  key true "\"audio\":\"$CLIP\""
-  "$A" wait AudioFileEnd --contains Dictation --since "$m" --timeout 20 >/dev/null || say "INFO the clip never ended"
-  key false
-  "$A" wait TakeEvent --since "$m" --timeout 30 >/dev/null || say "INFO no TakeEvent without a model"
-  row_is setup.kept_while_the_model_is_missing "$(newest)" "is not downloaded" 3300 "$n"
+  waiting_take() { # one hold of the talk key without a speech model; prints its row
+    local m; m=$("$A" mark)
+    key true "\"audio\":\"$1\""
+    "$A" wait AudioFileEnd --contains Dictation --since "$m" --timeout 20 >/dev/null
+    key false
+    "$A" wait TakeEvent --since "$m" --timeout 30 >/dev/null || { echo '{}'; return; }
+    newest
+  }
+  by_id() { call history_list '{"query":{"search":null,"offset":0,"limit":0}}' | jq_py "print(json.dumps(next((x for x in d['ok']['items'] if x['id'] == $1), {})))"; }
+  TAP=$MAIN_DATA/tap.wav
+  python3 -I -c "
+import array,random,sys,wave
+random.seed(3); w=wave.open(sys.argv[1],'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+w.writeframes(array.array('h', (random.randint(-60,60) for _ in range(12800))).tobytes()); w.close()" "$TAP"
+  n=$(sink_size)
+  spoken=$(waiting_take "$CLIP"); low=$(waiting_take "$QUIET"); tap=$(waiting_take "$TAP")
+  row_is setup.kept_while_the_model_is_missing "$spoken" "is not downloaded" 3300 "$n"
+  row_is setup.quiet_one_is_kept_too "$low" "is not downloaded" 3300 "$n"
+  row_is setup.empty_tap_is_kept_too "$tap" "is not downloaded" 700 "$n"
 
   # The model arrives. Both files are there before the call, so nothing is fetched.
   cp -P "$MODELS_FROM"/*.gguf "$SETUP_DATA/models/"
   if [ "$(call list_models | jq_py 'print(*[r["status"] for r in d["ok"] if r["selected"]])')" = Ready ]; then
     m=$("$A" mark)
     call download_model "{\"id\":\"$MODEL_ID\"}" >/dev/null
-    "$A" wait TakeEvent --contains Retry --since "$m" --timeout 60 >/dev/null || say "INFO no TakeEvent after the model arrived"
-    late=$(newest)
-    [[ $(field "$late" pasted) == *"fellow Ameri"[ck]ans* ]] && row_is setup.written_when_the_model_arrives "$late" Retry 3300 "$n" ||
-      pred FAIL setup.written_when_the_model_arrives "$late"
+    # Oldest first, so the tap comes last.
+    "$A" wait TakeEvent --contains "\"id\":$(field "$tap" id)," --since "$m" --timeout 60 >/dev/null || say "INFO no TakeEvent after the model arrived"
+    written() { # written <name> <row before>: its text is in history now, and nowhere else
+      local row; row=$(by_id "$(field "$2" id)")
+      [[ $(field "$row" pasted) == *"fellow Ameri"[ck]ans* ]] && row_is "$1" "$row" Retry 3300 "$n" || pred FAIL "$1" "$row"
+    }
+    written setup.written_when_the_model_arrives "$spoken"
+    # The speech worker's own rules hold here too: a voice the gate misses is written, and no words are made up.
+    written setup.quiet_one_is_written "$low"
+    row=$(by_id "$(field "$tap" id)")
+    [ -z "$(field "$row" raw)" ] && row_is setup.empty_tap_stays_empty "$row" Empty 700 "$n" || pred FAIL setup.empty_tap_stays_empty "$row"
     hotkey_take setup.key_voice_text hold 0
   else
     pred FAIL setup.written_when_the_model_arrives "the linked model is not Ready"

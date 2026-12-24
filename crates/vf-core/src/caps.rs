@@ -44,6 +44,8 @@ pub enum InjectMethod {
     Uinput,
     XTest,
     WtypeBin,
+    /// Hyprland sends the keys to one window, whether or not it has the focus.
+    HyprlandShortcut,
     MacCgEvent,
     WinSendInput,
     /// Test builds only (`e2e`): the text was appended to a file, nothing reached the desktop.

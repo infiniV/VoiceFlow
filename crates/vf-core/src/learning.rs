@@ -1,4 +1,4 @@
-use crate::{AppId, DictationId, EntryId, InjectMethod, ModelId, Outcome};
+use crate::{AppId, DictationId, EntryId, InjectMethod, ModelId, Outcome, PasteChord};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
@@ -117,14 +117,17 @@ pub struct CorrectionEvent {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 pub enum Delivery {
-    /// Rows from before Type mode was removed say `Typed`.
+    /// The window the user spoke to read the text. Rows from before `Sent` say this for every paste, and rows from
+    /// before Type mode was removed say `Typed`.
     #[serde(alias = "Typed")]
-    Pasted {
-        method: InjectMethod,
-    },
-    Copied {
-        reason: String,
-    },
+    Pasted { method: InjectMethod },
+    /// The keys went out and the text was read, or this desktop cannot see reads. It does not say by whom.
+    Sent { method: InjectMethod },
+    /// On the clipboard, as asked.
+    Copied { reason: String },
+    /// It should have been pasted and is on the clipboard instead. `press` is the key that pastes it by hand. `rest`:
+    /// the first parts of a long text went out, and the clipboard has what comes after them.
+    NotPasted { reason: String, press: PasteChord, rest: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]

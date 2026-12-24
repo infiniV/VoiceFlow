@@ -179,3 +179,37 @@ Notes on U13:
 - Opening Settings never opens the microphone. The strip shows while Test is on.
 - An e2e run failed once because the script took the last take's end event for its own. The script is fixed and the race is in Known failure modes.
 - With the compile cache filled, the first full build took 57 s and `check.sh` 33 s. 2,213 of 2,217 compiles were reused.
+
+| Unit | Commit | Verdict | Evidence |
+|---|---|---|---|
+| U14 Words and Meetings | merge: v2n-u14-words | VERIFIED headless and in Chromium; a real call, a really full disk, WebKitGTK and Orca NOT VERIFIED (`LAPTOP-CHECKS.md`) | Words is one list, and learned spellings wait for a yes. Dictionary snippets had no rule and never expanded; schema 5 adds it, and version 3 and 4 databases arrive with every row. A recording that can't be written stops and says so after 126 ms (folder deleted) and 177 ms (file-size limit), and keeps what it had. An interrupted transcript resumes once, then says it failed. 14 fixes removed one at a time, all caught by a test. `scripts/check.sh` exit 0, `scripts/agent-e2e.sh` PASS. The merge has the same tree. |
+
+Notes on U14:
+- A summary is written only when the user presses Summarize. A stored "after every meeting" still runs only if that user had also picked a summary service. An interrupted summary is never re-sent.
+- Renaming a meeting used to erase its notes. Fixed.
+- The whole-meeting light is drawn from the transcript, so it stays thin without one.
+- With the window closed, a recording that stops by itself is announced only when the window opens again. The pill could say it.
+- The switch for project file names is left for U19.
+
+| Unit | Commit | Verdict | Evidence |
+|---|---|---|---|
+| M1 speech quality | merge: v2n-m1-speech | VERIFIED on CPU with Nano Q8; GPU speed and GPU memory errors NOT VERIFIED (`LAPTOP-CHECKS.md`) | Whispered windows empty 31 to 0 of 160. WER 11.0 to 6.1 and false sentence ends 36 to 12 per 1,000 words on 189 clips. Held-out taps with invented words: 174 of 750 for the model alone, 6 with the new rule. Learning never suggests an everyday word; typed snippets are not affected. Tables in `docs/v2/evidence/speech.md`. `scripts/check.sh` exit 0, `scripts/agent-e2e.sh` PASS. The merge has the same tree. |
+
+Notes on M1:
+- Takes under 28 s are decoded in one piece after release. A 10 to 28 s take leaves about 19 s of audio to decode, against 2 s before. From the 315 ms measured for 11 s on the RTX 3060, a 25 s take would need about 0.7 s. That is an estimate, above the 400 ms target. The laptop check decides; `whole: false` with 700 ms / 12 s is the fallback.
+- If it is too slow, another way is to decode at a pause while the user still holds the key, and reuse the result when nothing more was said. Not built.
+- Invented words still get through on 6 of 750 held-out taps and 3 of 750 clips with nobody speaking. A whisper of one short word can be lost.
+- The comparison with other models was cut short, so nothing here says Nano beats them.
+- U3's second decode without the gate is now redundant. It is still there and goes through the same invented-words check. Remove it with U15.
+
+| Unit | Commit | Verdict | Evidence |
+|---|---|---|---|
+| U7 delivery | merge: v2n-u7-delivery | VERIFIED headless, against a fake Wayland compositor and a fake Hyprland socket; real windows, 200 clean pastes, terminal agents, X11, Windows and macOS NOT VERIFIED (`LAPTOP-CHECKS.md`) | Text goes to the window at release, or the pill says it did not, names the key, and the text is on the clipboard. A test for each row of the outcome and disturbance tables. Over 700 characters go into terminals in parts, byte for byte, and stop when a part is not read. `scripts/check.sh` exit 0, `scripts/agent-e2e.sh` 67 PASS. The merge has the same tree. |
+
+Notes on U7:
+- No desktop names who read the clipboard, so a real paste says "Sent", never "Landed".
+- Two bugs found on the way and fixed: an old picture came back cut at 64 KiB, and a password lost its "do not store" mark when it was put back.
+- X11, Windows and macOS can't say whether the text was read. They restore the clipboard after 1.5 s, so a very slow window could get the old text.
+- The 700 limit rests on one user's report that Claude Code folds pastes over 800 characters. The 150 ms between parts is an estimate. Both have laptop checks.
+- GNOME and KDE report no focused window, so a changed window goes unnoticed there. U17.
+- With the pill off, only history shows that a paste failed.

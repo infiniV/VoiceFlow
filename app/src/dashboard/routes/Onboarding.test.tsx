@@ -11,6 +11,9 @@ import decodeRs from "../../../src-tauri/src/take/decode.rs?raw";
 const MODEL = "cohere-2-nano-q8";
 const SAID = "Look at the failing test and tell me why it fails.";
 const pasted = { Pasted: { method: "VirtualKeyboard" as const } };
+/** What a real desktop says: no desktop names the window that read the text. */
+const sent = { Sent: { method: "VirtualKeyboard" as const } };
+const notPasted = (reason: string, rest = false) => ({ NotPasted: { reason, press: "CtrlV" as const, rest } });
 const notThere = { Failed: { error: `model ${MODEL} is not downloaded` } };
 
 type Options = Parameters<typeof renderRoute>[1];
@@ -37,7 +40,7 @@ const paste = (text: string) =>
 const dictate = async (text = SAID, delivery: Parameters<typeof events.deliveredEvent.emit>[0]["delivery"] = pasted, s = 1) => {
   await press(s);
   await release(s);
-  if ("Pasted" in delivery) await paste(text);
+  if ("Pasted" in delivery || "Sent" in delivery) await paste(text);
   await say(() => events.deliveredEvent.emit({ text, delivery }));
   await ended("Delivered");
 };
@@ -213,6 +216,46 @@ describe("setup, step 3 passes only on the user's own voice", () => {
     expect(passed()).not.toBeInTheDocument();
   });
 
+  it("passes on a sent text only when it is in the box", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    open(2);
+    await tryIt();
+    await press();
+    await release();
+    await say(() => events.deliveredEvent.emit({ text: SAID, delivery: sent }));
+    await ended("Delivered");
+    act(() => void vi.advanceTimersByTime(3_000));
+    expect(await screen.findByText(/landed somewhere else/)).toBeInTheDocument();
+    expect(passed()).not.toBeInTheDocument();
+    await dictate(SAID, sent, 2);
+    expect(passed()).toBeInTheDocument();
+    expect(screen.queryByText(/not pasted/)).not.toBeInTheDocument();
+  });
+
+  it("says why a text was copied and not pasted, until one is pasted", async () => {
+    open(2);
+    await tryIt();
+    await dictate(SAID, notPasted("You had moved to another window."));
+    expect(passed()).toBeInTheDocument();
+    expect(box()).toHaveValue(SAID);
+    expect(screen.getByText(/That one was copied, not pasted\. You had moved to another window\. Dictate once more/)).toBeInTheDocument();
+    await dictate("Now it works.", sent, 2);
+    expect(screen.queryByText(/not pasted/)).not.toBeInTheDocument();
+  });
+
+  it("says when only the first part was pasted, and shows all of it", async () => {
+    open(2);
+    await tryIt();
+    await press();
+    await release();
+    await paste("Look at the failing test ");
+    await say(() => events.deliveredEvent.emit({ text: SAID, delivery: notPasted("The window did not take it.", true) }));
+    await ended("Delivered");
+    expect(passed()).toBeInTheDocument();
+    expect(box()).toHaveValue(SAID);
+    expect(screen.getByText(/Only the first part was pasted\. The window did not take it\./)).toBeInTheDocument();
+  });
+
   it("does not pass on the key alone", async () => {
     open(2);
     await tryIt();
@@ -231,7 +274,7 @@ describe("setup, step 3 passes only on the user's own voice", () => {
     open(2, { override: { getCapabilities: () => desktopFixture("copy") } });
     await tryIt();
     expect(await screen.findByText(/can't press the paste keys here/)).toBeInTheDocument();
-    await dictate(SAID, { Copied: { reason: "no paste injector available" } });
+    await dictate(SAID, notPasted("VoiceFlow could not press the paste keys."));
     expect(passed()).toBeInTheDocument();
     expect(box()).toHaveValue(SAID);
     expect(screen.getByText(/can't press the paste keys here/)).toBeInTheDocument();

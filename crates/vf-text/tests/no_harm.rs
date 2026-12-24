@@ -106,3 +106,44 @@ fn one_correction_never_changes_the_next_dictation() {
     }
     assert!(failures.is_empty(), "{} of {} changed:\n{}", failures.len(), EDITS.len(), failures.join("\n"));
 }
+
+fn rules_of_snippet(name: &str, expansion: &str) -> Vec<vf_core::ReplacementRule> {
+    let store = vf_store::Store::open_in_memory().unwrap();
+    store
+        .save_entry(&vf_core::DictionaryEntry {
+            id: vf_core::EntryId(0),
+            term: name.into(),
+            heard_as: vec![],
+            kind: vf_core::EntryKind::Snippet,
+            expansion: Some(expansion.into()),
+            apps: vec![],
+            source: EntrySource::Manual,
+            status: vf_core::EntryStatus::Active,
+            stt_bias: false,
+            case_sensitive: false,
+            hits: 0,
+            misses: 0,
+            created_at: "now".into(),
+            last_used_at: None,
+        })
+        .unwrap();
+    store.rules().unwrap()
+}
+
+/// Learning leaves everyday words alone; what the user typed as a snippet may be nothing else.
+#[test]
+fn a_snippet_of_everyday_words_is_never_blocked() {
+    let rules = rules_of_snippet("address", "the green house on the hill");
+    let said = replace::apply("Send it to address", &rules, None, RulePhase::PostStt).0;
+    assert_eq!(said, "Send it to the green house on the hill");
+    let l = learn::observe(&learn::align("Send it to address", &said), &[], &[], EntrySource::HistoryEdit, "now");
+    assert!(l.rules.is_empty(), "the same change made by hand is not learned: {:?}", l.rules);
+}
+
+#[test]
+fn an_old_snippet_writes_its_longer_text() {
+    let rules = rules_of_snippet("sig", "Best,\nsig team");
+    let said = replace::apply("Ship it on Friday. Sig", &rules, None, RulePhase::PostStt).0;
+    assert_eq!(said, "Ship it on Friday. Best,\nsig team");
+    assert_eq!(replace::apply(&said, &rules, None, RulePhase::PostLlm).0, said, "it does not grow after the AI pass");
+}

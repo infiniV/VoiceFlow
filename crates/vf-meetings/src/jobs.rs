@@ -137,6 +137,11 @@ impl JobQueue {
         Ok(true)
     }
 
+    /// True while a job of `id` is queued or running.
+    pub fn has(&self, id: RecordingId) -> bool {
+        self.active.lock().unwrap().iter().any(|(job, _)| *job == id)
+    }
+
     /// Cancels the running job and drops the queued jobs of `id`.
     pub fn cancel(&self, id: RecordingId) {
         let _ = self.cmds.send(Cmd::Cancel(id));

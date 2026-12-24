@@ -195,8 +195,8 @@ pub struct EngineInfo { pub model: ModelId, pub backend: String /* "cpu", "vulka
 pub trait SpeechEngine: Send + Sync {
     async fn load(&self, spec: &ModelSpec, path: &Path, compute: ComputePref) -> Result<EngineInfo>;
     async fn begin(&self, s: SessionId, opts: SttOptions) -> Result<()>;
-    async fn push(&self, s: SessionId, pcm16k: Vec<f32>) -> Result<()>;   // while held: VAD cuts, finished segments decode now
-    async fn finish(&self, s: SessionId) -> Result<SttResult>;            // on release: decode only the tail
+    async fn push(&self, s: SessionId, pcm16k: Vec<f32>) -> Result<()>;   // while held: a long take is cut at pauses and decoded
+    async fn finish(&self, s: SessionId) -> Result<SttResult>;            // on release: decode the rest, or all of a take of 28 s or less
     async fn cancel(&self, s: SessionId);
     async fn transcribe_file(&self, wav: &Path, ch: Channel, opts: SttOptions,
                              progress: tokio::sync::mpsc::Sender<f32>) -> Result<SttResult>;
@@ -259,7 +259,12 @@ pub struct CorrectionEvent {
     pub dictation: DictationId, pub via: EntrySource, pub pasted: String, pub fin: String,
     pub ops: Vec<EditOp>, pub edit_distance_words: u32, pub edit_rate: f32, pub stage: Stage, pub created_at: String,
 }
-pub enum Delivery { Pasted { method: InjectMethod }, Typed { method: InjectMethod }, Copied { reason: String } }
+pub enum Delivery {
+    Pasted { method: InjectMethod } /* the target window itself read it; also reads old `Typed` rows */,
+    Sent { method: InjectMethod } /* the keys went out; we do not know who read it */,
+    Copied { reason: String } /* as asked */,
+    NotPasted { reason: String, press: PasteChord /* pastes it by hand */, rest: bool /* the first part did land */ },
+}
 pub struct DictationRecord {
     pub id: Option<DictationId>, pub created_at: String, pub app: Option<AppId>,
     pub raw: String, pub after_rules: String, pub after_llm: Option<String>, pub pasted: String,
@@ -279,7 +284,7 @@ A (heard, fixed) pair from a correction is a `Suggestion`: a `Candidate` rule th
 ### 3.9 Meetings
 
 ```rust
-pub enum RecordingState { Recording, Paused, Finished, Recovered }
+pub enum RecordingState { Recording, Paused, Finished, Recovered, OutOfSpace, WriteFailed }   // the last two: it stopped by itself
 pub enum JobKind { Transcribe, Summarize }
 pub enum JobState { Idle, Queued, Running { progress: f32 }, Done, Failed { error: String } }
 pub enum Speaker { Me, Them, Unknown }
@@ -311,6 +316,7 @@ pub enum Empty { NoSpeech, DeadMic, MissedSpeech }
 - A press under 500 ms (`TAP_MS`) latches, a longer one is hold-to-talk, a second press ends any take. Under 300 ms leaves nothing behind.
 - 60 s of silence ends a held take (a lost release), 5 minutes a latched one, 30 minutes any. These, a lost microphone and a full disk end as `Kept`: the text goes to history, never to the cursor or the clipboard.
 - Every wait has a deadline. A live transcript that fails or hangs is decoded again from the file by another worker on the CPU. An empty one that sounded like a voice is decoded again without the voice gate, then ends as `Empty(MissedSpeech)`.
+- The voice gate only finds pauses. It never drops audio: a take in which it hears nobody is decoded whole. Words from such audio count only if the model writes them again with silence after it (`docs/v2/evidence/speech.md`).
 - Cleanup never loses a dictation: if it fails, the after-rules text goes out.
 
 The actor in `app/src-tauri/src/take/` is the only caller of `step`. Other components send it an `Event` over one channel. Settings are frozen at key down. At start, `take::recover` transcribes takes that have no outcome into history as `Kept(Restart)`. `Store::sweep_audio` deletes audio 24 h after a take ended, unless the row is starred, and never a file outside the data folder. With `history.keep_audio` off, only `Delivered` takes drop their audio at once.
@@ -344,7 +350,7 @@ Events (typed `tauri_specta::Event`):
 | `DeliveredEvent` | `{ text: String, delivery: Delivery }` | per dictation |
 | `TakeEvent` | `{ id: Option<DictationId>, outcome: Outcome, notice: Option<String> }` | per take, once its row is written |
 | `ModelEvent` | `{ id: ModelId, status: ModelStatus }` | ≤ 10 Hz |
-| `MeetingEvent` | `{ id, state, elapsed_ms, level_l, level_r }` | ≤ 10 Hz |
+| `MeetingEvent` | `{ id, state, elapsed_ms, level_l, level_r, call_quiet }` | ≤ 10 Hz. A level is null for a side that is not recorded. `OutOfSpace` and `WriteFailed` come twice: at once, and when the row is saved. |
 | `JobEvent` | `{ id: RecordingId, kind: JobKind, state: JobState }` | ≤ 2 Hz |
 | `CapabilitiesEvent` | `CapabilityReport` | on re-probe |
 | `LearnedEvent` | `DictionaryEntry` | per accepted suggestion |

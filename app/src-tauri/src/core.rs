@@ -1,4 +1,4 @@
-use crate::events::{CapabilitiesEvent, JobEvent, MeetingEvent, ModelEvent};
+use crate::events::{CapabilitiesEvent, JobEvent, ModelEvent};
 use crate::take::{self, Msg};
 use anyhow::Context;
 use std::path::{Path, PathBuf};
@@ -29,11 +29,6 @@ pub fn set_headless() {
 /// autostart writes; delivery goes to the e2e sink file. Always false without the `e2e` feature.
 pub fn headless() -> bool {
     cfg!(feature = "e2e") && HEADLESS.load(Ordering::Relaxed)
-}
-
-/// The focused app for per-app overrides; `None` headless, where the operator's focus is none of our business.
-pub fn focused_app() -> Option<vf_core::AppId> {
-    if headless() { None } else { vf_output::focused_app() }
 }
 
 /// Marks process start; `main` calls it first so `tray-ready` can report cold start.
@@ -263,7 +258,7 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
         pending_audio: Mutex::new(None),
     });
     app.manage(core.clone());
-    recover_recordings(&core);
+    let repaired = recover_recordings(&core);
     let lost = take::recover::unfinished(&core);
     take::spawn(core.clone(), input_rx);
     take::recover::recover(&core, lost);
@@ -277,6 +272,10 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
             let s = core.settings();
             if let Err(e) = core.load_model(&core.stt, &s.stt.model, s.stt.compute).await {
                 log::error!("loading {}: {e:#}", s.stt.model.0);
+            }
+            // After the model for dictation, which someone may be waiting for.
+            if let Err(e) = crate::meetings::resume(&core, &repaired) {
+                log::error!("resuming transcripts: {e:#}");
             }
             take::recover::write_waiting(&core).await;
         });
@@ -345,13 +344,12 @@ fn import_v1(store: &Store) {
     }
 }
 
-fn recover_recordings(core: &Core) {
+/// Repairs the recordings VoiceFlow closed on, and returns those that can be written down.
+fn recover_recordings(core: &Core) -> Vec<RecordingId> {
     let rows = core.store.recordings().unwrap_or_default();
     let stale: Vec<Recording> =
         rows.into_iter().filter(|r| matches!(r.state, RecordingState::Recording | RecordingState::Paused)).collect();
-    if stale.is_empty() {
-        return;
-    }
+    let mut repaired = Vec::new();
     let fixed = vf_meetings::recover(&core.paths.recordings, &stale);
     for mut r in stale {
         match fixed.iter().find(|f| f.id == r.id) {
@@ -359,10 +357,14 @@ fn recover_recordings(core: &Core) {
                 r.duration_ms = f.duration_ms;
                 r.channels = f.channels;
                 r.state = RecordingState::Recovered;
+                if f.duration_ms > 0 && !r.imported_from_v1 {
+                    repaired.push(r.id);
+                }
             }
             None => {
                 r.state = RecordingState::Finished;
-                r.transcript = JobState::Failed { error: "audio file missing after a crash".into() };
+                r.transcript =
+                    JobState::Failed { error: "VoiceFlow closed while recording, and the file is gone".into() };
             }
         }
         r.updated_at = now_iso();
@@ -370,6 +372,7 @@ fn recover_recordings(core: &Core) {
             log::error!("recovering recording {}: {e:#}", r.id.0);
         }
     }
+    repaired
 }
 
 /// Reopens the mic on the configured device. A running mic test moves to the new device.
@@ -526,6 +529,9 @@ fn apply_job_update(core: &Arc<Core>, u: JobUpdate) -> anyhow::Result<()> {
     rec.updated_at = now_iso();
     core.store.update_recording(&rec)?;
     let terminal = matches!(u.state, JobState::Done | JobState::Failed { .. } | JobState::Idle);
+    if terminal && u.kind == JobKind::Transcribe {
+        crate::meetings::transcript_ended(core, u.id);
+    }
     core.emit_job(u.id, u.kind, u.state);
     if terminal && core.jobs.is_idle() {
         let stt = core.meet_stt.clone();
@@ -540,33 +546,6 @@ fn apply_job_update(core: &Arc<Core>, u: JobUpdate) -> anyhow::Result<()> {
         });
     }
     Ok(())
-}
-
-/// Emits `MeetingEvent` at 10 Hz while `id` is the active recording.
-pub fn spawn_meeting_ticker(core: Arc<Core>, id: RecordingId) {
-    tauri::async_runtime::spawn(async move {
-        let mut tick = tokio::time::interval(std::time::Duration::from_millis(100));
-        loop {
-            tick.tick().await;
-            let ev = {
-                let m = lock(&core.meeting);
-                match m.as_ref() {
-                    Some(a) if a.id == id => {
-                        let (l, r) = a.recorder.levels();
-                        MeetingEvent {
-                            id,
-                            state: a.recorder.state(),
-                            elapsed_ms: a.recorder.elapsed_ms(),
-                            level_l: l,
-                            level_r: r,
-                        }
-                    }
-                    _ => return,
-                }
-            };
-            ev.emit(&core.app).ok();
-        }
-    });
 }
 
 pub fn open_source(kind: DeviceKind, key: &vf_core::DeviceKey) -> anyhow::Result<Box<dyn CaptureSource>> {
@@ -709,7 +688,7 @@ mod tests {
     #[tokio::test]
     async fn a_key_that_never_comes_up_copies_and_never_types_an_escape_code() {
         let r = play(&[(0, PRESS), (120, RELEASE), (1000, PRESS)], &[(0, 130), (1000, 60_000)]).await;
-        assert!(matches!(r.delivery, Some(Delivery::Copied { .. })), "{:?}", r.delivery);
+        assert!(matches!(r.delivery, Some(Delivery::NotPasted { .. })), "{:?}", r.delivery);
         assert_eq!(r.landed, "");
     }
 }

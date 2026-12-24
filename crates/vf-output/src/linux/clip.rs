@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, OwnedFd};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow};
@@ -18,23 +18,72 @@ use wayland_protocols_wlr::data_control::v1::client::zwlr_data_control_manager_v
 use wayland_protocols_wlr::data_control::v1::client::zwlr_data_control_offer_v1::{self, ZwlrDataControlOfferV1};
 use wayland_protocols_wlr::data_control::v1::client::zwlr_data_control_source_v1::{self, ZwlrDataControlSourceV1};
 
-use crate::pipeline::ClipboardSink;
-use crate::restore::{Pending, Role};
+use crate::pipeline::{After, ClipboardSink, Hold, Read as TargetRead};
+use crate::restore::Pending;
 
 const TEXT_MIMES: [&str; 5] = ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING", "TEXT"];
 const SENSITIVE_MIME: &str = "x-kde-passwordManagerHint";
+const SECRET: &[u8] = b"secret";
 const SKIP_MIMES: [&str; 5] = ["TARGETS", "MULTIPLE", "TIMESTAMP", "SAVE_TARGETS", SENSITIVE_MIME];
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_millis(250);
 const SNAPSHOT_MAX_BYTES: usize = 64 << 20;
 
 type Data = Arc<Vec<(String, Vec<u8>)>>;
-/// A selection's contents; `None` when it was empty.
+/// The clipboard's contents; `None` when it was empty.
 type Snap = Option<Data>;
 
-/// CLIPBOARD and PRIMARY through `zwlr_data_control_v1`, served from a background thread that answers the
-/// target's reads and restores the previous contents after them.
+/// Longest wait for clipboard managers to read a new text, and how long they must be quiet after a read.
+const SETTLE: Duration = Duration::from_millis(20);
+const SETTLE_QUIET: Duration = Duration::from_millis(5);
+
+/// The clipboard through `zwlr_data_control_v1`, served from a background thread that answers the target's reads and
+/// restores the previous contents after them. PRIMARY is never written: compositors give it to the window under the
+/// pointer, not to the focused one.
 pub(crate) struct DataControlClipboard {
     handle: Mutex<Option<Handle>>,
+    watch: Arc<Watch>,
+    connect: Box<dyn Fn() -> Result<Connection> + Send + Sync>,
+}
+
+/// What happened to the text of the last `offer`.
+#[derive(Default)]
+struct Seen {
+    read: Option<Instant>,
+    lost: bool,
+}
+
+#[derive(Default)]
+struct Watch {
+    seen: Mutex<Seen>,
+    changed: Condvar,
+}
+
+impl Watch {
+    fn lock(&self) -> MutexGuard<'_, Seen> {
+        self.seen.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn update(&self, f: impl FnOnce(&mut Seen)) {
+        f(&mut self.lock());
+        self.changed.notify_all();
+    }
+
+    /// Waits until `f` answers, or until `until`. `f` says when it wants to be asked again.
+    fn wait<T>(&self, until: Instant, f: impl Fn(&Seen) -> std::result::Result<T, Instant>) -> Option<T> {
+        let mut seen = self.lock();
+        loop {
+            let again = match f(&seen) {
+                Ok(t) => return Some(t),
+                Err(again) => again.min(until),
+            };
+            let now = Instant::now();
+            if now >= until {
+                return None;
+            }
+            let left = again.saturating_duration_since(now).max(Duration::from_millis(1));
+            seen = self.changed.wait_timeout(seen, left).unwrap_or_else(|e| e.into_inner()).0;
+        }
+    }
 }
 
 struct Handle {
@@ -43,64 +92,89 @@ struct Handle {
 }
 
 enum Cmd {
-    Set { text: String, transient: bool, restore: bool, reply: SyncSender<Result<()>> },
-    Arm(Instant),
-    Disarm,
+    Offer(String, SyncSender<Result<()>>),
+    Confirm(SyncSender<Result<Hold>>),
+    Finish(After),
+    Copy(String, SyncSender<Result<()>>),
 }
 
 impl DataControlClipboard {
     pub fn new() -> DataControlClipboard {
-        DataControlClipboard { handle: Mutex::new(None) }
+        DataControlClipboard {
+            handle: Mutex::new(None),
+            watch: Arc::default(),
+            connect: Box::new(|| Connection::connect_to_env().context("no Wayland display")),
+        }
     }
 
     fn send(&self, make: impl Fn() -> Cmd) -> Result<()> {
         let mut guard = self.handle.lock().unwrap_or_else(|e| e.into_inner());
         for _ in 0..2 {
-            if guard.is_none() {
-                *guard = Some(spawn()?);
-            }
-            let h = guard.as_ref().expect("spawned");
-            if h.tx.send(make()).is_ok() {
-                let _ = rustix::io::write(&h.wake, &[1]);
+            let handle = match guard.take() {
+                Some(h) => h,
+                None => spawn((self.connect)()?, self.watch.clone())?,
+            };
+            if handle.tx.send(make()).is_ok() {
+                let _ = rustix::io::write(&handle.wake, &[1]);
+                *guard = Some(handle);
                 return Ok(());
             }
-            *guard = None;
         }
         Err(anyhow!("clipboard thread exited"))
     }
 
-    fn set(&self, text: &str, transient: bool, restore: bool) -> Result<()> {
+    fn ask<T>(&self, make: impl Fn(SyncSender<Result<T>>) -> Cmd) -> Result<T> {
         let (reply, rx) = mpsc::sync_channel(1);
-        self.send(|| Cmd::Set { text: text.to_owned(), transient, restore, reply: reply.clone() })?;
+        self.send(|| make(reply.clone()))?;
         drop(reply);
         rx.recv_timeout(Duration::from_secs(2)).context("clipboard thread did not answer")?
     }
 }
 
 impl ClipboardSink for DataControlClipboard {
-    fn set_transient(&self, text: &str, restore: bool) -> Result<()> {
-        self.set(text, true, restore)
+    fn offer(&self, text: &str) -> Result<()> {
+        self.ask(|reply| Cmd::Offer(text.to_owned(), reply))
     }
 
-    fn arm(&self, chord_at: Instant) {
-        let _ = self.send(|| Cmd::Arm(chord_at));
+    fn confirm(&self) -> Hold {
+        self.watch.wait(Instant::now() + SETTLE, |seen| match seen.read {
+            _ if seen.lost => Ok(()),
+            Some(read) if read.elapsed() >= SETTLE_QUIET => Ok(()),
+            Some(read) => Err(read + SETTLE_QUIET),
+            None => Err(Instant::now() + SETTLE),
+        });
+        self.ask(Cmd::Confirm).unwrap_or_else(|e| {
+            log::warn!("asking who holds the clipboard: {e:#}");
+            Hold::Lost
+        })
     }
 
-    fn disarm(&self) {
-        let _ = self.send(|| Cmd::Disarm);
+    fn wait_read(&self, since: Instant, cap: Duration) -> TargetRead {
+        let seen = self.watch.wait(since + cap, |seen| match seen.read {
+            Some(read) if read >= since => Ok(TargetRead::Seen { by: None }),
+            _ if seen.lost => Ok(TargetRead::Lost),
+            _ => Err(since + cap),
+        });
+        seen.unwrap_or(TargetRead::Never)
+    }
+
+    fn finish(&self, after: After) {
+        if let Err(e) = self.send(|| Cmd::Finish(after.clone())) {
+            log::warn!("restoring the clipboard: {e:#}");
+        }
     }
 
     fn copy(&self, text: &str) -> Result<()> {
-        self.set(text, false, false)
+        self.ask(|reply| Cmd::Copy(text.to_owned(), reply))
     }
 }
 
-fn spawn() -> Result<Handle> {
+fn spawn(conn: Connection, watch: Arc<Watch>) -> Result<Handle> {
     let (wake_r, wake_w) = pipe_with(PipeFlags::CLOEXEC | PipeFlags::NONBLOCK)?;
     let (tx, rx) = mpsc::channel();
     let (ready_tx, ready_rx) = mpsc::sync_channel(1);
     std::thread::Builder::new().name("vf-clipboard".into()).spawn(move || {
-        let server = match Server::connect() {
+        let server = match Server::connect(conn, watch) {
             Ok(s) => {
                 let _ = ready_tx.send(Ok(()));
                 s
@@ -127,10 +201,11 @@ struct Owned {
 #[derive(Default)]
 struct St {
     offers: HashMap<ObjectId, Vec<String>>,
-    selection: [Option<ZwlrDataControlOfferV1>; 2],
-    owned: [Option<Owned>; 2],
-    reads: Vec<Instant>,
-    replaced: Vec<Role>,
+    selection: Option<ZwlrDataControlOfferV1>,
+    owned: Option<Owned>,
+    /// What we had on the clipboard when another client took it over.
+    lost: Option<Data>,
+    watch: Arc<Watch>,
     finished: bool,
 }
 
@@ -141,27 +216,29 @@ struct Server {
     manager: ZwlrDataControlManagerV1,
     device: ZwlrDataControlDeviceV1,
     st: St,
+    /// What was there before the first `offer`, until the paste ends.
+    before: Option<Snap>,
+    /// Waits for the target to stop reading.
     pending: Option<Pending<Snap>>,
 }
 
 impl Server {
-    fn connect() -> Result<Server> {
-        let conn = Connection::connect_to_env().context("no Wayland display")?;
+    fn connect(conn: Connection, watch: Arc<Watch>) -> Result<Server> {
         let (globals, mut queue) = registry_queue_init::<St>(&conn)?;
         let qh = queue.handle();
         let seat: wl_seat::WlSeat = globals.bind(&qh, 1..=9, ()).context("no wl_seat")?;
         let manager: ZwlrDataControlManagerV1 =
-            globals.bind(&qh, 1..=2, ()).context("compositor lacks zwlr_data_control_manager_v1")?;
+            globals.bind(&qh, 1..=1, ()).context("compositor lacks zwlr_data_control_manager_v1")?;
         let device = manager.get_data_device(&seat, &qh, ());
-        let mut st = St::default();
+        let mut st = St { watch, ..Default::default() };
         queue.roundtrip(&mut st)?;
-        Ok(Server { conn, queue, qh, manager, device, st, pending: None })
+        Ok(Server { conn, queue, qh, manager, device, st, before: None, pending: None })
     }
 
     fn run(mut self, rx: Receiver<Cmd>, wake: OwnedFd) -> Result<()> {
         loop {
-            let timeout = self.pending.as_ref().and_then(|p| p.deadline()).map(|d| {
-                let left = d.saturating_duration_since(Instant::now());
+            let timeout = self.pending.as_ref().map(|p| {
+                let left = p.deadline().saturating_duration_since(Instant::now());
                 Timespec { tv_sec: left.as_secs() as _, tv_nsec: left.subsec_nanos() as _ }
             });
             self.conn.flush()?;
@@ -207,83 +284,102 @@ impl Server {
 
     fn handle(&mut self, cmd: Cmd) {
         match cmd {
-            Cmd::Set { text, transient, restore, reply } => {
-                let _ = reply.send(self.set(text, transient, restore));
+            Cmd::Offer(text, reply) => {
+                let _ = reply.send(self.offer_text(text));
             }
-            Cmd::Arm(at) => {
-                if let Some(p) = &mut self.pending {
-                    p.arm(at);
-                }
+            Cmd::Confirm(reply) => {
+                let _ = reply.send(self.confirm());
             }
-            Cmd::Disarm => self.pending = None,
+            Cmd::Copy(text, reply) => {
+                (self.before, self.pending) = (None, None);
+                self.set(Some(text_data(&text, false)), false);
+                let _ = reply.send(self.sync());
+            }
+            Cmd::Finish(after) => {
+                let next = match (self.before.take(), after) {
+                    (_, After::Text(text)) => Some(text_data(&text, false)),
+                    (Some(before), After::Before) => before,
+                    (None, After::Before) => return,
+                };
+                let read = self.st.watch.lock().read;
+                self.pending = Some(Pending::new(next, Instant::now(), read));
+            }
         }
     }
 
-    fn set(&mut self, text: String, transient: bool, restore: bool) -> Result<()> {
+    /// After this every event the compositor had sent before is handled.
+    fn sync(&mut self) -> Result<()> {
         self.queue.roundtrip(&mut self.st)?;
-        self.track();
-        self.pending = if transient && restore {
-            let clip = self.snapshot(Role::Clipboard);
-            let primary = self.snapshot(Role::Primary);
-            Some(Pending::new(clip, primary))
-        } else {
-            None
-        };
-        let mut data: Vec<(String, Vec<u8>)> =
-            TEXT_MIMES.iter().map(|m| (m.to_string(), text.as_bytes().to_vec())).collect();
-        if transient {
-            data.push((SENSITIVE_MIME.into(), b"secret".to_vec()));
-        }
-        let data = Arc::new(data);
-        self.offer(Role::Clipboard, Some(data.clone()), transient);
-        self.offer(Role::Primary, Some(data), transient);
-        self.queue.roundtrip(&mut self.st)?;
-        self.st.reads.clear();
         Ok(())
     }
 
-    fn snapshot(&mut self, role: Role) -> Snap {
-        if let Some(owned) = &self.st.owned[role.index()] {
-            if owned.transient
-                && let Some(saved) = self.pending.as_ref().and_then(|p| p.saved(role))
-            {
-                return saved.clone();
-            }
+    fn offer_text(&mut self, text: String) -> Result<()> {
+        self.sync()?;
+        if self.before.is_none() {
+            let transient = self.st.owned.as_ref().is_some_and(|o| o.transient);
+            self.before = Some(match self.pending.take() {
+                // The last paste is still waiting to restore.
+                Some(p) if transient => p.into_next(),
+                _ => self.snapshot(),
+            });
+        }
+        self.pending = None;
+        self.st.watch.update(|seen| *seen = Seen::default());
+        self.set(Some(text_data(&text, true)), true);
+        self.sync()
+    }
+
+    /// A clipboard manager may have taken the text over; then a paste still gives it, and nobody tells us.
+    fn confirm(&mut self) -> Result<Hold> {
+        let Some(text) = self.st.owned.as_ref().map(|o| o.data.clone()).or_else(|| self.st.lost.clone()) else {
+            return Ok(Hold::Lost);
+        };
+        self.sync()?;
+        if self.st.owned.is_some() {
+            return Ok(Hold::Ours);
+        }
+        let now = self.snapshot().unwrap_or_default();
+        let same = TEXT_MIMES.iter().find_map(|m| now.iter().find(|(mime, _)| mime == m));
+        Ok(if same.is_some_and(|(_, bytes)| *bytes == text[0].1) { Hold::Blind } else { Hold::Lost })
+    }
+
+    fn snapshot(&mut self) -> Snap {
+        if let Some(owned) = &self.st.owned {
             return Some(owned.data.clone());
         }
-        let offer = self.st.selection[role.index()].clone()?;
+        let offer = self.st.selection.clone()?;
         let mimes = self.st.offers.get(&offer.id()).cloned().unwrap_or_default();
         match self.read_offer(&offer, &mimes) {
-            Ok(data) if !data.is_empty() => Some(Arc::new(data)),
+            Ok(mut data) if !data.is_empty() => {
+                // A password from a password manager stays marked as one.
+                if mimes.iter().any(|m| m == SENSITIVE_MIME) {
+                    data.push((SENSITIVE_MIME.into(), SECRET.into()));
+                }
+                Some(Arc::new(data))
+            }
             Ok(_) => None,
             Err(e) => {
-                log::warn!("could not read the previous {role:?} selection: {e:#}");
+                log::warn!("could not read the previous clipboard: {e:#}");
                 None
             }
         }
     }
 
     fn read_offer(&self, offer: &ZwlrDataControlOfferV1, mimes: &[String]) -> Result<Vec<(String, Vec<u8>)>> {
-        self.read_offer_within(offer, mimes, SNAPSHOT_TIMEOUT)
-    }
-
-    fn read_offer_within(
-        &self,
-        offer: &ZwlrDataControlOfferV1,
-        mimes: &[String],
-        timeout: Duration,
-    ) -> Result<Vec<(String, Vec<u8>)>> {
         let mut readers = Vec::new();
         let mut writers = Vec::new();
         for mime in mimes.iter().filter(|m| !SKIP_MIMES.contains(&m.as_str())).take(32) {
-            let (r, w) = pipe_with(PipeFlags::CLOEXEC | PipeFlags::NONBLOCK)?;
+            // Only our end may not block: a program that just writes would stop at the first full pipe, and what comes
+            // back later would be the first 64 KiB of an image.
+            let (r, w) = pipe_with(PipeFlags::CLOEXEC)?;
+            rustix::fs::fcntl_setfl(&r, rustix::fs::OFlags::NONBLOCK)?;
             offer.receive(mime.clone(), w.as_fd());
             readers.push((mime.clone(), r, Vec::new(), false));
             writers.push(w);
         }
         self.conn.flush()?;
         drop(writers);
-        let deadline = Instant::now() + timeout;
+        let deadline = Instant::now() + SNAPSHOT_TIMEOUT;
         let mut total = 0usize;
         while readers.iter().any(|r| !r.3) {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -327,67 +423,51 @@ impl Server {
         Ok(readers.into_iter().filter(|r| r.3).map(|(m, _, b, _)| (m, b)).collect())
     }
 
-    fn offer(&mut self, role: Role, data: Snap, transient: bool) {
-        let old = self.st.owned[role.index()].take();
+    fn set(&mut self, data: Snap, transient: bool) {
+        let old = self.st.owned.take();
+        self.st.lost = None;
         match data {
-            Some(data) if !data.is_empty() => {
+            Some(data) => {
                 let source = self.manager.create_data_source(&self.qh, ());
                 for (mime, _) in data.iter() {
                     source.offer(mime.clone());
                 }
-                match role {
-                    Role::Clipboard => self.device.set_selection(Some(&source)),
-                    Role::Primary if self.manager.version() >= 2 => self.device.set_primary_selection(Some(&source)),
-                    Role::Primary => {
-                        source.destroy();
-                        return;
-                    }
-                }
-                self.st.owned[role.index()] = Some(Owned { source, data, transient });
+                self.device.set_selection(Some(&source));
+                self.st.owned = Some(Owned { source, data, transient });
             }
-            _ => match role {
-                Role::Clipboard => self.device.set_selection(None),
-                Role::Primary if self.manager.version() >= 2 => self.device.set_primary_selection(None),
-                Role::Primary => {}
-            },
+            None => self.device.set_selection(None),
         }
         if let Some(old) = old {
             old.source.destroy();
         }
     }
 
+    /// Restores once the target has stopped reading, unless another app has copied something meanwhile.
     fn track(&mut self) {
-        let reads = std::mem::take(&mut self.st.reads);
-        let replaced = std::mem::take(&mut self.st.replaced);
         let Some(p) = &mut self.pending else { return };
-        for at in reads {
-            p.on_read(at);
-        }
-        for role in replaced {
-            p.on_replaced(role);
-        }
-        if p.is_empty() {
+        if self.st.owned.is_none() {
             self.pending = None;
             return;
         }
-        let now = Instant::now();
-        let (after, read) = p.describe(now);
-        if let Some(due) = p.take_due(now) {
-            log::debug!(
-                "restoring the previous clipboard {} ms after the chord (target read: {read})",
-                after.as_millis()
-            );
-            self.pending = None;
-            let [clip, primary] = due;
-            if let Some(snap) = clip {
-                self.offer(Role::Clipboard, snap, false);
-            }
-            if let Some(snap) = primary {
-                self.offer(Role::Primary, snap, false);
-            }
+        if let Some(read) = self.st.watch.lock().read {
+            p.on_read(read);
+        }
+        if Instant::now() >= p.deadline()
+            && let Some(p) = self.pending.take()
+        {
+            self.set(p.into_next(), false);
             let _ = self.conn.flush();
         }
     }
+}
+
+fn text_data(text: &str, sensitive: bool) -> Data {
+    let mut data: Vec<(String, Vec<u8>)> =
+        TEXT_MIMES.iter().map(|m| (m.to_string(), text.as_bytes().to_vec())).collect();
+    if sensitive {
+        data.push((SENSITIVE_MIME.into(), SECRET.into()));
+    }
+    Arc::new(data)
 }
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for St {
@@ -431,8 +511,7 @@ impl Dispatch<ZwlrDataControlDeviceV1, ()> for St {
             zwlr_data_control_device_v1::Event::DataOffer { id } => {
                 st.offers.insert(id.id(), Vec::new());
             }
-            zwlr_data_control_device_v1::Event::Selection { id } => st.select(Role::Clipboard, id),
-            zwlr_data_control_device_v1::Event::PrimarySelection { id } => st.select(Role::Primary, id),
+            zwlr_data_control_device_v1::Event::Selection { id } => st.select(id),
             zwlr_data_control_device_v1::Event::Finished => st.finished = true,
             _ => {}
         }
@@ -444,16 +523,11 @@ impl Dispatch<ZwlrDataControlDeviceV1, ()> for St {
 }
 
 impl St {
-    fn select(&mut self, role: Role, offer: Option<ZwlrDataControlOfferV1>) {
-        let other = self.selection[1 - role.index()].clone();
-        if let Some(old) = self.selection[role.index()].take()
-            && Some(&old) != offer.as_ref()
-            && Some(&old) != other.as_ref()
-        {
+    fn select(&mut self, offer: Option<ZwlrDataControlOfferV1>) {
+        if let Some(old) = std::mem::replace(&mut self.selection, offer) {
             self.offers.remove(&old.id());
             old.destroy();
         }
-        self.selection[role.index()] = offer;
     }
 }
 
@@ -481,26 +555,18 @@ impl Dispatch<ZwlrDataControlSourceV1, ()> for St {
         _: &Connection,
         _: &QueueHandle<St>,
     ) {
-        let Some(role) = st.owned.iter().position(|o| o.as_ref().is_some_and(|o| &o.source == source)) else {
-            return;
-        };
-        let role = if role == 0 { Role::Clipboard } else { Role::Primary };
+        let Some(owned) = st.owned.as_ref().filter(|o| &o.source == source) else { return };
         match event {
             zwlr_data_control_source_v1::Event::Send { mime_type, fd } => {
-                let owned = st.owned[role.index()].as_ref().expect("found above");
                 if owned.transient && mime_type != SENSITIVE_MIME {
-                    st.reads.push(Instant::now());
+                    st.watch.update(|seen| seen.read = Some(Instant::now()));
                 }
-                let data = owned.data.clone();
-                write_async(data, mime_type, fd);
+                write_async(owned.data.clone(), mime_type, fd);
             }
             zwlr_data_control_source_v1::Event::Cancelled => {
-                if let Some(owned) = st.owned[role.index()].take() {
-                    owned.source.destroy();
-                    if owned.transient {
-                        st.replaced.push(role);
-                    }
-                }
+                owned.source.destroy();
+                st.lost = st.owned.take().map(|o| o.data);
+                st.watch.update(|seen| seen.lost = true);
             }
             _ => {}
         }
@@ -514,4 +580,134 @@ fn write_async(data: Data, mime: String, fd: OwnedFd) {
         let mut file = std::fs::File::from(fd);
         let _ = file.write_all(bytes);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::compositor::{Compositor, Selection};
+    use super::*;
+
+    const TEXT: &str = TEXT_MIMES[0];
+
+    fn with(before: Selection) -> (Compositor, DataControlClipboard) {
+        let c = Compositor::start(before);
+        let socket = c.connect();
+        let clip = DataControlClipboard {
+            handle: Mutex::new(None),
+            watch: Arc::default(),
+            connect: Box::new(move || Ok(Connection::from_socket(socket.try_clone()?)?)),
+        };
+        (c, clip)
+    }
+
+    fn selection(entries: &[(&str, &[u8])]) -> Selection {
+        entries.iter().map(|(m, b)| (m.to_string(), b.to_vec())).collect()
+    }
+
+    fn text(s: &str) -> Selection {
+        selection(&[(TEXT, s.as_bytes())])
+    }
+
+    #[track_caller]
+    fn comes_back(c: &Compositor, want: &Selection) {
+        let end = Instant::now() + Duration::from_secs(5);
+        while c.contents() != *want {
+            let sizes: Vec<_> = c.contents().into_iter().map(|(mime, bytes)| (mime, bytes.len())).collect();
+            assert!(Instant::now() < end, "the clipboard has {sizes:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn a_read_after_the_keys_counts_and_an_image_comes_back_after_it() {
+        let image = selection(&[("image/png", &[7; 300_000]), ("text/html", b"<img>")]);
+        let (c, clip) = with(image.clone());
+        clip.offer("hello").unwrap();
+        assert_eq!(clip.confirm(), Hold::Ours);
+        assert!(c.mimes().contains(&SENSITIVE_MIME.to_string()));
+        let keys = Instant::now();
+        assert_eq!(c.paste(TEXT), b"hello");
+        assert_eq!(clip.wait_read(keys, Duration::from_secs(5)), TargetRead::Seen { by: None });
+        clip.finish(After::Before);
+        comes_back(&c, &image);
+    }
+
+    #[test]
+    fn a_manager_that_reads_before_the_keys_does_not_count() {
+        let (c, clip) = with(text("before"));
+        clip.offer("hello").unwrap();
+        assert_eq!(c.paste(TEXT), b"hello");
+        assert_eq!(clip.confirm(), Hold::Ours);
+        std::thread::sleep(Duration::from_millis(5));
+        assert_eq!(clip.wait_read(Instant::now(), Duration::from_millis(100)), TargetRead::Never);
+        clip.copy("hello").unwrap();
+        std::thread::sleep(crate::restore::RESTORE_CAP + READ_SLACK);
+        assert_eq!(c.paste(TEXT), b"hello", "nothing is restored over a text that did not land");
+        assert!(!c.mimes().contains(&SENSITIVE_MIME.to_string()));
+    }
+
+    const READ_SLACK: Duration = Duration::from_millis(200);
+
+    #[test]
+    fn another_app_that_copies_is_noticed_and_keeps_its_text() {
+        let (c, clip) = with(text("before"));
+        clip.offer("hello").unwrap();
+        c.other_app_copies(text("newer"));
+        assert_eq!(clip.confirm(), Hold::Lost);
+
+        clip.copy("hello").unwrap();
+        clip.offer("again").unwrap();
+        assert_eq!(clip.confirm(), Hold::Ours);
+        let keys = Instant::now();
+        c.other_app_copies(text("newer"));
+        assert_eq!(clip.wait_read(keys, Duration::from_secs(5)), TargetRead::Lost);
+        clip.finish(After::Before);
+        std::thread::sleep(READ_SLACK);
+        assert_eq!(c.contents(), text("newer"));
+    }
+
+    #[test]
+    fn a_manager_that_takes_over_the_same_text_leaves_us_blind() {
+        let (c, clip) = with(text("before"));
+        clip.offer("hello").unwrap();
+        c.other_app_copies(text("hello"));
+        assert_eq!(clip.confirm(), Hold::Blind);
+    }
+
+    #[test]
+    fn parts_of_one_text_remember_what_was_there_before_the_first() {
+        let (c, clip) = with(text("before"));
+        for part in ["one ", "two ", "three"] {
+            clip.offer(part).unwrap();
+            assert_eq!(clip.confirm(), Hold::Ours);
+            let keys = Instant::now();
+            assert_eq!(c.paste(TEXT), part.as_bytes());
+            assert_eq!(clip.wait_read(keys, Duration::from_secs(5)), TargetRead::Seen { by: None });
+        }
+        clip.finish(After::Before);
+        // The next dictation starts before the restore.
+        clip.offer("next").unwrap();
+        assert_eq!(c.paste(TEXT), b"next");
+        clip.finish(After::Before);
+        comes_back(&c, &text("before"));
+    }
+
+    #[test]
+    fn a_password_that_was_there_stays_marked_as_one() {
+        let secret = selection(&[(TEXT, b"hunter2"), (SENSITIVE_MIME, SECRET)]);
+        let (c, clip) = with(secret.clone());
+        clip.offer("hello").unwrap();
+        c.paste(TEXT);
+        clip.finish(After::Before);
+        comes_back(&c, &secret);
+    }
+
+    #[test]
+    fn an_empty_clipboard_is_empty_again() {
+        let (c, clip) = with(Selection::new());
+        clip.offer("hello").unwrap();
+        c.paste(TEXT);
+        clip.finish(After::Before);
+        comes_back(&c, &Selection::new());
+    }
 }

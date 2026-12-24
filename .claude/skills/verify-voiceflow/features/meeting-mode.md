@@ -10,12 +10,14 @@ The user records a meeting from a mic and the system audio (loopback); VoiceFlow
 - `meet-transcribe` background transcription with `JobEvent` progress to `Done`.
 - `meet-speakers` loopback speech is labelled `Them`, mic speech `Me`.
 - `meet-export` export writes a file under `DATA/exports/`.
+- `meet-write-error` a full disk or a deleted folder stops the recording within a second; the row says `OutOfSpace` or `WriteFailed` and keeps what was recorded.
+- `meet-crash` a transcript the app was killed on starts again by itself once, and after a second kill says it failed.
 - `meet-list` `recordings_list` / `recording_get` / `recording_update` / `recording_delete`.
 
 ## How to get to it (user POV)
 
-- Dashboard → Meetings → Record → pick mic and system audio → Start / Pause / Stop. (Not reachable headless; same commands: `meeting_start`, `meeting_pause`, `meeting_resume`, `meeting_stop`.)
-- Meeting detail page → Transcribe, Export. (Same commands: `recording_transcribe`, `recording_export`.)
+- Meetings → Record a meeting → pick the two sources → Start recording / Pause / Stop and write it down. (Not reachable headless; same commands: `meeting_start`, `meeting_pause`, `meeting_resume`, `meeting_stop`.)
+- One meeting → Write it down, Export. (Same commands: `recording_transcribe`, `recording_export`.)
 
 ## Driving it with vf-agent
 
@@ -33,6 +35,9 @@ Preconditions:
 - **Transcribe.** Run `M=$(scripts/vf-agent mark); scripts/vf-agent call recording_transcribe '{"id":<id>,"model":null}'` then `scripts/vf-agent wait JobEvent --contains Transcribe --contains '"Done"' --since $M --timeout 180`.
 - **Me/Them.** Run `scripts/vf-agent call recording_get '{"id":<id>}' | tee $EV/recording.json`. `recording.transcript` is `"Done"`; the segments with `speaker` `Them` join to the JFK sentence (normalised similarity ≥ 0.9); no `Me` segment has words (the mic was silent).
 - **Export.** Run `scripts/vf-agent call recording_export '{"id":<id>,"format":"Txt"}'` (also `Md`, `Srt`, `Json`). The reply is a path under `$VF_AGENT_DATA/exports/`; the file contains the sentence. Copy it into `$EV`.
+- **Deleted folder.** Start again, `sleep 3`, `rm -rf $VF_AGENT_DATA/recordings`. Within a second a `MeetingEvent` says `WriteFailed`, and `recording_get` has a `duration_ms` that matches the file, which is back.
+- **Full disk.** See `step5.full_disk` in `scripts/agent-e2e.sh`: `prlimit --fsize=<bytes>:` on the app limits how large its files get. The app must be started from a shell with `trap '' XFSZ`, or the kernel kills it instead of failing the write.
+- **Killed while writing.** `recording_transcribe`, wait for `Running`, `kill -9` the `app=` pid in `e2e/pids`, `stop`, `start $VF_AGENT_DATA`. The job runs again. Do it twice in a row and `transcript` is `Failed`.
 - **Proof.** Run `scripts/vf-agent collect $EV`.
 
 ## Gotchas

@@ -332,6 +332,22 @@ export function recordingsFixture(): Recording_Serialize[] {
   ];
 }
 
+/** A meeting whose disk filled up on the way. */
+export function cutShortFixture(): Recording_Serialize {
+  return {
+    ...recordingsFixture()[0],
+    id: 4,
+    title: "Budget call",
+    audio_path: "/home/user/.local/share/voiceflow/recordings/4.wav",
+    duration_ms: 12 * MIN + 30_000,
+    state: "OutOfSpace",
+    summary: "Idle",
+    summary_text: null,
+    created_at: at(20),
+    updated_at: at(8),
+  };
+}
+
 export function segmentsFixture(): MeetingSegment[] {
   const lines: [MeetingSegment["speaker"], string][] = [
     ["Them", "Okay, let's start with the release train. Where are we on the Linux build?"],
@@ -344,7 +360,8 @@ export function segmentsFixture(): MeetingSegment[] {
   let t = 0;
   return lines.map(([speaker, text]) => {
     const start_ms = t;
-    t += 4000 + text.length * 60;
+    // Spread over the 31 minutes of the first recording.
+    t += (4000 + text.length * 60) * 38;
     return { start_ms, end_ms: t, speaker, text };
   });
 }

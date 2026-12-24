@@ -5,8 +5,11 @@
 import type { Delivery_Serialize as Delivery, DictationId, Outcome, PhaseEvent } from "@/lib/bindings";
 import { EMPTY } from "@/dashboard/takes";
 
-/** How the text got into the box: by the paste keys, or written there by the page because it was only copied or came late. */
-export type Written = { text: string; how: "pasted" | "copied" | "late" };
+/**
+ * How the text got into the box: by the paste keys, or written there by the page because all of it or the end of it was
+ * only copied, or because it came late. `why` is the app's reason for not pasting.
+ */
+export type Written = { text: string; how: "pasted" | "copied" | "part" | "late"; why?: string };
 
 type Now =
   | { is: "waiting" | "listening" | "writing" | "kept" }
@@ -49,7 +52,11 @@ const landed = (s: FirstTake, text: string) => same(text) !== "" && same(s.paste
 export const waitsForModel = (o: Outcome | null) => typeof o === "object" && o !== null && !!o.Failed?.error.endsWith("is not downloaded");
 
 /** Once a paste has landed, pasting is known to work, however a later one ends. */
-const write = (s: FirstTake, text: string, how: Written["how"]): FirstTake => ({ ...s, now: { is: "waiting" }, written: { text, how: s.written?.how === "pasted" ? "pasted" : how } });
+const write = (s: FirstTake, text: string, how: Written["how"], why?: string): FirstTake => ({
+  ...s,
+  now: { is: "waiting" },
+  written: s.written?.how === "pasted" ? { text, how: "pasted" } : { text, how, why },
+});
 const rest = (s: FirstTake): FirstTake => ({ ...s, now: { is: s.kept.length ? "kept" : "waiting" } });
 
 function phase(s: FirstTake, p: PhaseEvent): FirstTake {
@@ -87,6 +94,8 @@ export function step(s: FirstTake, e: Happened): FirstTake {
     case "delivered":
       if (s.running === 0 || !same(e.text)) return s;
       if (e.delivery.Copied) return write(s, e.text, "copied");
+      if (e.delivery.NotPasted) return write(s, e.text, e.delivery.NotPasted.rest ? "part" : "copied", e.delivery.NotPasted.reason);
+      // `Pasted` and `Sent` are what the app believes. The box knows.
       return landed(s, e.text) ? write(s, e.text, "pasted") : { ...s, now: { is: "landing", text: e.text } };
     case "ended":
       return ended(s, e.id, e.outcome);

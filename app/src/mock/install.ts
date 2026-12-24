@@ -3,13 +3,23 @@ import { mockCommands } from "@/lib/bindings";
 import { setPicker } from "@/lib/platform";
 import { desktopFixture, histories } from "@/mock/fixtures";
 import { createMockHandlers } from "@/mock/handlers";
+import type { MockOptions } from "@/mock/handlers";
 
 export function installMocks(): void {
   const params = new URLSearchParams(location.search);
   const history = histories[params.get("history") as keyof typeof histories]?.();
   const on = (name: string) => !params.has(name);
   // `?fresh` opens setup. `&nomodel&nomic&desktop=copy` are first runs with something missing, `&still` stops the clock.
-  const handlers = createMockHandlers({ live: on("still"), onboarded: on("fresh"), modelReady: on("nomodel"), history });
+  const meeting = params.get("meeting") as MockOptions["meeting"];
+  const handlers = createMockHandlers({
+    live: on("still"),
+    onboarded: on("fresh"),
+    modelReady: on("nomodel"),
+    empty: params.has("empty"),
+    words: params.has("asked") ? "asked" : undefined,
+    meeting,
+    history,
+  });
   const desktop = params.get("desktop") as Parameters<typeof desktopFixture>[0] | null;
   if (desktop) handlers.getCapabilities = () => desktopFixture(desktop);
   if (params.has("nomic")) handlers.listDevices = () => [];
