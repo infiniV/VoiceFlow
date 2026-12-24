@@ -2,7 +2,7 @@
 #![cfg(unix)]
 
 use std::os::unix::fs::PermissionsExt;
-use vf_platform::hypr_binds::{HoldBinds, query};
+use vf_platform::hypr_binds::{HoldBinds, KeyUp, query};
 
 #[test]
 fn query_reads_output_larger_than_a_pipe_buffer() {
@@ -29,7 +29,7 @@ fn query_reads_output_larger_than_a_pipe_buffer() {
         std::env::set_var("HYPRLAND_INSTANCE_SIGNATURE", "fake");
     }
     let started = std::time::Instant::now();
-    assert_eq!(query(), Some(HoldBinds { press: true, release: true }));
+    assert_eq!(query(), Some(HoldBinds { press: true, release: KeyUp::Always }));
     assert!(started.elapsed().as_millis() < 500, "query hit its timeout");
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -130,7 +130,7 @@ fn main() -> anyhow::Result<()> {
         let app = focused_app();
         println!("focused_app: {app:?} ({:.1} ms)", t.elapsed().as_secs_f64() * 1e3);
         if bench > 0 {
-            let output = Output::new(&caps).with_grace(Duration::ZERO);
+            let output = Output::new(&caps);
             println!("ladder: {:?}", output.ladder());
             let mut ms = Vec::new();
             for i in 0..bench {

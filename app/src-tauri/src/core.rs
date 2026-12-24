@@ -10,7 +10,7 @@ use tokio::sync::mpsc;
 use vf_core::{
     Capabilities, CaptureSource, CheckRow, CheckState, ComputePref, DeviceKind, Fix, Input, JobKind, JobState,
     MeetingSegment, ModelId, ModelSpec, ModelStatus, Paths, Provider, ProviderId, Recording, RecordingId,
-    RecordingState, Settings, Speaker, SpeechEngine,
+    RecordingState, Settings, Speaker, SpeechEngine, TalkKey,
 };
 use vf_meetings::{JobOutput, JobQueue, JobUpdate, Recorder};
 use vf_store::Store;
@@ -79,11 +79,7 @@ pub struct Core {
     pub mic_test: Mutex<bool>,
     pub hotkeys: tokio::sync::Mutex<Option<vf_input::HotkeyHandle>>,
     pub hotkey_error: Mutex<Option<String>>,
-    pub hold_down: Arc<AtomicBool>,
-    /// Set by the language hold key; the next session takes `stt.alt_language` and clears it.
-    pub lang_override: Arc<AtomicBool>,
-    /// Set by the command chord; the next session reads the selection and rewrites it (F9).
-    pub command_next: Arc<AtomicBool>,
+    pub hands: Arc<vf_input::Hands>,
     pub meeting: Mutex<Option<ActiveMeeting>>,
     pub jobs: JobQueue,
     /// `e2e`: the WAV the next session reads instead of the mic.
@@ -223,9 +219,9 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
     let stt = Arc::new(Supervisor::new(exe.clone()));
     let meet_stt = Arc::new(Supervisor::new(exe));
     let downloader = Arc::new(Downloader::new(paths.models.clone()));
-    let hold_down = Arc::new(AtomicBool::new(false));
-    let probe_flag = hold_down.clone();
-    let output = output_for(&caps).with_modifier_probe(Arc::new(move || probe_flag.load(Ordering::Relaxed)));
+    let hands = Arc::new(vf_input::Hands::default());
+    let on_keys = hands.clone();
+    let output = output_for(&caps).with_modifier_probe(Arc::new(move || on_keys.on_keys(Instant::now())));
 
     let (job_tx, job_rx) = mpsc::channel::<JobUpdate>(64);
     let jobs = JobQueue::new(meet_stt.clone() as Arc<dyn SpeechEngine>, None, job_tx);
@@ -246,9 +242,7 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
         mic_test: Mutex::new(false),
         hotkeys: tokio::sync::Mutex::new(None),
         hotkey_error: Mutex::new(None),
-        hold_down,
-        lang_override: Arc::new(AtomicBool::new(false)),
-        command_next: Arc::new(AtomicBool::new(false)),
+        hands,
         meeting: Mutex::new(None),
         jobs,
         pending_audio: Mutex::new(None),
@@ -272,6 +266,8 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
     }
     if headless() {
         log::info!("headless: no mic, hotkeys or .desktop file");
+        #[cfg(feature = "e2e")]
+        crate::e2e::keys::start(&core);
         return Ok(core);
     }
     {
@@ -290,7 +286,7 @@ fn output_for(caps: &Capabilities) -> vf_output::Output {
     if headless() {
         let sink = crate::e2e::E2eDir::current().sink();
         log::info!("headless: delivering to {}", sink.display());
-        return vf_output::Output::file_sink(&sink);
+        return vf_output::Output::file_sink(&sink, Some(Arc::new(crate::e2e::keys::any_down)));
     }
     vf_output::Output::new(caps)
 }
@@ -402,7 +398,7 @@ async fn start_hotkeys(core: Arc<Core>) {
     #[cfg(target_os = "linux")]
     ensure_desktop_file();
     let s = core.settings();
-    let (tx, mut rx) = mpsc::channel(32);
+    let (tx, rx) = mpsc::channel(32);
     match vf_input::start(&core.caps, &s.hotkeys.method, &s.hotkeys, tx).await {
         Ok(h) => {
             log::info!("hotkeys ready: {:?} {:?}", h.method(), h.triggers());
@@ -415,53 +411,44 @@ async fn start_hotkeys(core: Arc<Core>) {
         }
     }
     CapabilitiesEvent(core.report()).emit(&core.app).ok();
-    let mut command_held = false;
-    while let Some(ev) = rx.recv().await {
-        use vf_input::{Action, HotkeyEvent};
-        match ev {
-            HotkeyEvent::Pressed(Action::Hold) => {
-                core.hold_down.store(true, Ordering::Relaxed);
-                core.send(Input::HoldDown);
+    handle_keys(core, rx).await;
+}
+
+/// Acts on key edges until the backend goes away.
+pub async fn handle_keys(core: Arc<Core>, mut rx: mpsc::Receiver<vf_input::KeyEdge>) {
+    use vf_input::{Action, KeyEdge};
+    while let Some(edge) = rx.recv().await {
+        core.hands.edge(&edge, Instant::now());
+        match edge {
+            KeyEdge::Down(Action::PasteLast) => {
+                // Its own task: the paste waits for the key to come up, which is a later edge on this channel.
+                let core = core.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = crate::commands::paste_last_impl(&core).await {
+                        log::warn!("paste last: {}", e.message);
+                    }
+                });
             }
-            HotkeyEvent::Released(Action::Hold) => {
-                core.hold_down.store(false, Ordering::Relaxed);
-                core.send(Input::HoldUp);
-            }
-            HotkeyEvent::Pressed(Action::LanguageHold) => {
-                // Only a press that can start a session arms the override.
-                if !core.hold_down.swap(true, Ordering::Relaxed) {
-                    core.lang_override.store(true, Ordering::Relaxed);
-                }
-                core.send(Input::HoldDown);
-            }
-            HotkeyEvent::Released(Action::LanguageHold) => {
-                core.hold_down.store(false, Ordering::Relaxed);
-                core.send(Input::HoldUp);
-            }
-            HotkeyEvent::Pressed(Action::Toggle) => core.send(Input::TogglePress),
-            HotkeyEvent::Pressed(Action::PasteLast) => {
-                if let Err(e) = crate::commands::paste_last_impl(&core).await {
-                    log::warn!("paste last: {}", e.message);
+            KeyEdge::Down(Action::FixLast) => crate::windows::open_fix_last(&core.app),
+            edge => {
+                if let Some(input) = dictation_input(edge) {
+                    core.send(input);
                 }
             }
-            HotkeyEvent::Pressed(Action::FixLast) => crate::windows::open_fix_last(&core.app),
-            HotkeyEvent::Pressed(Action::Command) => {
-                if !core.hold_down.load(Ordering::Relaxed) {
-                    command_held = true;
-                    core.command_next.store(true, Ordering::Relaxed);
-                    core.hold_down.store(true, Ordering::Relaxed);
-                    core.send(Input::HoldDown);
-                }
-            }
-            HotkeyEvent::Released(Action::Command) if command_held => {
-                command_held = false;
-                // A press the reducer ignored (busy) must not turn the next dictation into a command.
-                core.command_next.store(false, Ordering::Relaxed);
-                core.hold_down.store(false, Ordering::Relaxed);
-                core.send(Input::HoldUp);
-            }
-            HotkeyEvent::Released(_) => {}
         }
+    }
+}
+
+/// The reducer input for a key edge, if it is about dictation.
+fn dictation_input(edge: vf_input::KeyEdge) -> Option<Input> {
+    use vf_input::{Action, KeyEdge};
+    match edge {
+        KeyEdge::Down(Action::Hold) => Some(Input::HoldDown { key: TalkKey::Main }),
+        KeyEdge::Down(Action::LanguageHold) => Some(Input::HoldDown { key: TalkKey::Language }),
+        KeyEdge::Down(Action::Command) => Some(Input::HoldDown { key: TalkKey::Command }),
+        KeyEdge::Down(Action::Toggle) => Some(Input::TogglePress),
+        KeyEdge::Up { action, held } if action.is_held() => Some(Input::HoldUp { held_ms: held.as_millis() as u64 }),
+        _ => None,
     }
 }
 
@@ -580,4 +567,120 @@ pub fn ensure_parent(p: &Path) -> anyhow::Result<()> {
         std::fs::create_dir_all(d)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[cfg(feature = "e2e")]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    use vf_core::{Delivery, Effect, Phase, Policy, SessionId, step};
+    use vf_input::{Action, Hands, HotkeyEvent, Watchdog};
+
+    const PRESS: HotkeyEvent = HotkeyEvent::Pressed(Action::Hold);
+    const RELEASE: HotkeyEvent = HotkeyEvent::Released(Action::Hold);
+    /// From the end of the take to its text: a GPU decode's usual tail.
+    const DECODE: Duration = Duration::from_millis(100);
+
+    struct Ran {
+        begins: usize,
+        ends: usize,
+        landed: String,
+        delivery: Option<Delivery>,
+        end_to_text: Duration,
+    }
+
+    /// Plays key events, at their millisecond, through the real watchdog, key tracker, reducer and output pipeline.
+    /// `heard` is what the desktop reports; `down` is when a finger is really on the keys. A paste sent while one is
+    /// down lands as an escape code.
+    async fn play(heard: &[(u64, HotkeyEvent)], down: &'static [(u64, u64)]) -> Ran {
+        let t0 = Instant::now();
+        let fingers = move || {
+            let now = t0.elapsed().as_millis() as u64;
+            down.iter().any(|(from, to)| (*from..*to).contains(&now))
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let sink = dir.path().join("out.txt");
+        let hands = Arc::new(Hands::default());
+        let on_keys = hands.clone();
+        let out = vf_output::Output::file_sink(&sink, Some(Arc::new(fingers)))
+            .with_modifier_probe(Arc::new(move || on_keys.on_keys(Instant::now())));
+        let (mut wd, mut phase, mut next) = (Watchdog::new(None), Phase::Idle, SessionId(1));
+        let mut ran = Ran { begins: 0, ends: 0, landed: String::new(), delivery: None, end_to_text: Duration::ZERO };
+        let mut paste = None;
+        for (at, ev) in heard {
+            tokio::time::sleep_until((t0 + Duration::from_millis(*at)).into()).await;
+            for edge in wd.event(*ev, t0.elapsed()) {
+                hands.edge(&edge, Instant::now());
+                let Some(input) = dictation_input(edge) else { continue };
+                let (p, effects) = step(&phase, input, &Policy::default(), next, *at);
+                if p.session() == Some(next) {
+                    next = next.next();
+                }
+                phase = p;
+                ran.begins += effects.iter().filter(|e| matches!(e, Effect::BeginCapture { .. })).count();
+                if effects.iter().any(|e| matches!(e, Effect::EndCapture { .. })) {
+                    ran.ends += 1;
+                    let (out, ended) = (out.clone(), Instant::now());
+                    paste = Some(tokio::spawn(async move {
+                        tokio::time::sleep(DECODE).await;
+                        let d = out.deliver("hello", None, &vf_core::Output::default()).await.unwrap();
+                        (d, ended.elapsed())
+                    }));
+                }
+            }
+        }
+        if let Some(p) = paste {
+            let (d, took) = p.await.unwrap();
+            ran.delivery = Some(d);
+            ran.end_to_text = took;
+        }
+        ran.landed = std::fs::read_to_string(&sink).unwrap_or_default();
+        ran
+    }
+
+    #[track_caller]
+    fn pasted_once(r: &Ran, within_ms: u64) {
+        assert_eq!((r.begins, r.ends, r.landed.as_str()), (1, 1, "hello"), "{:?}", r.delivery);
+        assert!(r.end_to_text < Duration::from_millis(within_ms), "text came {:?} after the take ended", r.end_to_text);
+    }
+
+    #[tokio::test]
+    async fn tap_to_start_tap_to_finish() {
+        let r = play(&[(0, PRESS), (120, RELEASE), (1000, PRESS), (1120, RELEASE)], &[(0, 130), (1000, 1130)]).await;
+        pasted_once(&r, 350);
+    }
+
+    #[tokio::test]
+    async fn hold_to_talk() {
+        let r = play(&[(0, PRESS), (900, RELEASE)], &[(0, 940)]).await;
+        pasted_once(&r, 250);
+    }
+
+    #[tokio::test]
+    async fn a_slow_second_press_pastes_after_it_ends() {
+        let r = play(&[(0, PRESS), (120, RELEASE), (1000, PRESS), (1400, RELEASE)], &[(0, 130), (1000, 1430)]).await;
+        pasted_once(&r, 650);
+    }
+
+    /// Hyprland's old binds: the press arrives and the release never does.
+    #[tokio::test]
+    async fn binds_that_lose_the_release_still_paste() {
+        let r = play(&[(0, PRESS), (1000, PRESS)], &[(0, 130), (1000, 1400)]).await;
+        pasted_once(&r, 700);
+    }
+
+    /// Hyprland's `bind` + `bindr` on `global` report every edge twice.
+    #[tokio::test]
+    async fn doubled_edges_are_one_take() {
+        let r = play(&[(0, PRESS), (1, PRESS), (900, RELEASE), (901, RELEASE)], &[(0, 920)]).await;
+        pasted_once(&r, 250);
+    }
+
+    #[tokio::test]
+    async fn a_key_that_never_comes_up_copies_and_never_types_an_escape_code() {
+        let r = play(&[(0, PRESS), (120, RELEASE), (1000, PRESS)], &[(0, 130), (1000, 60_000)]).await;
+        assert!(matches!(r.delivery, Some(Delivery::Copied { .. })), "{:?}", r.delivery);
+        assert_eq!(r.landed, "");
+    }
 }

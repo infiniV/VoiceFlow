@@ -103,6 +103,7 @@ export function createOverlay(root: HTMLElement, opts: { pasteHint?: string } = 
   }
 
   let state: OverlayState = "hidden";
+  let take = -1;
   let tone: Tone = "rec";
   let reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
   let target = 0;
@@ -239,6 +240,9 @@ export function createOverlay(root: HTMLElement, opts: { pasteHint?: string } = 
       }
       if (next) setTone(next);
       if (p.Recording) {
+        const same = state === "recording" && take === p.Recording.s;
+        take = p.Recording.s;
+        if (same) return; // a tap latched: the same take goes on
         partialText = "";
         target = 0;
         amp = 0;

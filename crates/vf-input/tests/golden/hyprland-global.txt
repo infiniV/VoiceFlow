@@ -1,13 +1,11 @@
 bind = SUPER, Control_L, global, io.github.infiniv.VoiceFlow:hold
 bind = CTRL, Super_L, global, io.github.infiniv.VoiceFlow:hold
-bindr = CTRL SUPER, Control_L, global, io.github.infiniv.VoiceFlow:hold
-bindr = CTRL SUPER, Super_L, global, io.github.infiniv.VoiceFlow:hold
 bind = SUPER, F9, global, io.github.infiniv.VoiceFlow:toggle
 bind = SHIFT SUPER, f, global, io.github.infiniv.VoiceFlow:fix-last
 
-hl.bind("SUPER + Control_L", hl.dsp.global("io.github.infiniv.VoiceFlow:hold"), { description = "VoiceFlow: start dictation (hold)" })
-hl.bind("CTRL + Super_L", hl.dsp.global("io.github.infiniv.VoiceFlow:hold"), { description = "VoiceFlow: start dictation (hold)" })
-hl.bind("CTRL + SUPER + Control_L", hl.dsp.global("io.github.infiniv.VoiceFlow:hold"), { release = true, description = "VoiceFlow: stop dictation (release)" })
-hl.bind("CTRL + SUPER + Super_L", hl.dsp.global("io.github.infiniv.VoiceFlow:hold"), { release = true, description = "VoiceFlow: stop dictation (release)" })
+hl.bind("SUPER + Control_L", hl.dsp.global("io.github.infiniv.VoiceFlow:hold"), { description = "VoiceFlow: dictate (tap or hold)" })
+hl.bind("CTRL + Super_L", hl.dsp.global("io.github.infiniv.VoiceFlow:hold"), { description = "VoiceFlow: dictate (tap or hold)" })
+hl.bind("Control_L", hl.dsp.global("io.github.infiniv.VoiceFlow:hold"), { release = true, ignore_mods = true, non_consuming = true, transparent = true, description = "VoiceFlow: dictation key up" })
+hl.bind("Super_L", hl.dsp.global("io.github.infiniv.VoiceFlow:hold"), { release = true, ignore_mods = true, non_consuming = true, transparent = true, description = "VoiceFlow: dictation key up" })
 hl.bind("SUPER + F9", hl.dsp.global("io.github.infiniv.VoiceFlow:toggle"), { description = "VoiceFlow: toggle dictation" })
 hl.bind("SHIFT + SUPER + f", hl.dsp.global("io.github.infiniv.VoiceFlow:fix-last"), { description = "VoiceFlow: fix last dictation" })

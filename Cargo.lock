@@ -6019,6 +6019,7 @@ dependencies = [
  "serde",
  "serde_json",
  "vf-core",
+ "vf-input",
  "wayland-client",
  "webkit2gtk-sys",
  "windows-sys 0.61.2",

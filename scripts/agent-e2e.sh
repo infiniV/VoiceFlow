@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Headless end-to-end loop for agents (no window, tray, focus change, keystroke, clipboard or sound): dictate the JFK
-# clip into the file sink, learn from a history edit, dictate again, record a file-backed meeting (mic = silence,
+# clip into the file sink, learn from a history edit, dictate again, drive the hotkey (tap, hold, slow press), record a file-backed meeting (mic = silence,
 # loopback = JFK) and transcribe it. Same predicates as scripts/e2e-linux.sh, which needs the operator's desktop.
 #
 # Env: VF_AGENT_SKIP_BUILD=1 reuse the binary; VF_AGENT_KEEP=1 keep the data dir; VF_AGENT_RESULTS results root
@@ -103,7 +103,7 @@ row=$(echo "$hist" | jq_py '
 it=[x for x in d.get("ok",{}).get("items",[]) if x.get("stt_model")=="'$MODEL_ID'"]
 x=it[0] if it else {}
 keys=["audio_ms","t_stt_ms","t_tail_ms","t_rules_ms","t_llm_ms","t_paste_ms"]
-ok=len(it)==1 and isinstance(x.get("t_tail_ms"),int) and (x.get("audio_ms") or 0)>0 and (x.get("t_paste_ms") or 0)>0 and x.get("delivery")=={"Pasted":{"method":"FileSink"}}
+ok=len(it)==1 and isinstance(x.get("t_tail_ms"),int) and isinstance(x.get("t_paste_ms"),int) and (x.get("audio_ms") or 0)>0 and x.get("delivery")=={"Pasted":{"method":"FileSink"}}
 print("OK" if ok else "BAD", len(it), " ".join(f"{k}={x.get(k)}" for k in keys), "release_to_paste_ms=%s" % ((x.get("t_tail_ms") or 0)+(x.get("t_rules_ms") or 0)+(x.get("t_paste_ms") or 0)), "delivery=%s" % json.dumps(x.get("delivery")))')
 [ "${row%% *}" = OK ] && pred PASS step2.dictation_row "${row#* }" || pred FAIL step2.dictation_row "${row#* }"
 
@@ -117,6 +117,41 @@ echo "$learned" | grep -q 'Amerikans' &&
 text2=$(dictate second)
 printf '%s' "$text2" >"$RES/delivered2.txt"
 printf '%s' "$text2" | grep -q "Amerikans" && pred PASS step3.second_delivery_learned "\"$text2\"" || pred FAIL step3.second_delivery_learned "got \"$text2\""
+
+# The hotkey path: `hotkey` moves a fake key through the real watchdog, tracker, reducer and paste wait. The sink writes
+# an escape code if the paste is sent while a key is down.
+CLIP=$VF_AGENT_DATA/clip.wav
+python3 -I -c "
+import sys,wave; r=wave.open(sys.argv[1]); w=wave.open(sys.argv[2],'wb'); w.setparams(r.getparams())
+w.writeframes(r.readframes(int(r.getframerate()*3.3))); w.close()" "$JFK" "$CLIP"
+key() { "$A" call hotkey "{\"action\":\"hold\",\"down\":$1${2:+,$2}}" >/dev/null; }
+hotkey_take() { # hotkey_take <name> <first press s, or hold> <last press s> [first release heard] [last heard] [want]
+  local before m got ms copied want=${6:-pasted}
+  before=$(stat -c %s "$SINK" 2>/dev/null || echo 0)
+  m=$("$A" mark)
+  key true "\"audio\":\"$CLIP\""
+  [ "$2" = hold ] || { sleep "$2"; key false "\"heard\":${4:-true}"; }
+  "$A" wait AudioFileEnd --contains Dictation --since "$m" --timeout 20 >/dev/null || { pred FAIL "$1" "clip never ended"; return; }
+  if [ "$2" = hold ]; then key false; else key true; sleep "$3"; key false "\"heard\":${5:-true}"; fi
+  "$A" wait PhaseEvent --contains '"Idle"' --since "$m" --timeout 30 >/dev/null || { pred FAIL "$1" "never idle"; return; }
+  got=$(tail -c +$((before + 1)) "$SINK" | tr '\033' '^')
+  ms=$(call history_list '{"query":{"search":null,"offset":0,"limit":0}}' | jq_py 'x=max(d["ok"]["items"],key=lambda x:x["id"]); print("t_tail_ms=%s t_paste_ms=%s delivery=%s" % (x["t_tail_ms"],x["t_paste_ms"],json.dumps(x["delivery"])))')
+  [[ $ms == *Copied* ]] && copied=copied || copied=pasted
+  [ "$copied" = "$want" ] || { pred FAIL "$1" "want $want, got \"$got\" $ms"; return; }
+  [ "$want" = copied ] && { [ -z "$got" ] && pred PASS "$1" "$ms" || pred FAIL "$1" "copied and pasted: \"$got\""; return; }
+  case $got in
+    *^*) pred FAIL "$1" "pasted while the key was down: \"$got\"" ;;
+    *"fellow Ameri"[ck]ans*) pred PASS "$1" "\"$got\" $ms" ;;
+    *) pred FAIL "$1" "got \"$got\" $ms" ;;
+  esac
+}
+hotkey_take hotkey.tap_tap 0.1 0.1
+hotkey_take hotkey.hold hold 0
+hotkey_take hotkey.slow_second_press 0.1 0.4
+# A desktop that has reported releases and then misses one: the key may still be down, so the text is only copied.
+hotkey_take hotkey.one_release_lost 0.1 0.4 true false copied
+# Binds that never report a release: known after the first missing one, so the paste stops waiting for it.
+hotkey_take hotkey.no_releases 0.1 0.4 false false
 
 SILENCE=$VF_AGENT_DATA/silence.wav
 python3 -I -c "

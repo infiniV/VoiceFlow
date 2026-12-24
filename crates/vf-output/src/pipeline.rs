@@ -3,10 +3,11 @@ use std::time::{Duration, Instant};
 
 use vf_core::{AppId, Delivery, InjectMethod, OutputMode, PasteChord, Result};
 
-/// Returns true while any hotkey modifier is still physically held.
+/// Returns true while a hand may still be on the hotkey.
 pub type ModifierProbe = Arc<dyn Fn() -> bool + Send + Sync>;
 
-const MODIFIER_WAIT_CAP: Duration = Duration::from_secs(2);
+/// Past this the paste is given up: the text stays on the clipboard rather than mixing with held keys.
+const HANDS_WAIT_CAP: Duration = Duration::from_secs(2);
 
 pub trait ClipboardSink: Send + Sync {
     /// Puts `text` on CLIPBOARD and PRIMARY, marked sensitive. With `restore`, remembers what was there before.
@@ -39,7 +40,6 @@ pub(crate) struct Pipeline {
     pub injectors: Vec<Arc<dyn Injector>>,
     pub typer: Option<Arc<dyn Typer>>,
     pub probe: Option<ModifierProbe>,
-    pub grace: Duration,
     pub platform_block: fn() -> Option<String>,
 }
 
@@ -54,10 +54,12 @@ impl Pipeline {
             self.clipboard.copy(&text)?;
             return Ok(Delivery::Copied { reason });
         }
-        let mut waited = false;
+        // Before the clipboard is touched: whatever the user copies while we wait must not be pasted, or lost.
+        if !self.hands_off() {
+            self.clipboard.copy(&text)?;
+            return Ok(Delivery::Copied { reason: "the hotkey was still held down".into() });
+        }
         if settings.mode == OutputMode::Type {
-            self.wait_modifiers();
-            waited = true;
             let typed = match &self.typer {
                 Some(typer) => typer.type_text(&text),
                 None => Err(anyhow::anyhow!("no typing method on this platform")),
@@ -69,9 +71,6 @@ impl Pipeline {
         }
         let chord = crate::resolve_chord(settings, app);
         self.clipboard.set_transient(&text, settings.restore_clipboard)?;
-        if !waited {
-            self.wait_modifiers();
-        }
         let mut errors = Vec::new();
         let chord_at = Instant::now();
         for injector in &self.injectors {
@@ -91,16 +90,17 @@ impl Pipeline {
         Ok(Delivery::Copied { reason })
     }
 
-    fn wait_modifiers(&self) {
-        if let Some(probe) = &self.probe {
-            let start = Instant::now();
-            while probe() && start.elapsed() < MODIFIER_WAIT_CAP {
-                std::thread::sleep(Duration::from_millis(5));
+    /// Waits until no hand is on the hotkey; false when that never happened.
+    fn hands_off(&self) -> bool {
+        let Some(on_keys) = &self.probe else { return true };
+        let start = Instant::now();
+        while on_keys() {
+            if start.elapsed() >= HANDS_WAIT_CAP {
+                return false;
             }
+            std::thread::sleep(Duration::from_millis(5));
         }
-        if !self.grace.is_zero() {
-            std::thread::sleep(self.grace);
-        }
+        true
     }
 }
 
@@ -173,14 +173,7 @@ mod tests {
     }
 
     fn pipeline(clip: Arc<FakeClip>, injectors: Vec<Arc<dyn Injector>>) -> Pipeline {
-        Pipeline {
-            clipboard: clip,
-            injectors,
-            typer: None,
-            probe: None,
-            grace: Duration::ZERO,
-            platform_block: || None,
-        }
+        Pipeline { clipboard: clip, injectors, typer: None, probe: None, platform_block: || None }
     }
 
     fn log(clip: &FakeClip) -> Vec<String> {
@@ -277,20 +270,29 @@ mod tests {
     }
 
     #[test]
-    fn waits_for_modifiers_before_pasting() {
+    fn waits_for_the_hand_before_touching_the_clipboard() {
         let clip = Arc::new(FakeClip::default());
-        let held = Arc::new(AtomicBool::new(true));
-        let h = held.clone();
-        let mut p = pipeline(clip, vec![FakeInjector::new(InjectMethod::VirtualKeyboard, true)]);
-        p.probe = Some(Arc::new(move || h.load(Ordering::SeqCst)));
-        let releaser = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(60));
-            held.store(false, Ordering::SeqCst);
-        });
-        let start = Instant::now();
+        let (c, start) = (clip.clone(), Instant::now());
+        let mut p = pipeline(clip.clone(), vec![FakeInjector::new(InjectMethod::VirtualKeyboard, true)]);
+        p.probe = Some(Arc::new(move || {
+            assert!(log(&c).is_empty(), "clipboard set while a key was down");
+            start.elapsed() < Duration::from_millis(60)
+        }));
         p.deliver("x", None, &vf_core::Output::default()).unwrap();
-        assert!(start.elapsed() >= Duration::from_millis(55));
-        releaser.join().unwrap();
+        assert!(start.elapsed() >= Duration::from_millis(60));
+        assert_eq!(log(&clip), vec!["set:x:true", "arm"]);
+    }
+
+    #[test]
+    fn a_key_that_never_comes_up_leaves_the_text_copied() {
+        let clip = Arc::new(FakeClip::default());
+        let inj = FakeInjector::new(InjectMethod::VirtualKeyboard, true);
+        let mut p = pipeline(clip.clone(), vec![inj.clone()]);
+        p.probe = Some(Arc::new(|| true));
+        let d = p.deliver("x", None, &vf_core::Output::default()).unwrap();
+        assert!(matches!(d, Delivery::Copied { .. }), "{d:?}");
+        assert!(inj.sent.lock().unwrap().is_empty());
+        assert_eq!(log(&clip), vec!["copy:x"]);
     }
 
     struct FakeTyper {

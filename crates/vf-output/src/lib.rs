@@ -21,11 +21,10 @@ use vf_core::{AppId, Capabilities, Delivery, PasteChord, Result};
 pub use linux::typing::{Chunk as TypingChunk, plan as typing_plan};
 pub use pipeline::{ClipboardSink, Injector, ModifierProbe, Typer};
 
-/// Grace after the hotkey's modifiers are released, before the chord is sent.
-pub const MODIFIER_GRACE: Duration = Duration::from_millis(150);
 /// Longest wait for the target to read the pasted text before the previous clipboard comes back.
 pub const RESTORE_CAP: Duration = Duration::from_millis(1500);
 
+#[derive(Clone)]
 pub struct Output {
     inner: Arc<pipeline::Pipeline>,
 }
@@ -39,7 +38,6 @@ impl Output {
                 injectors,
                 typer: platform_typer(caps),
                 probe: None,
-                grace: MODIFIER_GRACE,
                 platform_block: platform_block(),
             }),
         }
@@ -47,33 +45,26 @@ impl Output {
 
     /// `file-sink` only: delivers into `path` (appended) instead of the desktop. The clipboard is in-process, the
     /// paste chord appends the clipboard text, `OutputMode::Type` appends directly; both report
-    /// `InjectMethod::FileSink`.
+    /// `InjectMethod::FileSink`. A paste while `keys_down` is true writes an escape code, as a terminal would.
     #[cfg(feature = "file-sink")]
-    pub fn file_sink(path: &std::path::Path) -> Output {
+    pub fn file_sink(path: &std::path::Path, keys_down: Option<ModifierProbe>) -> Output {
         let clip = Arc::new(sink::MemClipboard::default());
-        let injector = sink::FileInjector { clip: clip.clone(), path: path.to_path_buf() };
+        let injector = sink::FileInjector { clip: clip.clone(), path: path.to_path_buf(), keys_down };
         Output {
             inner: Arc::new(pipeline::Pipeline {
                 clipboard: clip,
                 injectors: vec![Arc::new(injector)],
                 typer: Some(Arc::new(sink::FileTyper { path: path.to_path_buf() })),
                 probe: None,
-                grace: MODIFIER_GRACE,
                 platform_block: || None,
             }),
         }
     }
 
-    /// Reports whether any hotkey modifier is still held; `deliver` waits for it to clear before the grace.
+    /// Reports whether a hand may still be on the hotkey; `deliver` waits for it to let go.
     pub fn with_modifier_probe(self, probe: ModifierProbe) -> Output {
         let mut p = Arc::try_unwrap(self.inner).unwrap_or_else(|a| a.as_ref().clone());
         p.probe = Some(probe);
-        Output { inner: Arc::new(p) }
-    }
-
-    pub fn with_grace(self, grace: Duration) -> Output {
-        let mut p = Arc::try_unwrap(self.inner).unwrap_or_else(|a| a.as_ref().clone());
-        p.grace = grace;
         Output { inner: Arc::new(p) }
     }
 
@@ -82,7 +73,7 @@ impl Output {
         self.inner.injectors.iter().map(|i| i.method()).collect()
     }
 
-    /// Sets CLIPBOARD and PRIMARY, waits for modifiers to be released, sends the paste chord through the first
+    /// Waits for the hand to leave the hotkey, sets CLIPBOARD and PRIMARY, sends the paste chord through the first
     /// working injector, then restores the previous clipboard. In `OutputMode::Type` it types the text instead and
     /// pastes only if no typing method works. Never sends Enter (R17).
     pub async fn deliver(&self, text: &str, app: Option<&AppId>, settings: &vf_core::Output) -> Result<Delivery> {

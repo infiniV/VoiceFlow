@@ -81,3 +81,15 @@ Merge notes: every conflict was additive (Settings fields, `Action` variants, co
 | Hyprland bind snippet ran `voiceflow` from PATH | 8946a77 | VERIFIED (golden) | Now uses the portal shortcut `io.github.infiniv.VoiceFlow:hold`, press + release. |
 
 Operator-reported, open at 19:40 (each must land with a check: test, lint, golden or a verify-voiceflow known-failure entry): the pill doesn't show on the first press after ~30 s idle (overlay destroyed and rebuilt); start/stop cues indistinct; onboarding skipped with no model ready; "1 words"; v1 import keeps punctuation-only rows; the onboarding hotkey test passes on any in-window keypress and never shows the bind; hotkey row stays "degraded" after the bind exists; snippet box wraps mid-command; duplicate transcribe job with auto-transcribe on; no visible "running on GPU/CPU"; a modifier-only hold acts as a toggle on Hyprland.
+
+## 2.0 build on `v2-next` (BUILD.md)
+
+| Unit | Commit | Verdict | Evidence |
+|---|---|---|---|
+| U1 dictation fix | merge: v2n-u1-dictation | VERIFIED headless; Hyprland, GPU and real paste NOT VERIFIED (`LAPTOP-CHECKS.md`) | `scripts/check.sh` exit 0. `scripts/agent-e2e.sh` PASS with five new `hotkey.*` steps through the real watchdog, reducer and paste wait: tap-tap `t_paste_ms` 263, hold 152, 400 ms second press 567 (it waits for the finger), one lost release: copied after 2,002 with nothing typed, binds with no releases at all: 598. No escape code in any. Before: 2.15 s on every paste with the operator's binds (`redo/evidence/dictation-loop`). |
+
+Notes on U1:
+- After the first key of a chord comes up, the paste still waits 150 ms for the other one. One release event cannot say whether both are up.
+- A key press the app only hears as `voiceflow ptt stop` gets the same 150 ms.
+- Binds from before this unit keep working. After the first missing release the app stops waiting for one and pastes 600 ms after the press. System check asks for the new binds.
+- `scripts/check-hypr-binds.sh --judge` fails the operator's old binds and passes both Ctrl-first orders of the safe ones on the saved transcripts. Super-first needs the second press line, which the generated snippet has; the live run is a laptop check.

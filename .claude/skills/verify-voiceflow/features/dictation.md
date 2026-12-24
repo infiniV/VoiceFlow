@@ -27,7 +27,8 @@ Preconditions:
 - **Speak.** Let the clip play to its end. Run `scripts/vf-agent wait AudioFileEnd --contains Dictation --since $M --timeout 30`. Before it returns, `PartialEvent` lines grow to the full sentence (`grep PartialEvent $VF_AGENT_DATA/e2e/events.jsonl`).
 - **Release.** Run `scripts/vf-agent ptt stop` then `scripts/vf-agent wait PhaseEvent --contains '"Idle"' --since $M --timeout 60`. Between them the log shows `Transcribing`, `Delivering`, `DeliveredEvent` with `{"Pasted":{"method":"FileSink"}}`.
 - **Delivered text.** Run `cat $VF_AGENT_DATA/e2e/delivered.txt | tee $EV/delivered.txt`. Normalised, it equals the expected JFK sentence, exactly once.
-- **History row.** Run `scripts/vf-agent call history_list '{"query":{"search":null,"offset":0,"limit":0}}' | tee $EV/history.json`. `total` is 1; the item has `stt_model` `cohere-2-nano-q4`, `audio_ms` 11000, integer `t_tail_ms` (0 is valid), `t_paste_ms` ≈ 150, `delivery` `{"Pasted":{"method":"FileSink"}}`, `raw` = `pasted`.
+- **History row.** Run `scripts/vf-agent call history_list '{"query":{"search":null,"offset":0,"limit":0}}' | tee $EV/history.json`. `total` is 1; the item has `stt_model` `cohere-2-nano-q4`, `audio_ms` 11000, integer `t_tail_ms` (0 is valid), integer `t_paste_ms`, `delivery` `{"Pasted":{"method":"FileSink"}}`, `raw` = `pasted`.
+- **Hotkey.** `call hotkey '{"action":"hold","down":true,"audio":"<wav>"}'` presses the dictation key and `"down":false` lets go. Under 500 ms latches the take, longer is hold-to-talk, and a second press ends either. `"heard":false` moves the key without telling the app, like a compositor that drops a release. The sink must hold the text with no escape code (`grep -c $'\x1b' delivered.txt` prints 0).
 - **Cancel.** Start another hold and cancel it. Run `M=$(scripts/vf-agent mark); scripts/vf-agent ptt start --audio-file /data/voiceflow-v2/spikes/models/jfk.wav; scripts/vf-agent wait PhaseEvent --contains Recording --since $M; scripts/vf-agent ptt cancel; scripts/vf-agent wait PhaseEvent --contains '"Idle"' --since $M`. `delivered.txt` is unchanged and `history_list` still has `total` 1.
 - **Proof.** Run `scripts/vf-agent collect $EV`. The directory holds the events, the sink, the history JSON and `app.log` with `dictation 1 saved: audio_ms=… t_paste_ms=…`.
 
@@ -35,7 +36,7 @@ Preconditions:
 
 - Take the mark before `ptt start`; `wait` without `--since` matches the previous session's `Idle`.
 - `ptt stop` before `AudioFileEnd` truncates the audio: the transcript is a prefix, not a failure of STT.
-- `t_paste_ms` includes the 150 ms modifier grace (`vf_output::MODIFIER_GRACE`) by design.
+- `ptt stop` and `ptt toggle` come from a key the app cannot see, so the paste waits until 150 ms after the command; `t_paste_ms` is what was left of that when the text was ready.
 - Default settings set `output.append_space`/`prepend_space` off; if a recipe turns them on, the sink gets the extra spaces too.
-- A hotkey hold, the overlay and real paste injectors are not reachable headless. Report them NOT VERIFIED; `scripts/e2e-linux.sh` is the desktop-only path and needs the operator's explicit go.
+- The global hotkey backends, the overlay and real paste injectors are not reachable headless. Report them NOT VERIFIED; `scripts/e2e-linux.sh` is the desktop-only path and needs the operator's explicit go.
 - `ptt start --audio-file` exists only in `e2e` builds; a release binary rejects it with exit 2.

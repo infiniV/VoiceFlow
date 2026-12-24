@@ -11,6 +11,7 @@ layer-shell = []
 
 [dependencies]
 vf-core.workspace = true
+vf-input = { path = "../vf-input" }
 anyhow.workspace = true
 log.workspace = true
 serde.workspace = true

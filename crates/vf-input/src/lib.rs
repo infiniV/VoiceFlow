@@ -1,3 +1,4 @@
+mod hands;
 mod keys;
 mod matcher;
 #[cfg(target_os = "linux")]
@@ -15,6 +16,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use vf_core::{Capabilities, Chord, Compositor, HotkeyMethod, Hotkeys, MethodPref, Result, Session};
 
+pub use hands::Hands;
 pub use snippet::{BindTarget, HyprSyntax, compositor_snippet, hyprland_snippet};
 pub use watchdog::{STUCK_AFTER, Watchdog};
 
@@ -48,15 +50,32 @@ impl Action {
         }
     }
 
+    /// True for keys that are held or tapped to talk; their release matters.
+    pub fn is_held(self) -> bool {
+        matches!(self, Action::Hold | Action::LanguageHold | Action::Command)
+    }
+
     pub fn from_id(id: &str) -> Option<Action> {
         Action::ALL.into_iter().find(|a| a.id() == id)
     }
 }
 
+/// What a backend reports, as it reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HotkeyEvent {
     Pressed(Action),
     Released(Action),
+}
+
+/// What the app acts on: a [`HotkeyEvent`] stream cleaned by the [`Watchdog`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyEdge {
+    Down(Action),
+    /// `held` is how long the key was really down, even when the release is reported late.
+    Up {
+        action: Action,
+        held: Duration,
+    },
 }
 
 pub(crate) fn bindings_of(b: &Hotkeys) -> impl Iterator<Item = (Action, &Chord)> {
@@ -141,7 +160,7 @@ pub async fn start(
     caps: &Capabilities,
     pref: &MethodPref<HotkeyMethod>,
     bindings: &Hotkeys,
-    tx: mpsc::Sender<HotkeyEvent>,
+    tx: mpsc::Sender<KeyEdge>,
 ) -> Result<HotkeyHandle> {
     let order = match pref {
         MethodPref::Force(m) => vec![*m],
@@ -234,7 +253,8 @@ fn start_handy(bindings: &Hotkeys, events: mpsc::UnboundedSender<HotkeyEvent>) -
     Ok(Control::Raw(raw))
 }
 
-async fn pump(mut rx: mpsc::UnboundedReceiver<HotkeyEvent>, tx: mpsc::Sender<HotkeyEvent>, mut wd: Watchdog) {
+/// Feeds a backend's events through the watchdog until either side closes.
+pub async fn pump(mut rx: mpsc::UnboundedReceiver<HotkeyEvent>, tx: mpsc::Sender<KeyEdge>, mut wd: Watchdog) {
     let origin = Instant::now();
     loop {
         let out = tokio::select! {

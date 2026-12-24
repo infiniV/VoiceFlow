@@ -3,9 +3,8 @@
 //! The selection never reaches history: `raw` holds the instruction and `pasted` the result.
 
 use crate::core::{Core, lock};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
-use vf_core::{AppId, DictationRecord, Input, Policy, RulePhase, SessionId};
+use vf_core::{AppId, DictationRecord, Input, Policy, RulePhase, SessionId, TalkKey};
 
 /// Shown on the overlay when the command chord is used without a cleanup provider.
 pub const NEEDS_PROVIDER: &str = "Command mode needs an AI provider";
@@ -15,18 +14,14 @@ pub struct Ctx {
     pub selection: Option<String>,
 }
 
-/// Called when a session begins: if the command chord started it, reads the selection now, before the
-/// overlay or the paste can change focus or PRIMARY.
-pub fn capture(core: &Core) -> Option<Ctx> {
-    // Headless never reads the desktop selection (it would be the operator's).
-    capture_with(&core.command_next, || if crate::core::headless() { None } else { vf_output::read_selection() })
-}
-
-fn capture_with(flag: &AtomicBool, read: impl FnOnce() -> Option<String>) -> Option<Ctx> {
-    if !flag.swap(false, Ordering::Relaxed) {
+/// Called when a take begins: the command key reads the selection now, before the overlay or the paste can change
+/// focus or PRIMARY.
+pub fn capture(key: TalkKey) -> Option<Ctx> {
+    if key != TalkKey::Command {
         return None;
     }
-    let selection = read();
+    // Headless never reads the desktop selection (it would be the operator's).
+    let selection = if crate::core::headless() { None } else { vf_output::read_selection() };
     log::info!("command session; selection {}", selection.as_ref().map_or(0, |s| s.chars().count()));
     Some(Ctx { selection })
 }
@@ -113,23 +108,6 @@ async fn edit(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
-
-    #[test]
-    fn capture_is_one_shot() {
-        let flag = AtomicBool::new(true);
-        let reads = Cell::new(0);
-        let read = || {
-            reads.set(reads.get() + 1);
-            Some("selected text".to_string())
-        };
-        assert_eq!(capture_with(&flag, read), Some(Ctx { selection: Some("selected text".into()) }));
-        assert!(!flag.load(Ordering::Relaxed));
-        assert_eq!(capture_with(&flag, read), None);
-        assert_eq!(reads.get(), 1, "the selection is read only for command sessions");
-        flag.store(true, Ordering::Relaxed);
-        assert_eq!(capture_with(&flag, || None), Some(Ctx { selection: None }));
-    }
 
     #[test]
     fn policy_forces_cleanup_for_command_sessions() {

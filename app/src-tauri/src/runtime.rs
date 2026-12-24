@@ -12,7 +12,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use vf_core::{
     AppId, CaptureSource, Cue, Delivery, DictationRecord, Effect, Input, ModelId, PcmChunk, Phase, Policy, RulePhase,
-    SAMPLE_RATE, SessionId, SpeechEngine, SttOptions, step,
+    SAMPLE_RATE, SessionId, SpeechEngine, SttOptions, TalkKey, step,
 };
 
 enum Capture {
@@ -84,10 +84,6 @@ fn empty_draft(model: ModelId, app: Option<AppId>) -> DictationRecord {
 
 impl Actor {
     fn handle(&mut self, input: Input) {
-        if matches!(input, Input::HoldUp) {
-            // A language press the reducer ignored (not Idle) must not arm the next session.
-            self.core.lang_override.store(false, Ordering::Relaxed);
-        }
         let app = self.session.as_ref().and_then(|s| s.app.clone());
         let mut pol = policy(&self.core, app.as_ref());
         let command = self.session.as_ref().is_some_and(|s| s.command.is_some());
@@ -108,10 +104,9 @@ impl Actor {
     fn run(&mut self, effect: Effect) {
         let core = self.core.clone();
         match effect {
-            Effect::BeginCapture { s } => self.begin(s),
+            Effect::BeginCapture { s, key } => self.begin(s, key),
             Effect::EndCapture { s } => self.end(s),
             Effect::AbortCapture { s } => {
-                core.lang_override.store(false, Ordering::Relaxed);
                 if let Some(sess) = self.session.take() {
                     stop_capture(&core, &sess.capture);
                     if let Some(p) = sess.pump {
@@ -222,12 +217,12 @@ impl Actor {
         }
     }
 
-    fn begin(&mut self, s: SessionId) {
+    fn begin(&mut self, s: SessionId, key: TalkKey) {
         let core = self.core.clone();
         let settings = core.settings();
         crate::media::on_begin(&core);
         let app = crate::core::focused_app();
-        let command = crate::command::capture(&core);
+        let command = crate::command::capture(key);
         let vocabulary = match core.model(&settings.stt.model) {
             Some(spec) if spec.vocabulary => {
                 vf_text::vocab::select(&core.store.dictionary().unwrap_or_default(), app.as_ref(), 50)
@@ -235,7 +230,11 @@ impl Actor {
             _ => Vec::new(),
         };
         let opts = SttOptions {
-            language: session_language(&core.lang_override, &settings.stt),
+            language: if key == TalkKey::Language {
+                settings.stt.alt_language.clone()
+            } else {
+                settings.stt.language.clone()
+            },
             vocabulary: vocabulary.clone(),
             word_timestamps: false,
         };
@@ -328,11 +327,6 @@ impl Actor {
             core.send(input);
         });
     }
-}
-
-/// The language for a new session: `alt_language` once after the language key armed `flag`.
-fn session_language(flag: &AtomicBool, stt: &vf_core::Stt) -> vf_core::Language {
-    if flag.swap(false, Ordering::Relaxed) { stt.alt_language.clone() } else { stt.language.clone() }
 }
 
 fn stop_capture(core: &Core, capture: &Capture) {
@@ -469,15 +463,6 @@ fn play_cue(cue: Cue) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vf_core::{Language, Stt};
-
-    #[test]
-    fn language_override_is_one_shot() {
-        let stt = Stt { alt_language: Language::Code("de".into()), ..Stt::default() };
-        let flag = AtomicBool::new(true);
-        assert_eq!(session_language(&flag, &stt), Language::Code("de".into()));
-        assert_eq!(session_language(&flag, &stt), Language::Auto);
-    }
 
     #[test]
     fn cues_are_short_quiet_mono_and_unclipped() {
