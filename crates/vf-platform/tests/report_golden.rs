@@ -1,0 +1,129 @@
+//! `report` golden output for faked sessions. `UPDATE_GOLDEN=1 cargo test -p vf-platform` rewrites the files.
+
+use std::path::PathBuf;
+use vf_core::{
+    Capabilities, CheckState, ClipboardMethod, Compositor, HotkeyMethod, InjectMethod, Os, OverlayMethod, Session,
+    Settings,
+};
+use vf_platform::report;
+
+fn wayland(compositor: Compositor) -> Session {
+    Session::Wayland { compositor }
+}
+
+fn caps(
+    session: Session,
+    hotkey: &[HotkeyMethod],
+    inject: &[InjectMethod],
+    clipboard: &[ClipboardMethod],
+) -> Capabilities {
+    Capabilities {
+        os: Os::Linux,
+        session,
+        flatpak: false,
+        hotkey: hotkey.to_vec(),
+        inject: inject.to_vec(),
+        clipboard: clipboard.to_vec(),
+        overlay: OverlayMethod::LayerShell,
+        tray: true,
+        loopback: true,
+    }
+}
+
+fn gnome() -> Capabilities {
+    let mut c = caps(
+        wayland(Compositor::Gnome),
+        &[HotkeyMethod::Portal, HotkeyMethod::CompositorBind],
+        &[InjectMethod::RemoteDesktop],
+        &[ClipboardMethod::Portal, ClipboardMethod::X11],
+    );
+    c.overlay = OverlayMethod::None;
+    c.tray = false;
+    c
+}
+
+fn kde() -> Capabilities {
+    caps(
+        wayland(Compositor::Kde),
+        &[HotkeyMethod::Portal, HotkeyMethod::CompositorBind],
+        &[InjectMethod::RemoteDesktop, InjectMethod::Uinput],
+        &[ClipboardMethod::DataControl, ClipboardMethod::Portal, ClipboardMethod::X11],
+    )
+}
+
+fn hyprland() -> Capabilities {
+    caps(
+        wayland(Compositor::Hyprland),
+        &[HotkeyMethod::Portal, HotkeyMethod::CompositorBind],
+        &[InjectMethod::VirtualKeyboard, InjectMethod::Uinput],
+        &[ClipboardMethod::DataControl, ClipboardMethod::X11],
+    )
+}
+
+fn sway() -> Capabilities {
+    let mut c = caps(wayland(Compositor::Sway), &[HotkeyMethod::CompositorBind], &[], &[ClipboardMethod::DataControl]);
+    c.loopback = false;
+    c
+}
+
+fn x11() -> Capabilities {
+    let mut c = caps(
+        Session::X11 { wm: Some("i3".into()) },
+        &[HotkeyMethod::X11, HotkeyMethod::CompositorBind],
+        &[InjectMethod::XTest],
+        &[ClipboardMethod::X11],
+    );
+    c.overlay = OverlayMethod::X11OverrideRedirect;
+    c.tray = false;
+    c
+}
+
+fn check(name: &str, caps: Capabilities) {
+    let report = report(&caps, &Settings::default());
+    for row in &report.rows {
+        if row.state == CheckState::Missing {
+            assert!(row.fix.is_some(), "{name}: missing row {} has no fix", row.capability);
+        }
+    }
+    let actual = serde_json::to_string_pretty(&report).unwrap() + "\n";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden").join(format!("{name}.json"));
+    if std::env::var_os("UPDATE_GOLDEN").is_some() {
+        std::fs::write(&path, &actual).unwrap();
+    }
+    let expected = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    assert_eq!(actual, expected, "{name}: report differs from {}", path.display());
+}
+
+#[test]
+fn gnome_report() {
+    check("gnome", gnome());
+}
+
+#[test]
+fn kde_report() {
+    check("kde", kde());
+}
+
+#[test]
+fn hyprland_report() {
+    check("hyprland", hyprland());
+}
+
+#[test]
+fn sway_report() {
+    check("sway", sway());
+}
+
+#[test]
+fn x11_report() {
+    check("x11", x11());
+}
+
+#[test]
+fn forced_unavailable_method_is_missing_with_fix() {
+    let mut settings = Settings::default();
+    settings.hotkeys.method = vf_core::MethodPref::Force(HotkeyMethod::Evdev);
+    let row = report(&hyprland(), &settings).rows.remove(0);
+    assert_eq!(row.state, CheckState::Missing);
+    assert!(row.fix.is_some());
+}

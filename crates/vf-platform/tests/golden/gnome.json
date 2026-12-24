@@ -1,0 +1,79 @@
+{
+  "caps": {
+    "os": "Linux",
+    "session": {
+      "Wayland": {
+        "compositor": "Gnome"
+      }
+    },
+    "flatpak": false,
+    "hotkey": [
+      "Portal",
+      "CompositorBind"
+    ],
+    "inject": [
+      "RemoteDesktop"
+    ],
+    "clipboard": [
+      "Portal",
+      "X11"
+    ],
+    "overlay": "None",
+    "tray": false,
+    "loopback": true
+  },
+  "rows": [
+    {
+      "capability": "hotkey",
+      "method": "Portal",
+      "state": "Degraded",
+      "why": "Hold-to-talk unavailable on GNOME with Ctrl+Super; using tap to start/stop (use a single key like F9 for hold)",
+      "fix": null
+    },
+    {
+      "capability": "paste",
+      "method": "RemoteDesktop",
+      "state": "Ok",
+      "why": "Desktop remote-input portal; asks once on first paste",
+      "fix": null
+    },
+    {
+      "capability": "clipboard",
+      "method": "Portal",
+      "state": "Ok",
+      "why": "Clipboard portal on the remote-input session",
+      "fix": null
+    },
+    {
+      "capability": "overlay",
+      "method": "None",
+      "state": "Missing",
+      "why": "No always-on-top surface that never takes focus",
+      "fix": {
+        "Link": {
+          "label": "GNOME Shell has no layer-shell; recording state shows in the tray",
+          "url": "https://wayland.app/protocols/wlr-layer-shell-unstable-v1"
+        }
+      }
+    },
+    {
+      "capability": "tray",
+      "method": null,
+      "state": "Missing",
+      "why": "No StatusNotifierItem host is running",
+      "fix": {
+        "Link": {
+          "label": "Install the AppIndicator extension",
+          "url": "https://extensions.gnome.org/extension/615/appindicator-support/"
+        }
+      }
+    },
+    {
+      "capability": "loopback",
+      "method": null,
+      "state": "Ok",
+      "why": "System audio can be recorded for meetings",
+      "fix": null
+    }
+  ]
+}
