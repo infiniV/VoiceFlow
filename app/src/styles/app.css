@@ -668,8 +668,46 @@
     max-width: 46ch;
     font-size: 18px;
   }
+  .ob header .acts {
+    gap: var(--s5);
+  }
+  .ob h1:focus {
+    outline: none;
+  }
+  .ob .hero kbd {
+    padding: 10px 15px;
+    border-bottom-width: 3px;
+    border-radius: 10px;
+    font-size: 26px;
+    vertical-align: 6px;
+  }
+  .ob .try {
+    min-height: 92px;
+    font: var(--t-take);
+  }
+  .ob .note {
+    max-width: 620px;
+  }
   .ob .light.fill {
     margin-bottom: 0;
+  }
+  /* The download, under the light and never on it. */
+  .ob footer {
+    display: grid;
+    grid-template-columns: 1fr 200px;
+    gap: var(--s2) var(--s5);
+    align-items: center;
+    min-height: 62px;
+    padding: var(--s3) var(--s6);
+    border-top: 1px solid var(--rule);
+  }
+  .ob footer .btn {
+    justify-self: end;
+  }
+  .unchecked {
+    margin-top: var(--s2);
+    padding-left: 1.2em;
+    list-style: disc;
   }
 
   .toasts {
@@ -713,7 +751,8 @@
   @media (max-width: 800px) {
     .top,
     .ob header,
-    .ob main {
+    .ob main,
+    .ob footer {
       padding-inline: var(--s5);
     }
     .top {

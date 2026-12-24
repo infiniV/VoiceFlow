@@ -1,13 +1,19 @@
 import { mockConvertFileSrc } from "@tauri-apps/api/mocks";
 import { mockCommands } from "@/lib/bindings";
 import { setPicker } from "@/lib/platform";
-import { histories } from "@/mock/fixtures";
+import { desktopFixture, histories } from "@/mock/fixtures";
 import { createMockHandlers } from "@/mock/handlers";
 
 export function installMocks(): void {
   const params = new URLSearchParams(location.search);
   const history = histories[params.get("history") as keyof typeof histories]?.();
-  mockCommands(createMockHandlers({ live: true, onboarded: !params.has("fresh"), history }));
+  const on = (name: string) => !params.has(name);
+  // `?fresh` opens setup. `&nomodel&nomic&desktop=copy` are first runs with something missing, `&still` stops the clock.
+  const handlers = createMockHandlers({ live: on("still"), onboarded: on("fresh"), modelReady: on("nomodel"), history });
+  const desktop = params.get("desktop") as Parameters<typeof desktopFixture>[0] | null;
+  if (desktop) handlers.getCapabilities = () => desktopFixture(desktop);
+  if (params.has("nomic")) handlers.listDevices = () => [];
+  mockCommands(handlers);
   mockConvertFileSrc("linux");
   setPicker(async ({ extensions }) => `/home/user/Downloads/sample.${extensions[0]}`);
 }

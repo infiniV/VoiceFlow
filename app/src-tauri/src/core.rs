@@ -278,6 +278,7 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
             if let Err(e) = core.load_model(&core.stt, &s.stt.model, s.stt.compute).await {
                 log::error!("loading {}: {e:#}", s.stt.model.0);
             }
+            take::recover::write_waiting(&core).await;
         });
     }
     if headless() {

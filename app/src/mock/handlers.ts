@@ -68,7 +68,8 @@ export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandH
     if (!row) throw { code: "not_found", message: `No model ${id}` };
     const total = row.spec.bytes;
     let done = typeof row.status === "object" && row.status.Downloading ? row.status.Downloading.done : 0;
-    setStatus(id, { Downloading: { done, total, bps: 0 } });
+    // Like the app, no event before the first bytes.
+    models = models.map((m) => (m.spec.id === id ? { ...m, status: { Downloading: { done, total, bps: 0 } } } : m));
     if (!live) return;
     clearInterval(downloads.get(id));
     downloads.set(

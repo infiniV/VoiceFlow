@@ -50,7 +50,7 @@ describe("shell", () => {
   it("never sends an upgraded install through setup, even without a usable speech model", async () => {
     renderRoute("/", { modelReady: false });
     expect(await screen.findByRole("heading", { level: 1, name: "Speech model" })).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent(/needs a speech model/);
+    expect(await screen.findByRole("status")).toHaveTextContent(/needs a speech model/);
     expect(screen.queryByText("1 of 3")).not.toBeInTheDocument();
   });
 

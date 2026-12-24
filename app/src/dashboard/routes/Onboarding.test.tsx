@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { events } from "@/lib/bindings";
-import type { CapabilityReport_Serialize, DictationRecord_Serialize, ModelStatus, Outcome } from "@/lib/bindings";
+import type { DictationRecord_Serialize, ModelStatus, Outcome } from "@/lib/bindings";
 import { saveStep } from "@/dashboard/routes/onboarding/step";
-import { capabilitiesFixture, devicesFixture, historyFixture, modelsFixture, pathsFixture, record } from "@/mock/fixtures";
+import { desktopFixture, devicesFixture, historyFixture, pathsFixture, record } from "@/mock/fixtures";
 import { callsOf, renderRoute } from "@/test/render";
 import decodeRs from "../../../src-tauri/src/take/decode.rs?raw";
 
@@ -13,17 +13,10 @@ const SAID = "Look at the failing test and tell me why it fails.";
 const pasted = { Pasted: { method: "VirtualKeyboard" as const } };
 const notThere = { Failed: { error: `model ${MODEL} is not downloaded` } };
 
-/** A desktop where nothing needs doing. */
-function works(change: Partial<Record<string, object>> = {}): CapabilityReport_Serialize {
-  const report = capabilitiesFixture();
-  const rows = report.rows.map((r) => ({ ...r, state: "Ok" as const, why: "Works.", fix: null, ...change[r.capability] }));
-  return { ...report, rows };
-}
-
 type Options = Parameters<typeof renderRoute>[1];
 const open = (step: 0 | 1 | 2, opts: Options = {}) => {
   if (step) saveStep(pathsFixture().data_dir, step);
-  return renderRoute("/", { onboarded: false, ...opts, override: { getCapabilities: () => works(), ...opts.override } });
+  return renderRoute("/", { onboarded: false, ...opts, override: { getCapabilities: () => desktopFixture("ready"), ...opts.override } });
 };
 
 const say = (fn: () => unknown) => act(async () => void (await fn()));
@@ -104,14 +97,14 @@ describe("setup, the download", () => {
     ["checksum mismatch for x: got a, want b", /arrived damaged/],
   ])("names the cause: %s", async (error, words) => {
     open(1, { modelReady: false });
-    await screen.findByRole("heading", { name: "Say something." });
+    await screen.findByRole("progressbar");
     await model({ Failed: { error } });
     expect(await screen.findByRole("alert")).toHaveTextContent(words);
   });
 
   it("says when it is slow, and when it stands still", async () => {
     open(1, { modelReady: false });
-    await screen.findByRole("heading", { name: "Say something." });
+    await screen.findByRole("progressbar");
     await model(downloading(100, 300_000));
     expect(screen.getByText(/slow connection.*24 min left/i)).toBeInTheDocument();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -225,15 +218,14 @@ describe("setup, step 3 passes only on the user's own voice", () => {
   });
 
   it("shows the words and says so when this desktop can only copy", async () => {
-    const paste = { state: "Missing", method: null, why: "VoiceFlow can't press the paste keys here, so it copies the text and you paste it.", fix: { Command: { label: "Let VoiceFlow press keys for you", cmd: "sudo true", needs_root: true } } };
-    open(2, { override: { getCapabilities: () => works({ paste }) } });
+    open(2, { override: { getCapabilities: () => desktopFixture("copy") } });
     await tryIt();
     expect(await screen.findByText(/can't press the paste keys here/)).toBeInTheDocument();
     await dictate(SAID, { Copied: { reason: "no paste injector available" } });
     expect(passed()).toBeInTheDocument();
     expect(box()).toHaveValue(SAID);
     expect(screen.getByText(/can't press the paste keys here/)).toBeInTheDocument();
-    expect(screen.getByText("sudo true")).toBeInTheDocument();
+    expect(screen.getByText("sudo udevadm control --reload")).toBeInTheDocument();
   });
 
   it("keeps a dictation made during the download, and writes it when the model is here", async () => {
@@ -281,7 +273,7 @@ describe("setup, step 3 passes only on the user's own voice", () => {
 
 describe("setup, the key", () => {
   it("shows the lines this desktop needs, and goes on when the key is heard", async () => {
-    open(2, { override: { getCapabilities: () => capabilitiesFixture() } });
+    open(2, { override: { getCapabilities: () => desktopFixture("lines") } });
     expect(await screen.findByTestId("snippet")).toHaveTextContent("release = true");
     expect(screen.getByRole("button", { name: /^Copy: / })).toBeInTheDocument();
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
@@ -325,7 +317,7 @@ describe("setup, around it", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Skip for now" }));
     await tryIt();
     first.unmount();
-    renderRoute("/", { onboarded: false, override: { getCapabilities: () => works() } });
+    renderRoute("/", { onboarded: false, override: { getCapabilities: () => desktopFixture("ready") } });
     expect(await tryIt()).toBeInTheDocument();
     expect(screen.getByText("3 of 3")).toBeInTheDocument();
   });
@@ -337,7 +329,7 @@ describe("setup, around it", () => {
   });
 
   it("starts again from Settings without changing a setting, and can be left", async () => {
-    const { calls } = renderRoute("/onboarding", { onboarded: true, override: { getCapabilities: () => works() } });
+    const { calls } = renderRoute("/onboarding", { onboarded: true, override: { getCapabilities: () => desktopFixture("ready") } });
     fireEvent.click(await screen.findByRole("button", { name: "Set it up" }));
     fireEvent.click(await screen.findByRole("button", { name: "Skip for now" }));
     await tryIt();

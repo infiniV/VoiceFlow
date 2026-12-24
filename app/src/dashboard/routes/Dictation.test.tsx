@@ -87,7 +87,7 @@ describe("the latest take", () => {
     fireEvent.click(button(await latest(), "Delete"));
     await waitFor(() => expect(callsOf(calls, "historyDelete")[0]?.args).toEqual({ id: 12 }));
     await waitFor(() => expect(screen.queryByText(LAST)).not.toBeInTheDocument());
-    expect((await latest()).contains(document.activeElement)).toBe(true);
+    await waitFor(async () => expect((await latest()).contains(document.activeElement)).toBe(true));
   });
 });
 

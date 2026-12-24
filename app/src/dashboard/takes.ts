@@ -17,7 +17,7 @@ const KEPT = {
   Restart: "Recovered after VoiceFlow stopped. It was not pasted.",
   Retry: "Written on the second try. It was not pasted.",
 };
-const EMPTY = {
+export const EMPTY = {
   NoSpeech: "Nothing heard. There was no voice in it.",
   DeadMic: "Nothing heard. The microphone was silent. Is it muted?",
   MissedSpeech: "No words came out, but there was a voice.",

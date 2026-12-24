@@ -11,7 +11,7 @@ import { MeetingsListPage } from "@/dashboard/routes/meetings/MeetingsList";
 import { MeetingRecorderPage } from "@/dashboard/routes/meetings/MeetingRecorder";
 import { MeetingDetailPage } from "@/dashboard/routes/meetings/MeetingDetail";
 import { SettingsPage } from "@/dashboard/routes/Settings";
-import { SpeechModelPage } from "@/dashboard/routes/SpeechModel";
+import { NEEDS_MODEL, SpeechModelPage } from "@/dashboard/routes/SpeechModel";
 import { ThisComputerPage } from "@/dashboard/routes/ThisComputer";
 import { OnboardingPage } from "@/dashboard/routes/Onboarding";
 import { Light } from "@/dashboard/components/Light";
@@ -48,11 +48,11 @@ function Shell() {
       navigate("/onboarding", { replace: true });
       return;
     }
-    // A v1 import (or a deleted file) can leave onboarding done with no usable model; check once per launch so
-    // deleting a model in Settings doesn't bounce the user away.
+    // An upgrade (or a deleted file) can leave a user who is set up without a usable model. That needs a download, not
+    // setup again. Once per launch, so deleting a model in Settings doesn't bounce the user away.
     if (!models.data || modelChecked.current) return;
     modelChecked.current = true;
-    if (needsModel(models.data, settings.stt.model)) navigate("/onboarding?step=2", { replace: true });
+    if (needsModel(models.data, settings.stt.model)) navigate("/settings/model", { replace: true, state: NEEDS_MODEL });
   }, [settings, models.data, location.pathname, navigate]);
   return (
     <div className="shell">
