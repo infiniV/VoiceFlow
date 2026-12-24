@@ -189,8 +189,8 @@ export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandH
       history = history.filter((h) => h.id !== id);
       return null;
     },
-    stats: () => statsFixture(),
-    learningMetrics: () => ({ ...metricsFixture(), candidates: dictionary.filter((d) => d.status === "Candidate").length, active_rules: dictionary.filter((d) => d.status === "Active").length }),
+    stats: () => statsFixture(history),
+    learningMetrics: () => ({ ...metricsFixture(history), candidates: dictionary.filter((d) => d.status === "Candidate").length, active_rules: dictionary.filter((d) => d.status === "Active").length }),
     dictionaryList: () => dictionary,
     dictionaryUpsert: ({ entry }) => {
       const saved: DictionaryEntry_Serialize = {

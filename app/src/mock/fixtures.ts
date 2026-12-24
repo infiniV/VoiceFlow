@@ -110,18 +110,33 @@ export function historyFixture(): DictationRecord_Serialize[] {
   ];
 }
 
-export function statsFixture(): Stats_Serialize {
-  return { dictations: 342, words: 18_406, audio_ms: 9_840_000, words_today: 612, release_to_paste_p50_ms: 162 };
+/**
+ * Stats and learning metrics are computed from the mock history, so the
+ * dashboard never shows a number the visible rows do not back up.
+ */
+export function statsFixture(history: DictationRecord_Serialize[]): Stats_Serialize {
+  const wordsOf = (h: DictationRecord_Serialize) => (h.fin ?? h.pasted).split(/\s+/).filter(Boolean).length;
+  const today = new Date().toDateString();
+  const latencies = history.map((h) => h.t_tail_ms + h.t_rules_ms + (h.t_llm_ms ?? 0) + h.t_paste_ms).sort((a, b) => a - b);
+  return {
+    dictations: history.length,
+    words: history.reduce((n, h) => n + wordsOf(h), 0),
+    audio_ms: history.reduce((n, h) => n + h.audio_ms, 0),
+    words_today: history.filter((h) => new Date(h.created_at).toDateString() === today).reduce((n, h) => n + wordsOf(h), 0),
+    release_to_paste_p50_ms: latencies.length ? latencies[Math.floor(latencies.length / 2)] : null,
+  };
 }
 
-export function metricsFixture(): LearningMetrics {
+export function metricsFixture(history: DictationRecord_Serialize[]): LearningMetrics {
+  const words = history.reduce((n, h) => n + h.pasted.split(/\s+/).filter(Boolean).length, 0);
+  const edits = history.reduce((n, h) => n + (h.edit_rate ?? 0) * h.pasted.split(/\s+/).filter(Boolean).length, 0);
   return {
-    edits_per_100_words: 2.4,
-    zero_edit_rate: 0.87,
-    repeat_error_rate: 0.03,
-    active_rules: 14,
-    candidates: 3,
-    window: 100,
+    edits_per_100_words: words ? Math.round((edits / words) * 1000) / 10 : null,
+    zero_edit_rate: history.length ? history.filter((h) => h.fin == null).length / history.length : null,
+    repeat_error_rate: 0,
+    active_rules: 0,
+    candidates: 0,
+    window: history.length,
   };
 }
 
@@ -153,7 +168,7 @@ export function dictionaryFixture(): DictionaryEntry_Serialize[] {
     entry(4, "Hyprland", ["hyper land"], { source: "HistoryEdit", hits: 3, created_at: at(60 * 3) }),
     entry(5, "tauri-specta", ["tauri specta"], { source: "HistoryEdit", status: "Candidate", hits: 1, created_at: at(95) }),
     entry(6, "Parakeet", ["para keet"], { source: "FixLast", status: "Candidate", hits: 1 }),
-    entry(7, "sig", [], { kind: "Snippet", expansion: "Best,\nRaahim", stt_bias: false }),
+    entry(7, "sig", [], { kind: "Snippet", expansion: "Best,\n[Your name]", stt_bias: false }),
     entry(8, "gonna", ["going to"], { status: "Rejected", source: "HistoryEdit" }),
   ];
 }
@@ -230,7 +245,7 @@ export function recordingsFixture(): Recording_Serialize[] {
       transcript: "Done",
       summary: "Done",
       summary_text:
-        "## Decisions\n- Ship v2.0.0 on the 30th, Linux first.\n- Keep Meeting Mode in scope.\n\n## Action items\n- Raahim: finish the overlay polish.\n- Sam: draft release notes.",
+        "## Decisions\n- Ship v2.0.0 on the 30th, Linux first.\n- Keep Meeting Mode in scope.\n\n## Action items\n- Me: finish the overlay polish.\n- Them: draft the release notes.",
       created_at: at(60 * 3),
       updated_at: at(60 * 2),
     },

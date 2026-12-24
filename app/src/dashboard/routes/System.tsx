@@ -6,7 +6,7 @@ import { copyText, errorMessage } from "@/lib/platform";
 import { Badge, Button, IconButton, PageHeader, Panel, useToast } from "@/dashboard/components/ui";
 import { useEvent, useLoad } from "@/dashboard/hooks";
 
-const stateTone: Record<CheckState, "accent" | "warn" | "danger"> = { Ok: "accent", Degraded: "warn", Missing: "danger" };
+const stateTone: Record<CheckState, "muted" | "warn" | "danger"> = { Ok: "muted", Degraded: "warn", Missing: "danger" };
 const stateLabel: Record<CheckState, string> = { Ok: "ok", Degraded: "degraded", Missing: "missing" };
 
 function sessionLabel(s: Session_Serialize): string {
@@ -41,7 +41,6 @@ export function SystemPage() {
   return (
     <div className="enter">
       <PageHeader
-        eyebrow="Diagnostics"
         title="System check"
         lead="What works on this desktop, how, and what to change when something does not."
       />
@@ -67,11 +66,11 @@ export function SystemPage() {
       )}
       {paths.data && (
         <section className="mt-10">
-          <p className="eyebrow mb-3">Where your data lives</p>
+          <h2 className="mb-3 text-sm font-medium">Where your data lives</h2>
           <Panel className="divide-y divide-line">
             {Object.entries(paths.data).map(([key, value]) => (
               <div key={key} className="flex items-center gap-4 px-5 py-2.5">
-                <span className="w-24 shrink-0 font-mono text-xs tracking-wider text-muted uppercase">{key.replace("_", " ")}</span>
+                <span className="w-24 shrink-0 text-xs text-muted first-letter:uppercase">{key === "db" ? "database" : key.replace("_", " ")}</span>
                 <span className="min-w-0 flex-1 truncate font-mono text-sm">{value}</span>
                 <IconButton label={`Copy ${key} path`} onClick={() => copy(value)}>
                   <Copy size={14} />
@@ -98,7 +97,6 @@ function CheckRowView({ row, copy }: { row: CheckRow_Serialize; copy: (t: string
   return (
     <div className="px-5 py-4">
       <div className="flex flex-wrap items-center gap-3">
-        <span className={`h-2 w-2 shrink-0 rounded-full ${row.state === "Ok" ? "bg-accent" : row.state === "Degraded" ? "bg-warn" : "bg-danger"}`} />
         <span className="font-medium">{row.capability}</span>
         {row.method && <span className="font-mono text-xs text-muted">{row.method}</span>}
         <span className="ml-auto">
@@ -138,7 +136,7 @@ function FixView({ fix, copy }: { fix: Fix; copy: (t: string) => void }) {
   }
   if (fix.Link) {
     return (
-      <a href={fix.Link.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-sm text-accent hover:underline">
+      <a href={fix.Link.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-sm text-accent-ink hover:underline">
         {fix.Link.label}
         <ExternalLink size={13} />
       </a>

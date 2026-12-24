@@ -89,7 +89,7 @@ export function FixLastPage() {
   return (
     <div className="mx-auto flex h-full max-w-2xl flex-col justify-center gap-4 px-8 py-10">
       <div>
-        <p className="eyebrow">Fix last dictation</p>
+        <h1 className="font-display text-2xl font-medium">Fix last dictation</h1>
         <p className="mt-1 text-sm text-muted">Correct the text. VoiceFlow learns the fix and copies it to the clipboard.</p>
       </div>
       {last.error && <p className="text-sm text-danger">{last.error}</p>}

@@ -11,7 +11,7 @@ describe("Onboarding", () => {
 
   it("starts the mic test on the Mic step", async () => {
     const { calls } = renderRoute("/onboarding", { onboarded: false });
-    fireEvent.click(await screen.findByRole("button", { name: /Get started/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Set up VoiceFlow/ }));
     expect(await screen.findByText("Say something.")).toBeInTheDocument();
     await waitFor(() => expect(callsOf(calls, "micTest")[0]?.args).toEqual({ on: true }));
   });

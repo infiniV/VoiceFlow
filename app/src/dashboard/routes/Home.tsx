@@ -5,7 +5,7 @@ import { commands } from "@/lib/bindings";
 import type { DictationRecord_Serialize, ModelRow_Serialize } from "@/lib/bindings";
 import { dayLabel, deliveryLabel, timeOfDay, words } from "@/lib/format";
 import { copyText, errorMessage, fileSrc } from "@/lib/platform";
-import { Badge, Button, Empty, IconButton, PageHeader, Panel, Select, useToast } from "@/dashboard/components/ui";
+import { Badge, Button, Empty, IconButton, PageHeader, Select, useToast } from "@/dashboard/components/ui";
 import { LearnedToast } from "@/dashboard/components/LearnedToast";
 import { useLoad } from "@/dashboard/hooks";
 
@@ -44,19 +44,19 @@ function Diff({ before, after }: { before: string; after: string }) {
       {wordDiff(before, after).map((p, k) => (
         <span key={k}>
           {k > 0 && " "}
-          {p.kind === "same" ? p.text : p.kind === "add" ? <ins className="rounded bg-accent/15 text-accent no-underline">{p.text}</ins> : <del className="text-muted">{p.text}</del>}
+          {p.kind === "same" ? p.text : p.kind === "add" ? <ins className="rounded bg-accent/15 text-accent-ink no-underline">{p.text}</ins> : <del className="text-muted">{p.text}</del>}
         </span>
       ))}
     </p>
   );
 }
 
-function Stat({ label, value, sub, accent }: { label: string; value: string; sub?: string; accent?: boolean }) {
+function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
     <div>
-      <p className="eyebrow">{label}</p>
-      <p className={`mt-2 font-display text-4xl font-medium tracking-tight tabular-nums ${accent ? "text-accent" : ""}`}>{value}</p>
-      {sub && <p className="mt-1 font-mono text-xs text-muted">{sub}</p>}
+      <dt className="eyebrow">{label}</dt>
+      <dd className="mt-1 text-xl font-medium tabular-nums">{value}</dd>
+      {sub && <dd className="text-xs text-muted">{sub}</dd>}
     </div>
   );
 }
@@ -146,54 +146,37 @@ export function HomePage() {
 
   const s = stats.data;
   const m = metrics.data;
-  const today = new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric", year: "numeric" }).replace(/,/g, " ·");
 
   return (
     <>
-      <PageHeader eyebrow={today} title="Home" lead="Everything you dictated, on this machine only. Fix a line and VoiceFlow learns the spelling." />
+      <PageHeader title="Home" lead="Everything you dictated, on this machine only. Click a line to correct it and VoiceFlow learns the spelling." />
 
-      <div className="grid grid-cols-2 gap-8 border-b border-line pb-10 md:grid-cols-4">
-        <Stat label="Words" value={s ? s.words.toLocaleString() : "–"} sub={s ? `+${s.words_today.toLocaleString()} today` : undefined} />
-        <Stat label="Dictations" value={s ? s.dictations.toLocaleString() : "–"} />
-        <Stat label="Audio" value={s ? `${Math.round(s.audio_ms / 60000)}m` : "–"} sub="spoken" />
-        <Stat label="Release → paste" value={s?.release_to_paste_p50_ms != null ? `${s.release_to_paste_p50_ms}ms` : "–"} sub="median, last 100" accent />
-      </div>
-
-      <Panel className="mt-10 grid gap-6 p-6 md:grid-cols-[1.2fr_2fr]">
-        <div>
-          <p className="eyebrow">Edits per 100 words</p>
-          <p className="mt-2 font-display text-6xl font-medium tracking-tight tabular-nums">{m?.edits_per_100_words != null ? m.edits_per_100_words.toFixed(1) : "–"}</p>
-          <p className="mt-2 text-sm text-muted">{m ? `Over your last ${m.window} dictations. Lower is better.` : "Learning metrics load here."}</p>
-        </div>
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-4 self-center">
-          <div>
-            <dt className="eyebrow">No edits needed</dt>
-            <dd className="mt-1 font-mono text-lg">{pct(m?.zero_edit_rate ?? null)}</dd>
-          </div>
-          <div>
-            <dt className="eyebrow">Repeat errors</dt>
-            <dd className="mt-1 font-mono text-lg">{pct(m?.repeat_error_rate ?? null)}</dd>
-          </div>
-          <div>
-            <dt className="eyebrow">Active rules</dt>
-            <dd className="mt-1 font-mono text-lg">{m?.active_rules ?? "–"}</dd>
-          </div>
-          <div>
-            <dt className="eyebrow">Waiting to learn</dt>
-            <dd className="mt-1 font-mono text-lg">
-              {m ? (
-                <Link to="/dictionary" className="text-accent hover:underline">
-                  {m.candidates} candidates
-                </Link>
-              ) : (
-                "–"
-              )}
-            </dd>
-          </div>
+      <section aria-label="Your numbers" className="grid gap-x-10 gap-y-6 border-y border-line py-6 md:grid-cols-[3fr_2fr]">
+        <dl className="grid grid-cols-2 gap-6 sm:grid-cols-4">
+          <Stat label="Words" value={s ? s.words.toLocaleString() : "–"} sub={s ? `${s.words_today.toLocaleString()} today` : undefined} />
+          <Stat label="Dictations" value={s ? s.dictations.toLocaleString() : "–"} />
+          <Stat label="Audio" value={s ? (s.audio_ms < 60000 ? `${Math.round(s.audio_ms / 1000)} s` : `${Math.round(s.audio_ms / 60000)} min`) : "–"} />
+          <Stat label="Release to paste" value={s?.release_to_paste_p50_ms != null ? `${s.release_to_paste_p50_ms} ms` : "–"} sub="median, last 100" />
         </dl>
-      </Panel>
+        <div className="md:border-l md:border-line md:pl-10">
+          <div className="flex items-baseline gap-3">
+            <p className="text-xl font-medium tabular-nums">{m?.edits_per_100_words != null ? m.edits_per_100_words.toFixed(1) : "–"}</p>
+            <p className="eyebrow">Edits per 100 words</p>
+          </div>
+          <p className="mt-1 text-xs text-muted">
+            {m
+              ? `Last ${m.window} dictations, lower is better. ${pct(m.zero_edit_rate)} needed no edit, ${pct(m.repeat_error_rate)} repeated an old mistake, ${m.active_rules} rules active.`
+              : "Learning numbers load here."}
+          </p>
+          {m && m.candidates > 0 && (
+            <Link to="/dictionary" className="mt-2 inline-block text-sm text-accent-ink hover:underline">
+              Review {m.candidates} {m.candidates === 1 ? "word" : "words"} waiting to be learned
+            </Link>
+          )}
+        </div>
+      </section>
 
-      <div className="mt-12 mb-6 flex items-center gap-3">
+      <div className="mt-10 mb-6 flex items-center gap-3">
         <label className="relative w-full max-w-md">
           <Search size={16} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted" />
           <input
@@ -205,10 +188,11 @@ export function HomePage() {
             className="h-10 w-full rounded-lg border border-line bg-surface pr-3 pl-9 text-sm outline-none focus:border-accent"
           />
         </label>
-        {history.data && <span className="font-mono text-xs text-muted">{history.data.total} total</span>}
+        {history.data && <span className="text-xs text-muted">{history.data.total} total</span>}
       </div>
 
-      {history.error && <p className="text-sm text-danger">{history.error}</p>}
+      {history.error && <p role="alert" className="text-sm text-danger">Could not load your history: {history.error}</p>}
+      {!history.data && !history.error && <p className="text-sm text-muted">Loading your dictations…</p>}
       {history.data && history.data.items.length === 0 && (
         <Empty title={query ? "Nothing matches" : "No dictations yet"}>
           {query ? "Try a different word." : "Hold your hotkey anywhere, speak, and release. The text lands at your cursor and shows up here."}
@@ -218,9 +202,9 @@ export function HomePage() {
       <div className="space-y-8">
         {groups.map((g) => (
           <section key={g.day}>
-            <p className="eyebrow mb-2 border-b border-line pb-2">
-              {g.day} · {g.items.length} {g.items.length === 1 ? "entry" : "entries"}
-            </p>
+            <h2 className="mb-1 border-b border-line pb-2 text-sm font-medium">
+              {g.day} <span className="font-normal text-muted">· {g.items.length} {g.items.length === 1 ? "entry" : "entries"}</span>
+            </h2>
             <ul className="divide-y divide-line">
               {g.items.map((rec) => (
                 <HistoryRow
@@ -340,7 +324,7 @@ function HistoryRow({
             {text}
           </button>
         )}
-        <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono text-[11px] tracking-wide text-muted uppercase">
+        <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-muted">
           <span>{words(text)} words</span>
           {rec.app && <span>· {rec.app}</span>}
           <span>· {deliveryLabel(rec.delivery)}</span>
@@ -389,7 +373,7 @@ function HistoryRow({
       </div>
       {!editing && (
         <div className="flex items-start gap-0.5 opacity-60 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-          <IconButton label={rec.saved ? "Unstar" : "Star"} aria-pressed={rec.saved} onClick={onStar} className={rec.saved ? "text-accent" : ""}>
+          <IconButton label={rec.saved ? "Unstar" : "Star"} aria-pressed={rec.saved} onClick={onStar} className={rec.saved ? "text-accent-ink" : ""}>
             <Star size={15} fill={rec.saved ? "currentColor" : "none"} />
           </IconButton>
           <IconButton label="Play audio" onClick={() => void play()}>

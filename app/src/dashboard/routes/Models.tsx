@@ -61,7 +61,6 @@ export function ModelsPage() {
   return (
     <div className="enter">
       <PageHeader
-        eyebrow="Speech"
         title="Models"
         lead="Everything runs on this machine. Download a model once and it works offline."
         actions={
@@ -85,7 +84,7 @@ type Patch = (id: string, fn: (row: ModelRow_Serialize) => ModelRow_Serialize) =
 function ModelGroup({ title, rows, run, patch, select }: { title: string; rows: ModelRow_Serialize[]; run: Run; patch: Patch; select: (id: string) => void }) {
   return (
     <section className="mb-8">
-      <p className="eyebrow mb-3">{title}</p>
+      <h2 className="mb-3 text-sm font-medium">{title}</h2>
       <Panel className="divide-y divide-line">
         {rows.map((row) => (
           <ModelItem key={row.spec.id} row={row} run={run} patch={patch} select={select} />
@@ -108,11 +107,11 @@ function ModelItem({ row, run, patch, select }: { row: ModelRow_Serialize; run: 
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium">{spec.name}</span>
-            {spec.role === "Default" ? <Badge>Recommended</Badge> : <Badge tone="muted">{roleLabels[spec.role]}</Badge>}
-            {spec.gpu_recommended && <Badge tone="warn">GPU</Badge>}
+            <Badge tone="muted">{spec.role === "Default" ? "Recommended" : roleLabels[spec.role]}</Badge>
+            {spec.gpu_recommended && <Badge tone="muted">GPU</Badge>}
             {selected && <Badge>In use</Badge>}
           </div>
-          <p className="mt-1.5 font-mono text-xs text-muted">
+          <p className="mt-1 text-xs text-muted">
             {familyLabels[spec.family]} · {bytes(spec.bytes)}
             {spec.languages.length > 0 && ` · ${spec.languages.join(", ")}`}
             {spec.vocabulary ? " · custom vocabulary" : ""}
@@ -120,7 +119,7 @@ function ModelItem({ row, run, patch, select }: { row: ModelRow_Serialize; run: 
         </div>
         <div className="flex items-center gap-2">
           {status === "Missing" && (
-            <Button size="sm" variant="primary" onClick={download}>
+            <Button size="sm" onClick={download}>
               <Download size={13} />
               Download
             </Button>
@@ -152,7 +151,7 @@ function ModelItem({ row, run, patch, select }: { row: ModelRow_Serialize; run: 
       {downloading && (
         <div className="mt-3 flex items-center gap-4">
           <Progress value={percent(downloading.done, downloading.total)} label={`Downloading ${spec.name}`} />
-          <span className="w-56 shrink-0 text-right font-mono text-xs text-muted tabular-nums">
+          <span className="w-56 shrink-0 text-right text-xs text-muted tabular-nums">
             {percent(downloading.done, downloading.total)}% · {downloading.bps > 0 ? rate(downloading.bps) : "starting"}
             {eta(downloading.done, downloading.total, downloading.bps) && ` · ${eta(downloading.done, downloading.total, downloading.bps)}`}
           </span>

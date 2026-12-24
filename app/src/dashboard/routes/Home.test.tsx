@@ -2,14 +2,16 @@ import { describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { callsOf, renderRoute } from "@/test/render";
 import { wordDiff } from "@/dashboard/routes/Home";
+import { historyFixture, metricsFixture, statsFixture } from "@/mock/fixtures";
 
 describe("Home", () => {
   it("renders history, stats and the edits-per-100-words card", async () => {
     renderRoute("/");
     expect(await screen.findByText(/cooper net ease cluster/)).toBeInTheDocument();
-    expect(await screen.findByText("2.4")).toBeInTheDocument();
+    const history = historyFixture();
+    expect(await screen.findByText(metricsFixture(history).edits_per_100_words!.toFixed(1))).toBeInTheDocument();
     expect(screen.getByText("Edits per 100 words")).toBeInTheDocument();
-    expect(screen.getByText("18,406")).toBeInTheDocument();
+    expect(screen.getByText(statsFixture(history).words.toLocaleString())).toBeInTheDocument();
   });
 
   it("filters by search", async () => {

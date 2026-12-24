@@ -191,8 +191,8 @@ importers:
       '@fontsource/jetbrains-mono':
         specifier: 5.3.1
         version: 5.3.1
-      '@fontsource/space-grotesk':
-        specifier: 5.3.1
+      '@fontsource/newsreader':
+        specifier: ^5.3.1
         version: 5.3.1
       '@tauri-apps/api':
         specifier: 2.13.0
@@ -413,8 +413,8 @@ packages:
   '@fontsource/jetbrains-mono@5.3.1':
     resolution: {integrity: sha512-3OfoLKmS/+uhTMWUhJRlrzkw/1L0fFQ76nMa6KEa4XooF2vI1h8kFIf2G7LOt9GMiYnXWHBfFKwDjrpjqy/5bQ==}
 
-  '@fontsource/space-grotesk@5.3.1':
-    resolution: {integrity: sha512-z5zh+8Ik923J2wJy51NxiDVcGEV5PAkYCXKJ4PMle6m6A6p4nIYKdTcN+MWxxRvsQG25/8Cg3FzY7gn0V9Xsnw==}
+  '@fontsource/newsreader@5.3.1':
+    resolution: {integrity: sha512-J5p6/1kMOBRwz09Jg+7S2TI3nIe/zYrIIW9ZK1LA4Xm2onRR2vd5BYMoisQ3/jeu/i9bzbTuf6i8b6BJCrdRdw==}
 
   '@humanfs/core@0.19.2':
     resolution: {integrity: sha512-UhXNm+CFMWcbChXywFwkmhqjs3PRCmcSa/hfBgLIb7oQ5HNb1wS0icWsGtSAUNgefHeI+eBrA8I1fxmbHsGdvA==}
@@ -1876,7 +1876,7 @@ snapshots:
 
   '@fontsource/jetbrains-mono@5.3.1': {}
 
-  '@fontsource/space-grotesk@5.3.1': {}
+  '@fontsource/newsreader@5.3.1': {}
 
   '@humanfs/core@0.19.2':
     dependencies:

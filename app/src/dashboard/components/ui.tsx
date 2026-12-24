@@ -16,7 +16,7 @@ export function Button({ variant = "outline", size = "md", className = "", ...re
   return (
     <button
       type="button"
-      className={`inline-flex items-center justify-center rounded-md font-medium transition-colors duration-150 disabled:opacity-40 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-accent ${sizes[size]} ${variants[variant]} ${className}`}
+      className={`inline-flex items-center justify-center rounded-md font-medium transition-colors duration-150 disabled:opacity-40 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-accent-ink ${sizes[size]} ${variants[variant]} ${className}`}
       {...rest}
     />
   );
@@ -28,9 +28,19 @@ export function IconButton({ label, className = "", ...rest }: ButtonHTMLAttribu
       type="button"
       aria-label={label}
       title={label}
-      className={`inline-flex h-8 w-8 items-center justify-center rounded-md text-muted transition-colors hover:bg-secondary hover:text-fg focus-visible:outline-2 focus-visible:outline-accent ${className}`}
+      className={`inline-flex h-8 w-8 items-center justify-center rounded-md text-muted transition-colors hover:bg-secondary hover:text-fg focus-visible:outline-2 focus-visible:outline-accent-ink ${className}`}
       {...rest}
     />
+  );
+}
+
+/** The VoiceFlow wordmark from public/. Two files because the mark's text colour flips with the theme. */
+export function Logo({ className = "h-5" }: { className?: string }) {
+  return (
+    <>
+      <img src="/light-logo.png" alt="VoiceFlow" className={`w-auto dark:hidden ${className}`} />
+      <img src="/dark-logo.png" alt="VoiceFlow" className={`hidden w-auto dark:block ${className}`} />
+    </>
   );
 }
 
@@ -38,12 +48,11 @@ export function Panel({ className = "", children }: { className?: string; childr
   return <section className={`panel ${className}`}>{children}</section>;
 }
 
-export function PageHeader({ eyebrow, title, lead, actions }: { eyebrow?: string; title: string; lead?: string; actions?: ReactNode }) {
+export function PageHeader({ title, lead, actions }: { title: string; lead?: string; actions?: ReactNode }) {
   return (
     <header className="mb-10 flex flex-wrap items-end justify-between gap-6">
       <div className="min-w-0">
-        {eyebrow && <p className="eyebrow mb-3">{eyebrow}</p>}
-        <h1 className="font-display text-4xl leading-[1.05] font-medium tracking-tight md:text-5xl">{title}</h1>
+        <h1 className="font-display text-4xl leading-[1.05] font-medium md:text-[44px]">{title}</h1>
         {lead && <p className="mt-3 max-w-2xl text-[15px] text-muted">{lead}</p>}
       </div>
       {actions && <div className="flex items-center gap-2">{actions}</div>}
@@ -60,7 +69,7 @@ export function Switch({ checked, onChange, label, disabled }: { checked: boolea
       aria-label={label}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-40 ${checked ? "bg-accent" : "bg-fg/15"}`}
+      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-accent-ink disabled:opacity-40 ${checked ? "bg-accent" : "bg-fg/15"}`}
     >
       <span className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform duration-200 ${checked ? "translate-x-[18px]" : "translate-x-0.5"}`} />
     </button>
@@ -112,8 +121,8 @@ export function Tabs<T extends string>({ value, onChange, tabs }: { value: T; on
 
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
   return (
-    <div className="panel bg-dots flex flex-col items-center justify-center gap-2 px-6 py-14 text-center">
-      <p className="font-display text-lg font-medium">{title}</p>
+    <div className="panel flex flex-col items-center justify-center gap-2 px-6 py-14 text-center">
+      <p className="text-base font-medium">{title}</p>
       {children && <div className="max-w-md text-sm text-muted">{children}</div>}
     </div>
   );
@@ -155,7 +164,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             {t.action && (
               <button
                 type="button"
-                className="shrink-0 pt-0.5 font-medium text-accent hover:underline"
+                className="shrink-0 pt-0.5 font-medium text-accent-ink hover:underline"
                 onClick={() => {
                   t.action!.run();
                   dismiss(t.id);

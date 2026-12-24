@@ -79,7 +79,6 @@ export function DictionaryPage() {
   return (
     <div className="enter">
       <PageHeader
-        eyebrow="Learning"
         title="Dictionary"
         lead="Words VoiceFlow should hear right, phrases it should swap, and snippets it expands. Fixes you make on Home are learned here."
       />
@@ -115,11 +114,11 @@ export function DictionaryPage() {
                   {e.apps.length > 0 && <span>only in {e.apps.join(", ")}</span>}
                 </div>
               </div>
-              <span className="w-16 text-right font-mono text-xs text-muted tabular-nums">{e.hits} hits</span>
+              <span className="w-16 text-right text-xs text-muted tabular-nums">{e.hits} hits</span>
               <div className="flex items-center gap-2">
                 {tab === "candidates" && (
                   <>
-                    <Button size="sm" variant="primary" onClick={() => setStatus(e, "Active", `Promoted “${e.term}”`)}>
+                    <Button size="sm" onClick={() => setStatus(e, "Active", `Promoted “${e.term}”`)}>
                       Promote
                     </Button>
                     <Button size="sm" variant="ghost" onClick={() => setStatus(e, "Rejected", `Rejected “${e.term}”`)}>
@@ -200,7 +199,7 @@ function AddEntry({ onAdded }: { onAdded: (e: DictionaryEntry_Serialize) => void
 
   return (
     <Panel className="p-5">
-      <p className="eyebrow mb-3">Add entry</p>
+      <h2 className="mb-3 text-sm font-medium">Add entry</h2>
       <form onSubmit={submit} className="flex flex-wrap items-end gap-3">
         <label className="flex flex-col gap-1.5 text-xs text-muted">
           {kind === "Snippet" ? "Trigger" : "Term"}
