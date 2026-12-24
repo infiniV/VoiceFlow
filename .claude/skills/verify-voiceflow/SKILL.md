@@ -1,0 +1,142 @@
+---
+name: verify-voiceflow
+description: Drive VoiceFlow v2 (Tauri 2 + Rust desktop voice-to-text app, `app/src-tauri` + `crates/vf-*`) end to end with nothing on the operator's screen or speakers. Launches a headless `e2e` build on a private broadway display and D-Bus session, drives dictation, the learning loop, Meeting Mode, `voiceflow transcribe` and model management through `scripts/vf-agent` (control socket + events log + file output sink + file-backed audio), and captures evidence. Use it whenever you need to prove app behaviour beyond unit tests, before claiming a runtime fix works, or when `scripts/agent-e2e.sh` fails.
+---
+
+# Verify VoiceFlow
+
+VoiceFlow is a tray app: hold a hotkey, speak, release, the transcript is pasted at the cursor; Meeting Mode records mic + system audio and transcribes it. On a real desktop that means windows, focus, keystrokes, clipboard and sound. Agents never use that path. Every recipe here runs the `e2e` cargo feature with `--headless` inside a sandbox the operator cannot see.
+
+**The operator's rule: nothing appears on screen or comes out of the speakers.** No visible window, tray icon, focus or cursor change, keystrokes into real windows, `pw-play`, or reads of the operator's clipboard. Never run `scripts/e2e-linux.sh` (it opens a foot terminal, moves focus and plays audio). Never kill processes by name; kill only PIDs you started. Never touch `~/.VoiceFlow`, `~/.local/share/VoiceFlow`, the real keyring or the default data dir.
+
+**The maintenance rule: every new bug or mistake you hit while verifying adds a check here** — a predicate in `scripts/agent-e2e.sh`, a `doctor` line in `scripts/vf-agent`, a feature `Gotchas` bullet, or a row in [Known failure modes](#known-failure-modes). Do it in the same change as the fix.
+
+Surfaces, in order of use: the headless app instance (primary), the `voiceflow transcribe` CLI (no instance), unit tests (`scripts/check.sh`). The React dashboard (`app/src/`) is not driven here: no recipe opens a webview.
+
+## Launch
+
+Toolchain on this machine (see `docs/v2/LOG.md` item 10):
+
+```bash
+cd <repo or worktree>
+export CARGO_TARGET_DIR=/data/voiceflow-v2/target/<your-dir> CARGO_BUILD_JOBS=8
+export PATH=/home/infiniv/.local/share/mise/installs/node/24.14.0/bin:$PATH
+scripts/vf-agent build                 # cargo build -p voiceflow --features e2e (dev profile), prints BIN=
+scripts/vf-agent start                 # prints DATA=/tmp/vf-agent.XXXXXX and the ready line
+export VF_AGENT_DATA=/tmp/vf-agent.XXXXXX   # the DATA= value; every later command reads it
+```
+
+`start` does, in order: makes a fresh data dir (or uses the one you pass, refusing the real ones), symlinks the speech model and VAD into `DATA/models/` under their catalog file names, starts `broadwayd` on a free private display (HTTP on a unix socket, no TCP port, nothing rendered anywhere), then runs `dbus-run-session -- voiceflow --headless` with `WAYLAND_DISPLAY`/`DISPLAY`/`HYPRLAND_INSTANCE_SIGNATURE` unset, `GDK_BACKEND=broadway`, `VOICEFLOW_DATA_DIR=DATA`.
+
+Ready means the log line `headless-ready t_ms=<n> pid=<pid> data=<DATA>` in `DATA/e2e/app.log` **and** `DATA/e2e/instance.json` written (the control socket is up). `start` waits for both (30 s) and exits 1 with the log tail otherwise. A fresh data dir migrates the SQLite schema on first start; no seed data is needed. The model is not loaded until you select it:
+
+```bash
+scripts/vf-agent call select_model '{"id":"cohere-2-nano-q4"}'   # returns {"ok":null} once loaded (~0.1-1 s)
+```
+
+Model files (override with `VF_AGENT_SPEECH_MODEL` / `VF_AGENT_VAD_MODEL`): `/data/voiceflow-v2/spikes/models/cohere-nano-Q4_K_M.gguf` (catalog `cohere-2-nano-q4`, file `cohere-transcribe-2.0-nano-Q4_K_M.gguf`) and `/data/voiceflow-v2/evidence/stt/models/silero-vad-v6.2-F32.gguf`. Test clip: `/data/voiceflow-v2/spikes/models/jfk.wav` (11 s, "And so, my fellow Americans…").
+
+What headless switches off (all in `app/src-tauri`, `core::headless()`): tray, dashboard and overlay windows, fix-last window, hotkey backends, `.desktop` file write, autostart, mic stream, sound cues (on by default in settings!), MPRIS media pause, focused-app and PRIMARY-selection reads, v1 import from `~/.VoiceFlow`. Output goes through the real delivery pipeline into `DATA/e2e/delivered.txt` (`Delivery::Pasted { method: FileSink }`). Secrets go to `DATA/secrets.json` in every e2e build.
+
+Teardown: `scripts/vf-agent stop` (see Cleanup).
+
+## Doctor
+
+Run first, and whenever anything looks off. Read-only.
+
+```bash
+scripts/vf-agent doctor        # exit 0 = every line OK
+```
+
+It checks: `DATA/e2e/pids` exists (we started it), the app / broadwayd / dbus-run-session PIDs are alive, `voiceflow e2e call ping` answers from the same PID with `headless: true`, `gdk_backend: broadway`, empty `wayland_display`/`display`, a per-data-dir `dbus_id` (`io.github.infiniv.VoiceFlow.e2e_<hash>`), the app's `/proc/<pid>/environ` has no real display, and its `VOICEFLOW_DATA_DIR` is `DATA`. It prints the last `ERROR`/`panicked` lines of `app.log`. A FAIL means: do not drive this instance; `stop` it and `start` a new one.
+
+## Drive
+
+All driving goes through `scripts/vf-agent` (wraps `voiceflow e2e …` with `VOICEFLOW_DATA_DIR`). The client talks to `DATA/e2e/control.sock` directly: no display, D-Bus or Tauri on the client side.
+
+| Action | Command | Result |
+|---|---|---|
+| Run any command | `scripts/vf-agent call <command> ['<json args>']` | stdout `{"ok":…}` exit 0, or `{"err":{"code","message"}}` exit 1; exit 3 = no instance on the socket |
+| Push-to-talk from a file | `scripts/vf-agent ptt start --audio-file <wav>` then `scripts/vf-agent ptt stop` | same session path as a hotkey hold (`Input::CliStart/CliStop`, toggle mode) with the WAV as the mic |
+| Cancel | `scripts/vf-agent ptt cancel` | session aborted, nothing delivered |
+| Event cursor | `M=$(scripts/vf-agent mark)` | current line count of `DATA/e2e/events.jsonl` |
+| Wait for state | `scripts/vf-agent wait <Event> [--contains <s>]... --since $M [--timeout <s>]` | prints the first matching JSON line after line M, exit 0; exit 1 on timeout |
+
+Command names and argument names are the tauri-specta ones in `app/src/lib/bindings.ts`; the e2e dispatcher (`app/src-tauri/src/e2e/mod.rs`, `dispatch`) lists exactly which are callable, plus `ping` and `stt_worker_pids`. `open_dashboard` is deliberately absent.
+
+Events in `events.jsonl` (`{"seq","t_ms","event","payload"}`): `PhaseEvent` (payload `"Idle"` or `{"Recording":…}`, `{"Transcribing":…}`, `{"Delivering":…}`, `{"Failed":…}`), `PartialEvent`, `DeliveredEvent`, `ModelEvent`, `MeetingEvent` (10 Hz while recording), `JobEvent` (`{"id","kind":"Transcribe"|"Summarize","state"}`), `CapabilitiesEvent`, `LearnedEvent`, and the test-mode marker `AudioFileEnd {"path","kind":"Dictation"|"Mic"|"Loopback"}` when a file source has played its last sample. `LevelEvent` is not logged.
+
+Always take the mark **before** the action, then wait with `--since $M`; a wait without `--since` matches old lines. Never `sleep` for state; the only sleeps in the recipes are the recorder's 200 ms commit lag before `meeting_stop`.
+
+Meeting sources: any device key `file:/absolute/path.wav` opens a file-backed capture (any rate/channels → 16 kHz mono, real-time pace, then silence). Real device keys still work but open the operator's audio devices: don't.
+
+The full loop, as one command (build, start, four steps, teardown, PASS/FAIL lines):
+
+```bash
+scripts/agent-e2e.sh                      # VF_AGENT_SKIP_BUILD=1 to reuse the binary, VF_AGENT_KEEP=1 to keep DATA
+```
+
+Feature recipes: [`features/README.md`](features/README.md).
+
+## Evidence
+
+Put every proof under `/tmp/voiceflow-verify/<run>/` with `<run>=$(date +%Y%m%d-%H%M%S)-<feature>`. It is outside the data dir, so `stop` and `rm -rf $VF_AGENT_DATA` never touch it. `scripts/agent-e2e.sh` writes its own results to `/tmp/vf-agent-results/<run>/summary.txt` (plus every reply JSON, `app.log`, `events.jsonl`, `delivered.txt`).
+
+```bash
+EV=/tmp/voiceflow-verify/$(date +%Y%m%d-%H%M%S)-dictation; mkdir -p "$EV"
+scripts/vf-agent call history_list '{"query":{"search":null,"offset":0,"limit":0}}' | tee "$EV/history.json"
+scripts/vf-agent collect "$EV"            # app.log, events.jsonl, delivered.txt, instance.json, pids, files.tsv, DB views
+```
+
+Proof standards:
+- Exercise the user path: `ptt start/stop` (what a compositor bind runs), the same commands the dashboard invokes, `voiceflow transcribe`. Not internal setters, not SQL.
+- Capture the action and the resulting state: the command and its reply, the events between the mark and the terminal event, and the end state.
+- Verify side effects, not only replies: bytes appended to `delivered.txt`, the `dictations` row (via `history_list`) with timings and `delivery`, the learned dictionary entry (`dictionary_list`), the WAV header (`python3 -c 'import wave…'`), the export file on disk.
+- The file sink is the one mock, and it sits at the production boundary (`vf_output::Output`): spacing, modifier wait and the 150 ms grace still run, so `t_paste_ms` ≈ 150 is real pipeline time. Say "delivered to the file sink", never "pasted".
+- What headless skips was verified by observation, not by name: the app's environ has no display, its D-Bus is private, `focused_app` returns None, no mic stream is opened (`app.log` has no `mic` line). If you add a headless guard, add the observation to `doctor`.
+
+## Cleanup
+
+```bash
+scripts/vf-agent stop          # e2e call quit, then SIGTERM/SIGKILL only the recorded app PID, its child stt-workers
+                               # (pgrep -P <app pid>), the dbus-run-session PID and the broadwayd PID; prints them
+rm -rf "$VF_AGENT_DATA"        # scratch only; evidence lives in /tmp/voiceflow-verify/ and survives
+ls /tmp/voiceflow-verify/<run>/   # confirm the proof is still there
+```
+
+`stop` exits 1 and names any PID still alive. It renames `pids` to `pids.stopped`, removes the sockets, keeps the data dir. Run it after every failed attempt too. Never `pkill voiceflow`: the operator's own VoiceFlow may be running.
+
+## Helpers
+
+| Helper | Invocation |
+|---|---|
+| `scripts/vf-agent` | `build`, `start [DATA]`, `doctor [DATA]`, `call <cmd> ['<json>']`, `ptt start --audio-file <wav>` / `ptt stop` / `ptt cancel`, `mark`, `wait <Event> [--contains s]... [--since N] [--timeout S]`, `collect <DEST> [DATA]`, `stop [DATA]`; `scripts/vf-agent` alone prints usage |
+| `scripts/agent-e2e.sh` | `scripts/agent-e2e.sh` → PASS/FAIL lines, `AGENT E2E PASS`, `results: /tmp/vf-agent-results/<run>/summary.txt`, exit 0 only on pass |
+| `voiceflow e2e call/wait` | the binary itself, `VOICEFLOW_DATA_DIR=$VF_AGENT_DATA $BIN e2e call stats` (what `vf-agent` wraps) |
+| `scripts/check.sh` | every CI gate plus, on Linux, clippy and tests of the `e2e` feature |
+
+## Known failure modes
+
+Each row is a mistake this project already made, with the check that catches it.
+
+| Failure | Check |
+|---|---|
+| **Hyprland 0.56 takes Lua dispatchers.** `hyprctl dispatch focuswindow …` fails silently. | Agent recipes never dispatch. If a script must: `hyprctl dispatch 'hl.dsp.focus({ window = "address:0x…" })'`. `grep -rnE 'hyprctl dispatch [a-z]' scripts/` must print nothing. |
+| **Focus stolen by other windows** broke half the desktop e2e runs (holds cancelled when the operator clicked elsewhere). This is why the headless file sink exists. | Assert delivery on `delivered.txt` and `delivery == {"Pasted":{"method":"FileSink"}}`; never assert on a focused window. |
+| **An external VoiceFlow instance blocked single-instance** (`io.github.infiniv.VoiceFlow.SingleInstance` answered our commands). | e2e builds key the D-Bus id by data dir and use a private bus and a per-data-dir socket. `doctor` requires the ping PID to equal the recorded app PID and `dbus_id` to end in `.e2e_<hash>`. |
+| **`t_tail_ms = 0` is valid** (VAD already decoded the last segment during the hold); a `> 0` predicate failed good runs. | Predicates check `t_tail_ms` is an integer; only `audio_ms` and `t_paste_ms` must be > 0. |
+| **transcribe-cpp's VAD file must sit beside the model.** Without it `select_model` silently starts a network download instead of loading. | `ls $VF_AGENT_DATA/models` shows both `cohere-transcribe-2.0-nano-Q4_K_M.gguf` and `silero-vad-v6.2-F32.gguf` before `select_model`; the reply must arrive with `stt model loaded:` in `app.log`. |
+| **Idle RSS counts the model mmap**: a 704 MB VmRSS was 157 MB anon + 335 MB model file pages. | Split: `grep -E 'RssAnon|RssFile|VmHWM' /proc/<pid>/status` for the app and each `stt_worker_pids` PID; judge RssAnon. |
+| **Windows CI unused-variable from cfg-gated code** (`ac0f7dd`): Linux clippy never sees non-Linux cfgs. | Any value used only under `#[cfg(target_os = …)]` gets `let _ = x;` or `cfg_attr(..., allow(...))`. The e2e socket is `#[cfg(unix)]` with a non-unix stub. CI on all three OSes is the real check. |
+| **macOS runner not picked up**: the job is cancelled with no steps after 15 min. | `gh run view <id> --json jobs --jq '.jobs[]|{name,conclusion,steps:(.steps|length)}'`: zero steps = runner infra, report it, not a code failure. |
+| **`/usr/bin/time` is missing here.** | Sample `/proc/<pid>/status` (`VmHWM`, `VmRSS`) in a loop instead of `time -v`. |
+| **A 2-hour meeting peaks at ~2 GB** because `vf_stt::worker::read_wav` loads the whole file. | For long-recording perf, sample the meeting worker's `VmHWM` during `recording_transcribe`; expect it to scale with file length (known limitation, not a leak). |
+| **`recording_transcribe` after auto-transcribe queues a second job** (two `JobEvent … "Done"`). | Set `meetings.auto_transcribe=false` before an explicit transcribe (agent-e2e does), or count `JobEvent` lines and wait for the last `Done`. |
+| **GTK needs a display**: without one, tao panics in `gtk::init` before `--headless` matters. | `vf-agent start` provides broadway; never "fix" it by exporting `WAYLAND_DISPLAY`. `doctor` checks `gdk_backend: broadway`. |
+| **Sound cues default to on** (`audio.cues = true`, canberra-gtk-play through the speakers) and v1 import reads `~/.VoiceFlow` + keyring at startup. | Only drive `--headless` builds: `doctor` requires `headless: true`; `app.log` must have no `v1 import` line. |
+| **`a && b &` backgrounds a subshell**, so `$!` is the subshell, not `b`; killing it orphaned a test `broadwayd`. | Start each long-lived process as its own simple command before `&`. `vf-agent stop`/`doctor` only signal a PID whose `/proc/<pid>/cmdline` still matches (`--headless`, `stt-worker`, `dbus-run-session`, `broadwayd`). After a run, `pgrep -a broadwayd` lists none of ours. |
+| **The old e2e killed workers by name** (`pkill -f "$BIN stt-worker"`). | `vf-agent stop` kills `pgrep -P <app pid>` children only and reports any survivor. |
+
+## Maintenance
+
+When the app gains a command, add it to `dispatch` in `app/src-tauri/src/e2e/mod.rs` and to the matching feature file. When a recipe breaks, fix the recipe or the app, add the check, and rerun `scripts/agent-e2e.sh` three times. `/maintain-verification-skill` keeps the feature map honest as the app changes.

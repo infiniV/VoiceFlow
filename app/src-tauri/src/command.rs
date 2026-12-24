@@ -18,7 +18,8 @@ pub struct Ctx {
 /// Called when a session begins: if the command chord started it, reads the selection now, before the
 /// overlay or the paste can change focus or PRIMARY.
 pub fn capture(core: &Core) -> Option<Ctx> {
-    capture_with(&core.command_next, vf_output::read_selection)
+    // Headless never reads the desktop selection (it would be the operator's).
+    capture_with(&core.command_next, || if crate::core::headless() { None } else { vf_output::read_selection() })
 }
 
 fn capture_with(flag: &AtomicBool, read: impl FnOnce() -> Option<String>) -> Option<Ctx> {

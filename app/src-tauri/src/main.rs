@@ -12,6 +12,18 @@ fn main() {
             std::process::exit(2);
         }
     };
+    #[cfg(feature = "e2e")]
+    match &cli {
+        Cli::Headless => voiceflow_lib::core::set_headless(),
+        Cli::E2eWait { event, contains, since, timeout_s } => {
+            std::process::exit(voiceflow_lib::e2e::events::wait_cli(event, contains, *since, *timeout_s))
+        }
+        other => {
+            if let Some(code) = voiceflow_lib::e2e::control::forward(other, &args) {
+                std::process::exit(code);
+            }
+        }
+    }
     match cli {
         Cli::SttWorker => std::process::exit(vf_stt::worker_main()),
         Cli::Doctor { .. } => println!("{}", vf_platform::doctor_json()),

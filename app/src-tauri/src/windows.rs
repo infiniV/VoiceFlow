@@ -16,6 +16,10 @@ const OVERLAY_IDLE: Duration = Duration::from_secs(30);
 static IDLE_GEN: AtomicU64 = AtomicU64::new(0);
 
 pub fn open_dashboard(app: &AppHandle, route: &str) -> tauri::Result<()> {
+    if crate::core::headless() {
+        log::info!("headless: not opening the dashboard ({route:?})");
+        return Ok(());
+    }
     if let Some(w) = app.get_webview_window(DASHBOARD) {
         if !route.is_empty() {
             w.eval(format!("location.hash = {}", serde_json::to_string(route).unwrap_or_default()))?;
@@ -48,7 +52,7 @@ pub fn open_fix_last(app: &AppHandle) {
 }
 
 pub fn on_phase(core: &Core, phase: &Phase) {
-    if core.caps.overlay == OverlayMethod::None || !core.settings().ui.overlay {
+    if crate::core::headless() || core.caps.overlay == OverlayMethod::None || !core.settings().ui.overlay {
         return;
     }
     let app = core.app.clone();

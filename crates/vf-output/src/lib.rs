@@ -1,6 +1,8 @@
 mod pipeline;
 mod restore;
 pub mod selection;
+#[cfg(feature = "file-sink")]
+mod sink;
 
 mod arboard_clip;
 #[cfg(target_os = "linux")]
@@ -39,6 +41,25 @@ impl Output {
                 probe: None,
                 grace: MODIFIER_GRACE,
                 platform_block: platform_block(),
+            }),
+        }
+    }
+
+    /// `file-sink` only: delivers into `path` (appended) instead of the desktop. The clipboard is in-process, the
+    /// paste chord appends the clipboard text, `OutputMode::Type` appends directly; both report
+    /// `InjectMethod::FileSink`.
+    #[cfg(feature = "file-sink")]
+    pub fn file_sink(path: &std::path::Path) -> Output {
+        let clip = Arc::new(sink::MemClipboard::default());
+        let injector = sink::FileInjector { clip: clip.clone(), path: path.to_path_buf() };
+        Output {
+            inner: Arc::new(pipeline::Pipeline {
+                clipboard: clip,
+                injectors: vec![Arc::new(injector)],
+                typer: Some(Arc::new(sink::FileTyper { path: path.to_path_buf() })),
+                probe: None,
+                grace: MODIFIER_GRACE,
+                platform_block: || None,
             }),
         }
     }

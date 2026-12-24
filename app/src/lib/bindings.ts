@@ -473,7 +473,9 @@ export type Hotkeys_Serialize = {
 	method: MethodPref<HotkeyMethod>,
 };
 
-export type InjectMethod = "RemoteDesktop" | "VirtualKeyboard" | "Uinput" | "XTest" | "WtypeBin" | "MacCgEvent" | "WinSendInput";
+export type InjectMethod = "RemoteDesktop" | "VirtualKeyboard" | "Uinput" | "XTest" | "WtypeBin" | "MacCgEvent" | "WinSendInput" | 
+/**  Test builds only (`e2e`): the text was appended to a file, nothing reached the desktop. */
+"FileSink";
 
 /**  At most 2 Hz. */
 export type JobEvent = {
