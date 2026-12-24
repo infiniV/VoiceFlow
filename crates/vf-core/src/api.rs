@@ -85,3 +85,10 @@ pub enum ExportFormat {
     Srt,
     Json,
 }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+pub struct ProviderRow {
+    pub provider: crate::Provider,
+    pub has_key: bool,
+    pub preset: bool,
+}

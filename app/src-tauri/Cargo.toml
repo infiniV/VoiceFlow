@@ -1,0 +1,44 @@
+[package]
+name = "voiceflow"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+default-run = "voiceflow"
+
+[lib]
+name = "voiceflow_lib"
+crate-type = ["rlib"]
+
+[features]
+# `voiceflow ptt start --audio-file <wav>`: the session's capture source reads the WAV instead of the mic.
+e2e = []
+layer-shell = ["vf-platform/layer-shell"]
+vulkan = ["vf-stt/vulkan"]
+
+[build-dependencies]
+tauri-build = { version = "2.8.1", features = [] }
+
+[dependencies]
+vf-core.workspace = true
+vf-audio = { path = "../../crates/vf-audio" }
+vf-input = { path = "../../crates/vf-input" }
+vf-llm = { path = "../../crates/vf-llm" }
+vf-meetings = { path = "../../crates/vf-meetings" }
+vf-output = { path = "../../crates/vf-output" }
+vf-platform = { path = "../../crates/vf-platform" }
+vf-store = { path = "../../crates/vf-store" }
+vf-stt = { path = "../../crates/vf-stt" }
+vf-text = { path = "../../crates/vf-text" }
+anyhow.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+specta.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "process", "time"] }
+tauri = { version = "2.13.1", features = ["tray-icon", "image-png", "protocol-asset", "specta"] }
+tauri-specta = { version = "=2.0.0-rc.30", features = ["derive", "typescript"] }
+specta-typescript = "0.0.16"
+tauri-plugin-single-instance = "2.5.5"
+tauri-plugin-autostart = "2.7.0"
+tauri-plugin-dialog = "2.9.0"
+tauri-plugin-log = "2.10.2"

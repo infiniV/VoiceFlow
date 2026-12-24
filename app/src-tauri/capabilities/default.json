@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Dashboard and overlay windows",
+  "windows": ["dashboard", "overlay"],
+  "permissions": ["core:default", "dialog:default", "autostart:default"]
+}

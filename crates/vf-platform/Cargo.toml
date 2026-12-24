@@ -5,8 +5,9 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-# Overlay as a wlr layer surface. Needs gtk-layer-shell-0 at build time; release builds enable it.
-layer-shell = ["dep:gtk-layer-shell"]
+# Overlay as a wlr layer surface through a direct FFI binding to libgtk-layer-shell (the gtk-layer-shell crate
+# pins gtk 0.18; Tauri 2.13 links gtk 0.19). Needs gtk-layer-shell-0 at build time; release builds enable it.
+layer-shell = []
 
 [dependencies]
 vf-core.workspace = true
@@ -15,6 +16,5 @@ log.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gtk = "0.18"
-gtk-layer-shell = { version = "0.8.2", features = ["v0_6"], optional = true }
-webkit2gtk-sys = "2.0"
+gtk = "0.19"
+webkit2gtk-sys = "3.1"
