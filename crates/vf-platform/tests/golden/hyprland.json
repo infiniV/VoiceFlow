@@ -1,0 +1,75 @@
+{
+  "caps": {
+    "os": "Linux",
+    "session": {
+      "Wayland": {
+        "compositor": "Hyprland"
+      }
+    },
+    "flatpak": false,
+    "hotkey": [
+      "Portal",
+      "CompositorBind"
+    ],
+    "inject": [
+      "VirtualKeyboard",
+      "Uinput"
+    ],
+    "clipboard": [
+      "DataControl",
+      "X11"
+    ],
+    "overlay": "LayerShell",
+    "tray": true,
+    "loopback": true
+  },
+  "rows": [
+    {
+      "capability": "hotkey",
+      "method": "Portal",
+      "state": "Degraded",
+      "why": "Hyprland lets the user, not the app, bind the key: add these lines to the Hyprland config",
+      "fix": {
+        "Snippet": {
+          "label": "Add to ~/.config/hypr/bindings.lua",
+          "text": "hl.bind(\"CTRL + Super_L\", hl.dsp.exec_cmd(\"voiceflow ptt start\"))\nhl.bind(\"CTRL + Super_L\", hl.dsp.exec_cmd(\"voiceflow ptt stop\"), { release = true })"
+        }
+      }
+    },
+    {
+      "capability": "paste",
+      "method": "VirtualKeyboard",
+      "state": "Ok",
+      "why": "Wayland virtual keyboard",
+      "fix": null
+    },
+    {
+      "capability": "clipboard",
+      "method": "DataControl",
+      "state": "Ok",
+      "why": "Wayland data-control, no focus needed",
+      "fix": null
+    },
+    {
+      "capability": "overlay",
+      "method": "LayerShell",
+      "state": "Ok",
+      "why": "Layer-shell overlay, click-through, never focused",
+      "fix": null
+    },
+    {
+      "capability": "tray",
+      "method": "StatusNotifierItem",
+      "state": "Ok",
+      "why": "Tray host present",
+      "fix": null
+    },
+    {
+      "capability": "loopback",
+      "method": null,
+      "state": "Ok",
+      "why": "System audio can be recorded for meetings",
+      "fix": null
+    }
+  ]
+}

@@ -1,0 +1,81 @@
+{
+  "caps": {
+    "os": "Linux",
+    "session": {
+      "Wayland": {
+        "compositor": "Sway"
+      }
+    },
+    "flatpak": false,
+    "hotkey": [
+      "CompositorBind"
+    ],
+    "inject": [],
+    "clipboard": [
+      "DataControl"
+    ],
+    "overlay": "LayerShell",
+    "tray": true,
+    "loopback": false
+  },
+  "rows": [
+    {
+      "capability": "hotkey",
+      "method": "CompositorBind",
+      "state": "Degraded",
+      "why": "No global-shortcut API here: bind the key in the desktop config",
+      "fix": {
+        "Snippet": {
+          "label": "Add to ~/.config/sway/config (i3: ~/.config/i3/config)",
+          "text": "bindsym Ctrl+Super_L exec voiceflow ptt start\nbindsym --release Ctrl+Super_L exec voiceflow ptt stop"
+        }
+      }
+    },
+    {
+      "capability": "paste",
+      "method": null,
+      "state": "Missing",
+      "why": "No way to send the paste keystroke",
+      "fix": {
+        "Command": {
+          "label": "Allow VoiceFlow to send the paste keystroke through /dev/uinput",
+          "cmd": "echo 'KERNEL==\"uinput\", SUBSYSTEM==\"misc\", TAG+=\"uaccess\", OPTIONS+=\"static_node=uinput\"' | sudo tee /etc/udev/rules.d/70-voiceflow-uinput.rules && sudo udevadm control --reload && sudo udevadm trigger --name-match=uinput",
+          "needs_root": true
+        }
+      }
+    },
+    {
+      "capability": "clipboard",
+      "method": "DataControl",
+      "state": "Ok",
+      "why": "Wayland data-control, no focus needed",
+      "fix": null
+    },
+    {
+      "capability": "overlay",
+      "method": "LayerShell",
+      "state": "Ok",
+      "why": "Layer-shell overlay, click-through, never focused",
+      "fix": null
+    },
+    {
+      "capability": "tray",
+      "method": "StatusNotifierItem",
+      "state": "Ok",
+      "why": "Tray host present",
+      "fix": null
+    },
+    {
+      "capability": "loopback",
+      "method": null,
+      "state": "Missing",
+      "why": "No PipeWire or PulseAudio server for system audio",
+      "fix": {
+        "Link": {
+          "label": "Install PipeWire with pipewire-pulse",
+          "url": "https://docs.pipewire.org/page_overview.html"
+        }
+      }
+    }
+  ]
+}

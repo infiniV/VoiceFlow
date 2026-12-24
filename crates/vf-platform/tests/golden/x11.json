@@ -1,0 +1,73 @@
+{
+  "caps": {
+    "os": "Linux",
+    "session": {
+      "X11": {
+        "wm": "i3"
+      }
+    },
+    "flatpak": false,
+    "hotkey": [
+      "X11",
+      "CompositorBind"
+    ],
+    "inject": [
+      "XTest"
+    ],
+    "clipboard": [
+      "X11"
+    ],
+    "overlay": "X11OverrideRedirect",
+    "tray": false,
+    "loopback": true
+  },
+  "rows": [
+    {
+      "capability": "hotkey",
+      "method": "X11",
+      "state": "Ok",
+      "why": "Native global hotkey",
+      "fix": null
+    },
+    {
+      "capability": "paste",
+      "method": "XTest",
+      "state": "Ok",
+      "why": "Native keystroke injection",
+      "fix": null
+    },
+    {
+      "capability": "clipboard",
+      "method": "X11",
+      "state": "Ok",
+      "why": "Native clipboard",
+      "fix": null
+    },
+    {
+      "capability": "overlay",
+      "method": "X11OverrideRedirect",
+      "state": "Ok",
+      "why": "Floating window that never takes focus",
+      "fix": null
+    },
+    {
+      "capability": "tray",
+      "method": null,
+      "state": "Missing",
+      "why": "No StatusNotifierItem host is running",
+      "fix": {
+        "Link": {
+          "label": "Run snixembed so an XEmbed tray shows the icon",
+          "url": "https://git.sr.ht/~steef/snixembed"
+        }
+      }
+    },
+    {
+      "capability": "loopback",
+      "method": null,
+      "state": "Ok",
+      "why": "System audio can be recorded for meetings",
+      "fix": null
+    }
+  ]
+}

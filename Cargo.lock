@@ -5601,10 +5601,15 @@ version = "2.0.0"
 dependencies = [
  "anyhow",
  "gtk",
+ "libc",
  "log",
+ "objc2",
+ "serde",
  "serde_json",
  "vf-core",
+ "wayland-client",
  "webkit2gtk-sys",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
