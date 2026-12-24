@@ -15,8 +15,9 @@ fn query_reads_output_larger_than_a_pipe_buffer() {
     let json = format!(
         "[{},{}]",
         filler.join(","),
-        r#"{"release": false, "description": "VoiceFlow: hold to dictate", "dispatcher": "__lua", "arg": "1"},
-           {"release": true, "description": "VoiceFlow: release", "dispatcher": "__lua", "arg": "2"}"#
+        r#"{"release": false, "description": "NAME: hold to dictate", "dispatcher": "__lua", "arg": "1"},
+           {"release": true, "description": "NAME: release", "dispatcher": "__lua", "arg": "2"}"#
+            .replace("NAME", vf_core::Profile::current().name)
     );
     assert!(json.len() > 128 * 1024);
     std::fs::write(dir.join("binds.json"), &json).unwrap();

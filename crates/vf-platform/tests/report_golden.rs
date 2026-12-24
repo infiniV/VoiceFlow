@@ -90,6 +90,11 @@ fn check(name: &str, caps: Capabilities) {
     if std::env::var_os("UPDATE_GOLDEN").is_some() {
         std::fs::write(&path, &actual).unwrap();
     }
+    // The goldens hold what an installed VoiceFlow says; tests run as a dev or test build.
+    let me = vf_core::Profile::current();
+    let actual = actual
+        .replace(&format!("{}:", me.app_id), "io.github.infiniv.VoiceFlow:")
+        .replace(&format!("{}:", me.name), "VoiceFlow:");
     let expected = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     assert_eq!(actual, expected, "{name}: report differs from {}", path.display());
 }

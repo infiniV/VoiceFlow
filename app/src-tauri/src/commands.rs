@@ -3,7 +3,7 @@ use crate::events::{LearnedEvent, LevelEvent, ModelEvent, PillEvent};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Arc;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 use vf_core::{
     CapabilityReport, CaptureSource, CorrectionEvent, DeviceInfo, DeviceKey, DeviceKind, DictationId, DictationRecord,
@@ -50,6 +50,9 @@ pub async fn set_settings(app: AppHandle, settings: Settings) -> Res<Settings> {
         AppError::new("invalid", msg)
     })?;
     let old = core.settings();
+    if new.general.launch_at_login && !old.general.launch_at_login && !vf_core::Profile::current().starts_at_login() {
+        return Err(AppError::new("dev_build", "Only an installed VoiceFlow can start when you log in"));
+    }
     core.put_settings(new.clone())?;
     if old.hotkeys != new.hotkeys
         && let Some(h) = core.hotkeys.lock().await.as_ref()
@@ -73,9 +76,9 @@ pub async fn set_settings(app: AppHandle, settings: Settings) -> Res<Settings> {
             }
         });
     }
-    if old.general.launch_at_login != new.general.launch_at_login && !core::headless() {
-        use tauri_plugin_autostart::ManagerExt;
-        let al = app.autolaunch();
+    if old.general.launch_at_login != new.general.launch_at_login
+        && let Some(al) = app.try_state::<tauri_plugin_autostart::AutoLaunchManager>()
+    {
         let r = if new.general.launch_at_login { al.enable() } else { al.disable() };
         if let Err(e) = r {
             log::warn!("autostart: {e}");
@@ -101,30 +104,55 @@ pub async fn get_paths(app: AppHandle) -> Res<Paths> {
     Ok(core::get(&app).paths.clone())
 }
 
+/// What the app has to tell the user about their files since it started, one sentence each.
+#[tauri::command]
+pub async fn notices(app: AppHandle) -> Res<Vec<String>> {
+    Ok(core::get(&app).notices.clone())
+}
+
+/// Is there a history of VoiceFlow 1 on this computer that has not been copied yet?
+#[tauri::command]
+pub async fn v1_waiting(app: AppHandle) -> Res<bool> {
+    Ok(core::v1_waiting(&core::get(&app)).is_some())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+pub struct V1Import {
+    pub dictations: u32,
+    pub meetings: u32,
+}
+
+/// Copies the history of VoiceFlow 1, only when the user asks. Nothing in its folder changes.
+#[tauri::command]
+pub async fn import_v1(app: AppHandle) -> Res<V1Import> {
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = ONE.try_lock().map_err(|_| AppError::new("busy", "VoiceFlow is already copying them"))?;
+    let core = core::get(&app);
+    let v1 = core::v1_waiting(&core).ok_or_else(|| not_found("an older VoiceFlow's history"))?;
+    let c = core.clone();
+    let report = tauri::async_runtime::spawn_blocking(move || core::import_v1(&c, &v1))
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))??;
+    if report.settings
+        && let Some(s) = report.v1_settings
+    {
+        set_settings(app, s).await?;
+    }
+    Ok(V1Import { dictations: report.dictations, meetings: report.recordings })
+}
+
 #[tauri::command]
 pub async fn reset_all(app: AppHandle, confirm: String) -> Res<()> {
     if confirm != "RESET" {
         return Err(AppError::new("invalid", "type RESET to confirm"));
     }
     let core = core::get(&app);
+    if core.stand_in {
+        return Err(AppError::new("history_closed", "VoiceFlow can't open your history now, so it can't erase it"));
+    }
     // A meeting that is still being recorded would write its file again.
     crate::meetings::discard(&core, None).await;
-    let all = HistoryQuery { search: None, offset: 0, limit: 0 };
-    for d in core.store.list_dictations(&all)?.items {
-        // A take that is still running would write its row again.
-        if let (Some(id), Some(_)) = (d.id, &d.outcome) {
-            core.store.delete_dictation(id)?;
-        }
-    }
-    for e in core.store.dictionary()? {
-        core.store.delete_entry(e.id)?;
-    }
-    for r in core.store.recordings()? {
-        if !r.imported_from_v1 {
-            let _ = std::fs::remove_file(&r.audio_path);
-        }
-        core.store.delete_recording(r.id)?;
-    }
+    core.store.erase()?;
     core.put_settings(Settings::default())?;
     Ok(())
 }
@@ -538,7 +566,7 @@ pub async fn meeting_start(app: AppHandle, mic: Option<DeviceKey>, loopback: Opt
         Ok(id) => id,
         Err(e) => {
             tauri::async_runtime::spawn_blocking(move || recorder.stop().ok()).await.ok();
-            let _ = std::fs::remove_file(&rec.audio_path);
+            let _ = vf_core::remove_inside(&core.paths.data_dir, &rec.audio_path);
             return Err(e.into());
         }
     };
@@ -616,11 +644,6 @@ pub async fn recording_update(
 pub async fn recording_delete(app: AppHandle, id: RecordingId) -> Res<()> {
     let core = core::get(&app);
     crate::meetings::discard(&core, Some(id)).await;
-    if let Some(r) = core.store.recording(id)?
-        && !r.imported_from_v1
-    {
-        let _ = std::fs::remove_file(&r.audio_path);
-    }
     core.jobs.cancel(id);
     core.store.delete_recording(id)?;
     Ok(())

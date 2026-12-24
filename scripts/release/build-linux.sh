@@ -14,10 +14,12 @@ CONF=(--config src-tauri/tauri.vulkan.conf.json --config src-tauri/tauri.linux-r
 if [ -n "${VF_BUILD_CONFIG:-}" ]; then CONF+=(--config "$VF_BUILD_CONFIG"); fi
 
 . scripts/release/vulkan-env.sh
+export VOICEFLOW_CHANNEL=release
 
 node scripts/release/licenses.mjs app/src-tauri/third-party-licenses.txt
 
 "${TAURI[@]}" build --no-bundle --features layer-shell,vulkan "${CONF[@]}"
+scripts/release/is-release.sh "$TARGET/release/voiceflow"
 
 # ggml drops the fast GPU shaders without an error when glslc cannot compile them.
 # The build script's log is `output` in older Cargo and `run/stdout` in newer.

@@ -124,11 +124,45 @@ read_only_folder() {
   mkdir -p "$D/e2e" # the harness writes its own logs there
   chmod 500 "$D" "$D"/{models,takes,recordings,audio,exports,logs}
   start || return
-  expect "takes=0 words=0 meetings=0 look=Dark keep=Days90 told=1" "can't write to $D"
+  expect "takes=0 words=2 meetings=0 look=Dark keep=Days90 told=1" "can't write to $D"
   stop
   chmod 700 "$D" "$D"/{models,takes,recordings,audio,exports,logs}
   name=read_only_folder_then_ok
   start && expect "$FULL told=0"
+}
+
+v1_import() {
+  local v1=$D.v1 before
+  mkdir -p "$v1/audio" "$v1/recordings"
+  echo "sound of v1" >"$v1/audio/history_1.wav"
+  echo "sound of a meeting" >"$v1/recordings/1.wav"
+  python3 -I -c 'import sqlite3,sys
+c = sqlite3.connect(sys.argv[1]); c.executescript("""
+CREATE TABLE history (id INTEGER PRIMARY KEY, text TEXT, char_count INT, word_count INT, created_at TEXT, audio_relpath TEXT, audio_duration_ms INT);
+INSERT INTO history VALUES (1, "from version one", 16, 3, "2026-06-01T10:00:00", "audio/history_1.wav", 900);
+CREATE TABLE recordings (id INTEGER PRIMARY KEY, title TEXT, audio_relpath TEXT, audio_channels INT, sources TEXT, created_at TEXT);
+INSERT INTO recordings VALUES (1, "old meeting", "recordings/1.wav", 1, "[]", "2026-06-01T10:00:00");"""); c.close()' "$v1/VoiceFlow.db"
+  before=$(cd "$v1" && find . -type f -exec sha256sum {} + | sort)
+  export VOICEFLOW_V1_DB=$v1/VoiceFlow.db
+  start || return
+  same not_by_itself "$(call v1_waiting | tr -d ' ')" '{"ok":true}'
+  expect "$FULL told=0"
+  same copied "$(call import_v1 | tr -d ' ')" '{"ok":{"dictations":1,"meetings":1}}'
+  expect "takes=4 words=2 meetings=3 look=Dark keep=Days90 told=0"
+  same only_once "$(call v1_waiting | tr -d ' ')" '{"ok":false}'
+  same audio_is_ours "$(cat "$D"/audio/v1-* "$D"/recordings/v1-* | wc -l)" 2
+  # An older 2.0 pointed at v1's own files. Those, a path with .. and a link out of the folder stay when all is erased.
+  ln -s "$v1/recordings/1.wav" "$D/recordings/link.wav"
+  script voiceflow.db "UPDATE dictations SET audio_path = '$v1/audio/history_1.wav' WHERE id = 1;
+    UPDATE dictations SET audio_path = '../$(basename "$v1")/audio/history_1.wav' WHERE id = 2;
+    UPDATE recordings SET audio_path = 'recordings/link.wav' WHERE id = 1;
+    UPDATE recordings SET audio_path = '$v1/recordings/1.wav' WHERE id = 2"
+  call recording_delete '{"id":2}' >/dev/null
+  call history_delete '{"id":1}' >/dev/null
+  same erased "$(call reset_all '{"confirm":"RESET"}' | tr -d ' ')" '{"ok":null}'
+  expect "takes=0 words=0 meetings=0 look=System keep=Forever told=0"
+  same ours_are_gone "$(ls "$D/audio" "$D/recordings" | grep -c v1-)" 0
+  same v1_untouched "$(cd "$v1" && find . -type f -exec sha256sum {} + | sort)" "$before"
 }
 
 # The folder every case starts from.
@@ -153,7 +187,7 @@ SELECT value, 'recordings/' || value || '.wav', 2, '[\"Mic\",\"Loopback\"]', '\"
 INSERT INTO recording_segments (recording_id, start_ms, end_ms, speaker, text) VALUES (1, 0, 900, '\"Me\"', 'hello')"
 rm -rf "$D/e2e" "$D/logs"/*
 
-cases=${VF_CASES:-unknown_setting wrong_setting unreadable_settings unknown_row_values newer_database failed_migration damaged_database partly_damaged_database read_only_folder}
+cases=${VF_CASES:-unknown_setting wrong_setting unreadable_settings unknown_row_values newer_database failed_migration damaged_database partly_damaged_database read_only_folder v1_import}
 for name in $cases; do
   cp -a "$work/seed" "$work/$name"
   # Beside each other: each has its own folder, display and bus, and mostly waits.

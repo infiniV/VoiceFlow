@@ -3,7 +3,7 @@
 # clip into the file sink, correct it and accept the suggested spelling, dictate again, drive the hotkey (tap, hold, slow
 # press), lose takes in every way (noise, cancel, missed speech, a kill) and find them in history, record a file-backed meeting (mic = silence,
 # loopback = JFK) and transcribe it, delete its folder and fill its disk while it records, and kill the app twice in the
-# middle of a transcript.
+# middle of a transcript. Before that, scripts/e2e-data.sh starts the app on damaged data folders.
 #
 # Env: VF_AGENT_SKIP_BUILD=1 reuse the binary; VF_AGENT_KEEP=1 keep the data dir; VF_AGENT_RESULTS results root
 # (default /tmp/vf-agent-results); plus scripts/vf-agent's (CARGO_TARGET_DIR, VF_AGENT_PROFILE, models).
@@ -58,6 +58,12 @@ if [ "${VF_AGENT_SKIP_BUILD:-0}" != 1 ]; then
   "$A" build >"$RES/build.log" 2>&1 || { pred FAIL build "see $RES/build.log"; exit 1; }
 fi
 [ -f "$JFK" ] || { pred FAIL preflight "no JFK clip at $JFK"; exit 1; }
+
+# Damaged settings, databases and folders, a failed migration and the v1 import, each on its own folder.
+while read -r verdict name detail; do
+  case $verdict in PASS | FAIL) pred "$verdict" "$name" "${detail#:: }" ;; esac
+done < <("$ROOT/scripts/e2e-data.sh" "$RES/data" 2>"$RES/data.err")
+[ "$(grep -c ' data\.' "$SUMMARY")" -ge 25 ] || pred FAIL data.ran "$(tail -3 "$RES/data.err")"
 
 out=$("$A" start 2>&1)
 VF_AGENT_DATA=$(echo "$out" | sed -n 's/^DATA=//p')

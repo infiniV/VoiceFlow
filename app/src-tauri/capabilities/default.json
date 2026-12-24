@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Dashboard and overlay windows",
   "windows": ["dashboard", "overlay"],
-  "permissions": ["core:default", "core:webview:allow-set-webview-zoom", "dialog:default", "autostart:default"]
+  "permissions": ["core:default", "core:webview:allow-set-webview-zoom", "dialog:default"]
 }

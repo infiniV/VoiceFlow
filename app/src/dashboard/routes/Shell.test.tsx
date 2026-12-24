@@ -42,6 +42,12 @@ describe("shell", () => {
     await waitFor(() => expect(callsOf(calls, "historyList").length).toBe(before + 1));
   });
 
+  it.each([true, false])("says what happened to the user's files, onboarded: %s", async (onboarded) => {
+    renderRoute("/", { onboarded, notices: ["Your history file is damaged.", "Your settings were reset."] });
+    expect(await screen.findByText("Your history file is damaged.")).toBeInTheDocument();
+    expect(screen.getByText("Your settings were reset.")).toBeInTheDocument();
+  });
+
   it("sends a fresh install to onboarding", async () => {
     renderRoute("/", { onboarded: false });
     expect(await screen.findByText("Hold a key. Speak. Release.")).toBeInTheDocument();

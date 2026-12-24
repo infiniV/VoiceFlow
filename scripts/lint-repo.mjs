@@ -90,6 +90,28 @@ for (const f of files.filter((f) => /^(crates|app\/src-tauri|app\/src|scripts|\.
     });
 }
 
+// 8. Only the profile names places and identities, so a dev build can't reach the installed app's (tests may name them).
+// 9. Files are deleted through vf_core::remove_inside, which stays inside our own folder. The others here remove a file
+//    they were just writing themselves, or the harness's own socket.
+const names = /io\.github\.infiniv\.VoiceFlow|"\.?VoiceFlow"|VOICEFLOW_(DATA_DIR|V1_DB|CHANNEL)"/;
+const deletes = /\bremove_(file|dir|dir_all)\(/;
+const mayDelete = new Set([
+  "crates/vf-core/src/profile.rs",
+  "crates/vf-audio/src/decode.rs",
+  "crates/vf-meetings/src/recorder.rs",
+  "crates/vf-meetings/src/wav.rs",
+  "app/src-tauri/src/e2e/control.rs",
+  "app/src-tauri/src/transcribe_cli.rs",
+]);
+for (const f of files.filter((f) => /^(crates\/[^/]+|app\/src-tauri)\/src\/.*\.rs$/.test(f))) {
+  const [runtime] = read(f).split(/^#\[cfg\(test\)\]\r?\n(?=mod |#\[)/m);
+  runtime.split("\n").forEach((line, i) => {
+    if (/^\s*\/\//.test(line)) return;
+    if (f !== "crates/vf-core/src/profile.rs" && names.test(line)) fail("profile-names", `${f}:${i + 1}: ask vf_core::Profile: ${line.trim()}`);
+    if (!mayDelete.has(f) && deletes.test(line)) fail("remove-inside", `${f}:${i + 1}: use vf_core::remove_inside: ${line.trim()}`);
+  });
+}
+
 if (errors.length) {
   console.error(errors.join("\n"));
   console.error(`\nlint-repo: ${errors.length} problem(s)`);

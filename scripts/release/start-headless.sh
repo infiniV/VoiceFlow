@@ -2,7 +2,7 @@
 # Starts an unpacked package's own program and waits for its tray icon, with nothing on the screen and nothing installed.
 #   scripts/release/start-headless.sh UNPACKED/usr/bin/voiceflow        (an AppImage: squashfs-root/AppRun)
 # Same isolation as scripts/vf-agent (private broadway display and D-Bus), plus a throwaway HOME, because a package has
-# no --headless: it writes its desktop file and looks for a v1 to import.
+# no --headless: it runs as the installed app and writes where that one does.
 set -euo pipefail
 bin=$(realpath "${1:?usage: start-headless.sh PROGRAM}")
 name=${bin#"$PWD"/}
@@ -16,8 +16,7 @@ cleanup() {
 trap cleanup EXIT
 fail() { echo "FAIL $name: $*" >&2; tail -30 "$home/app.log" >&2 2>/dev/null || true; exit 1; }
 mkdir -m 700 "$home/run"
-clean=(env -i "PATH=$PATH" "LANG=C.UTF-8" "HOME=$home" "XDG_RUNTIME_DIR=$home/run" XDG_SESSION_TYPE=tty NO_AT_BRIDGE=1
-  "VOICEFLOW_DATA_DIR=$home/data" "VOICEFLOW_V1_DB=$home/none")
+clean=(env -i "PATH=$PATH" "LANG=C.UTF-8" "HOME=$home" "XDG_RUNTIME_DIR=$home/run" XDG_SESSION_TYPE=tty NO_AT_BRIDGE=1)
 
 "${clean[@]}" "$bin" doctor >"$home/doctor.json" 2>"$home/app.log" || fail "voiceflow doctor failed"
 grep -q '"rows"' "$home/doctor.json" || fail "voiceflow doctor printed no rows"
@@ -41,3 +40,5 @@ sleep 3
 kill -0 $app 2>/dev/null || fail "the app died after starting"
 if grep -q panicked "$home/app.log"; then fail "the app panicked"; fi
 echo "PASS $name: the app starts and keeps running"
+[ -f "$home/.local/share/VoiceFlow/voiceflow.db" ] || fail "its data is not in the release folder: $(ls "$home/.local/share")"
+echo "PASS $name: it is the release profile"

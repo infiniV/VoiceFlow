@@ -6,7 +6,7 @@ use crate::core::{Core, now_iso};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
-use vf_core::{DictationRecord, Empty, Kept, MIN_TAKE_MS, ModelStatus, Outcome, SAMPLE_RATE};
+use vf_core::{DictationRecord, Empty, Kept, MIN_TAKE_MS, ModelStatus, Outcome, SAMPLE_RATE, remove_inside};
 use vf_store::NewTake;
 
 const SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
@@ -38,7 +38,7 @@ fn unfinished_file(core: &Core, path: &Path) -> anyhow::Result<Option<DictationR
         && r.outcome.is_some()
     {
         if !r.has_audio {
-            std::fs::remove_file(path)?;
+            remove_inside(&core.paths.takes, path)?;
         }
         return Ok(None);
     }
@@ -46,7 +46,7 @@ fn unfinished_file(core: &Core, path: &Path) -> anyhow::Result<Option<DictationR
     if audio_ms < MIN_TAKE_MS {
         match row.and_then(|r| r.id) {
             Some(id) => core.store.delete_dictation(id)?,
-            None => std::fs::remove_file(path)?,
+            None => drop(remove_inside(&core.paths.takes, path)?),
         }
         return Ok(None);
     }
@@ -130,6 +130,11 @@ pub fn sweep(core: &Arc<Core>) {
             let (now, retention) = (now_iso(), core.settings().history.retention);
             let rows = core.store.apply_retention(retention, &now);
             let audio = core.store.sweep_audio(&now);
+            match core.store.sweep_copies(retention) {
+                Ok(0) => {}
+                Ok(n) => log::info!("sweep: deleted {n} old copies of the history"),
+                Err(e) => log::warn!("sweep: {e:#}"),
+            }
             match rows.and_then(|r| Ok((r.len(), audio?.len()))) {
                 Ok((0, 0)) => {}
                 Ok((old, aged)) => log::info!("sweep: deleted {old} audio files with their rows and {aged} past a day"),

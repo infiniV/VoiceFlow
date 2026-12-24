@@ -68,6 +68,8 @@ function Page({ settings: s, save }: { settings: Settings_Serialize; save: (p: S
   const models = useLoad(() => commands.listModels());
   const engine = useLoad(() => commands.engineInfo());
   const report = useLoad(() => commands.getCapabilities());
+  const v1 = useLoad(() => commands.v1Waiting());
+  const [copying, setCopying] = useState(false);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -84,7 +86,8 @@ function Page({ settings: s, save }: { settings: Settings_Serialize; save: (p: S
 
   const searching = query.trim() !== "";
   const older = olderChoices(s);
-  const shown = (r: Row) => (r.id !== "older" || older.length > 0) && (!searching || matches(r.id, query));
+  const here = (r: Row) => (r.id === "older" ? older.length > 0 : r.id !== "v1" || v1.data === true);
+  const shown = (r: Row) => here(r) && (!searching || matches(r.id, query));
 
   /** Saves a key, unless another row has it. The hands-free key gives way to the talk key: they do the same. */
   const setKey = async (field: KeyField, chord: Chord | null, also: Settings_Deserialize["hotkeys"] = {}) => {
@@ -113,6 +116,18 @@ function Page({ settings: s, save }: { settings: Settings_Serialize; save: (p: S
     const patch = (value: (o: (typeof older)[number]) => unknown) => older.reduce<Settings_Deserialize>((p, o) => setPath(p, o.path, value(o)), {});
     const back = patch((o) => getPath(s, o.path));
     if (await save(patch((o) => o.auto))) toast.push("VoiceFlow decides these now.", { action: { label: "Undo", run: () => void save(back) } });
+  };
+
+  const copyV1 = async () => {
+    setCopying(true);
+    try {
+      const got = await commands.importV1();
+      toast.push(`Copied ${plural(got.dictations, "dictation")} and ${plural(got.meetings, "meeting")}.`);
+      v1.setData(false);
+    } catch (e) {
+      toast.push(`Nothing was copied: ${errorMessage(e)}`, { tone: "error" });
+    }
+    setCopying(false);
   };
 
   const model = models.data?.find((m) => m.spec.id === s.stt.model);
@@ -259,6 +274,13 @@ function Page({ settings: s, save }: { settings: Settings_Serialize; save: (p: S
           </ul>
         ),
       }),
+    v1: () =>
+      plain(
+        "v1",
+        <Button disabled={copying} onClick={() => void copyV1()}>
+          {copying ? "Copying…" : "Copy"}
+        </Button>,
+      ),
     computer: () =>
       plain(
         "computer",
@@ -296,7 +318,7 @@ function Page({ settings: s, save }: { settings: Settings_Serialize; save: (p: S
         </p>
       )}
       {groups.map(({ id, title }) => {
-        const mine = rows.filter((r) => r.group === id && (r.id !== "older" || older.length > 0));
+        const mine = rows.filter((r) => r.group === id && here(r));
         const hidden = !mine.some(shown);
         const list = mine.map((r) => draw[r.id]());
         return id !== "rare" ? (
