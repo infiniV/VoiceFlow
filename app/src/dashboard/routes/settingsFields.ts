@@ -57,6 +57,7 @@ export const fields: Field[] = [
   { path: "stt.language", section: "stt", label: "Language", kind: { type: "language" } },
   { path: "stt.compute", section: "stt", label: "Compute", kind: { type: "enum", options: opts(["Auto", "Auto"], ["Cpu", "CPU"], ["Gpu", "GPU"]) } },
   { path: "stt.incremental", section: "stt", label: "Decode while you speak", help: "Transcribes finished phrases while the key is held, so release-to-paste is near instant.", kind: bool },
+  { path: "stt.unload_after", section: "stt", label: "Free memory when idle", help: "Unloads the speech model after this long without dictation. The next key press reloads it while you speak.", kind: { type: "enum", options: opts(["Never", "Never"], ["Min5", "5 min"], ["Min15", "15 min"], ["Hour1", "1 hour"]) } },
 
   { path: "text.fillers", section: "text", label: "Remove filler words", help: "um, uh, you know", kind: bool },
   { path: "text.spoken_punctuation", section: "text", label: "Spoken punctuation", help: "Say “comma”, “period”, “new line”.", kind: bool },

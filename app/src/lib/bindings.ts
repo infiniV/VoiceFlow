@@ -821,6 +821,7 @@ export type Stt_Deserialize = {
 	language?: Language,
 	compute?: ComputePref,
 	incremental?: boolean,
+	unload_after?: UnloadAfter,
 };
 
 export type Stt_Serialize = {
@@ -828,6 +829,7 @@ export type Stt_Serialize = {
 	language: Language,
 	compute: ComputePref,
 	incremental: boolean,
+	unload_after: UnloadAfter,
 };
 
 export type Style = "Natural" | "Formal" | "Casual" | "Code";
@@ -865,6 +867,9 @@ export type Ui_Serialize = {
 	overlay_position: OverlayPosition,
 	reduced_motion: boolean,
 };
+
+/**  How long the dictation STT worker may sit idle before it exits to return its memory. */
+export type UnloadAfter = "Never" | "Min5" | "Min15" | "Hour1";
 
 /* Tauri Specta runtime */
 type EventEmit<T> = [T] extends [null] ? () => Promise<void> : (payload: T) => Promise<void>;

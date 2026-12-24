@@ -274,3 +274,16 @@ fn summary_without_a_transcript_fails() {
     q.enqueue(job(6, JobKind::Summarize, "x.wav", 2));
     assert!(matches!(until_terminal(&mut rx, 6, &mut Vec::new()).state, JobState::Failed { .. }));
 }
+
+#[test]
+fn is_idle_is_false_until_the_last_job_reports_terminal() {
+    let (_engine, q, mut rx) = setup(None);
+    assert!(q.is_idle());
+    q.enqueue(job(1, JobKind::Transcribe, "a.wav", 1));
+    q.enqueue(job(2, JobKind::Transcribe, "b.wav", 1));
+    let mut seen = Vec::new();
+    until_terminal(&mut rx, 1, &mut seen);
+    assert!(!q.is_idle(), "job 2 is still queued or running when job 1 finishes");
+    until_terminal(&mut rx, 2, &mut seen);
+    assert!(q.is_idle(), "idle as soon as the last terminal update is received");
+}

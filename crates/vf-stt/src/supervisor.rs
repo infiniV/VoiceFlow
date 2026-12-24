@@ -10,6 +10,7 @@ use vf_core::{Channel, ComputePref, EngineInfo, ModelSpec, Result, SessionId, Sp
 
 const LOAD_TIMEOUT: Duration = Duration::from_secs(180);
 const FINISH_TIMEOUT: Duration = Duration::from_secs(120);
+const UNLOAD_GRACE: Duration = Duration::from_secs(1);
 
 /// Spawns `exe stt-worker`, restarts it on crash, and restarts it CPU-only after a GPU fault.
 pub struct Supervisor {
@@ -34,6 +35,8 @@ struct State {
     session: Option<(SessionId, SttOptions, Vec<f32>)>,
     spawns: u32,
     loads: u32,
+    /// Set by `unload`; the next `ensure` respawn is a reload, not a crash restart.
+    unloaded: bool,
 }
 
 enum Failure {
@@ -118,6 +121,9 @@ impl Supervisor {
         }
         st.worker = Some(self.spawn().map_err(Failure::Fatal)?);
         st.spawns += 1;
+        if std::mem::take(&mut st.unloaded) {
+            st.loads += 1;
+        }
         let Some((spec, path, compute)) = st.model.clone() else { return Ok(()) };
         let compute = if st.cpu_only { ComputePref::Cpu } else { compute };
         let info = self.call(st, &Request::Load { spec, path, compute }, LOAD_TIMEOUT, None).await?;
@@ -181,6 +187,30 @@ impl Supervisor {
                     self.kill(st).await;
                     return Err(Failure::Retry(anyhow!("stt worker timed out")));
                 }
+            }
+        }
+    }
+
+    /// Stops the worker to return its memory: asks it to shut down, kills it after 1 s. The model choice is
+    /// kept, so the next `begin`, `transcribe_file` or `load` respawns and reloads it. Waits for any call in
+    /// flight, since calls hold the state lock.
+    pub async fn unload(&self) {
+        let mut st = self.state.lock().await;
+        self.set_info(None);
+        let Some(mut w) = st.worker.take() else { return };
+        // A held session survives: `finish` replays it onto a fresh worker.
+        st.unloaded = st.model.is_some();
+        let pid = w.child.id();
+        if let Ok(frame) = protocol::encode(&Request::Shutdown) {
+            let _ = w.stdin.write_all(&frame).await;
+            let _ = w.stdin.flush().await;
+        }
+        drop(w.stdin);
+        match tokio::time::timeout(UNLOAD_GRACE, w.child.wait()).await {
+            Ok(_) => log::info!("stt worker {pid:?} unloaded"),
+            Err(_) => {
+                log::warn!("stt worker {pid:?} did not exit within {UNLOAD_GRACE:?}; killing it");
+                let _ = w.child.kill().await;
             }
         }
     }
