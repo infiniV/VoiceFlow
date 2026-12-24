@@ -93,8 +93,9 @@ mod tests {
         let path = std::env::temp_dir().join(format!("vf-sink-{}-esc.txt", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let out = Output::file_sink(&path, Some(std::sync::Arc::new(|| true)));
-        rt().block_on(out.deliver("hello", None, &vf_core::Output::default())).unwrap();
+        let d = rt().block_on(out.deliver("hello", None, &vf_core::Output::default())).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), super::ESCAPE);
+        assert!(!matches!(d, Delivery::Pasted { .. }), "an escape code is not the text: {d:?}");
         std::fs::remove_file(&path).unwrap();
     }
 

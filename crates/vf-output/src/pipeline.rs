@@ -293,4 +293,12 @@ mod tests {
             .unwrap();
         assert_eq!(log(&clip)[0], "set: hi :true");
     }
+
+    #[test]
+    fn a_long_text_into_a_terminal_goes_in_parts() {
+        let inj = FakeInjector::new(InjectMethod::VirtualKeyboard, true);
+        let p = pipeline(Arc::default(), vec![inj.clone()]);
+        p.deliver(&"word ".repeat(400), Some(&AppId("foot".into())), &vf_core::Output::default()).unwrap();
+        assert!(inj.sent.lock().unwrap().len() >= 3);
+    }
 }

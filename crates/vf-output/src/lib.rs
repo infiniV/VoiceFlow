@@ -192,4 +192,13 @@ mod tests {
         s.chord = PasteChord::Auto;
         assert_eq!(resolve_chord(&s, Some(&app("foot"))), default_chord());
     }
+
+    #[test]
+    fn terminals_get_ctrl_shift_v_and_the_rest_ctrl_v() {
+        let s = vf_core::Output::default();
+        for id in ["foot", "kitty", "Alacritty", "com.mitchellh.ghostty", "org.wezfurlong.wezterm", "org.gnome.Terminal"] {
+            assert_eq!(resolve_chord(&s, Some(&app(id))), PasteChord::CtrlShiftV, "{id}");
+        }
+        assert_eq!(resolve_chord(&s, Some(&app("firefox"))), PasteChord::CtrlV);
+    }
 }
