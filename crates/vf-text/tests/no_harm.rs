@@ -1,0 +1,79 @@
+//! Sentences and corrections that earlier rules damaged. Every sentence here is said on purpose, so the default
+//! settings must leave it alone, and one correction must never change the next dictation.
+
+use vf_core::{EntrySource, RulePhase, Text};
+use vf_text::{learn, replace, rules};
+
+/// (said, wanted) with default settings. The first 13 come from the product review.
+const SENTENCES: &[(&str, &str)] = &[
+    ("The trial period ends on Friday.", "The trial period ends on Friday."),
+    (
+        "Add a colon after the key and a comma after the value.",
+        "Add a colon after the key and a comma after the value.",
+    ),
+    ("Remove the trailing comma in package.json.", "Remove the trailing comma in package.json."),
+    ("Split on the comma, then trim each part.", "Split on the comma, then trim each part."),
+    ("Print a new line after each row.", "Print a new line after each row."),
+    ("The new line item needs a price.", "The new line item needs a price."),
+    ("Use a 5 mm drill bit.", "Use a 5 mm drill bit."),
+    ("The ER was full.", "The ER was full."),
+    ("Scratch that itch with a small refactor.", "Scratch that itch with a small refactor."),
+    (
+        "Refactor the parser. Fix the tests. No wait, scratch that. Only fix the tests.",
+        "Refactor the parser. Fix the tests. No wait, scratch that. Only fix the tests.",
+    ),
+    (
+        "Run it on src slash main dot rs with dash dash verbose.",
+        "Run it on src slash main dot rs with dash dash verbose.",
+    ),
+    ("Uh, I think, um, we should, you know, ship it.", "I think, we should, you know, ship it."),
+    ("Add a question mark icon to the toolbar.", "Add a question mark icon to the toolbar."),
+];
+
+/// (pasted, corrected to, said next). The next dictation must come out as said.
+const EDITS: &[(&str, &str, &str)] = &[
+    ("Put it over their.", "Put it over there.", "Their tests are failing."),
+    ("I want to by it.", "I want to buy it.", "Sort by date and group by user."),
+    ("Merge the to branches.", "Merge the two branches.", "I want to go to the store."),
+    ("Check the right path.", "Check the write path.", "Is that the right answer?"),
+    ("Update the red model.", "Update the read model.", "Make the button red."),
+    ("The affect is small.", "The effect is small.", "Does this affect users?"),
+    ("Use cloud code here.", "Use Claude Code here.", "Our cloud code runs on AWS."),
+    ("Ask clawed about it.", "Ask Claude about it.", "The cat clawed the sofa."),
+    ("Use the cloud model.", "Use the Claude model.", "Deploy to the cloud."),
+    ("Fix the form.", "Fix the from.", "Submit the form."),
+    ("Then we ship.", "Than we ship.", "Then run the tests."),
+    ("Use tokyo for async.", "Use tokio for async.", "I am flying to Tokyo."),
+    ("Open the superbase dashboard.", "Open the Supabase dashboard.", "Superbase is down."),
+    ("Delete the cash.", "Delete the cache.", "Pay in cash."),
+];
+
+#[test]
+fn default_rules_leave_normal_speech_alone() {
+    let cfg = Text::default();
+    let failures: Vec<String> = SENTENCES
+        .iter()
+        .filter_map(|(said, want)| {
+            let got = rules::apply(said, &cfg);
+            (got != *want).then(|| format!("{said:?} -> {got:?}, want {want:?}"))
+        })
+        .collect();
+    assert!(failures.is_empty(), "{} of {} changed:\n{}", failures.len(), SENTENCES.len(), failures.join("\n"));
+}
+
+#[test]
+fn one_correction_never_changes_the_next_dictation() {
+    let mut failures = Vec::new();
+    for (pasted, fin, next) in EDITS {
+        let ops = learn::align(pasted, fin);
+        let mut rules = learn::observe(&ops, &[], &[], EntrySource::HistoryEdit, true, "now").rules;
+        for (i, r) in rules.iter_mut().enumerate() {
+            r.id = i as i64 + 1;
+        }
+        let (got, _) = replace::apply(next, &rules, None, RulePhase::PostStt);
+        if got != *next {
+            failures.push(format!("{pasted:?} => {fin:?}: {next:?} -> {got:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{} of {} changed:\n{}", failures.len(), EDITS.len(), failures.join("\n"));
+}
