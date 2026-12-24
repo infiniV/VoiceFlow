@@ -14,7 +14,6 @@ use x11rb::protocol::xproto::{
 };
 use x11rb::rust_connection::RustConnection;
 
-/// Unblocks the event thread so it can see the stop flag.
 pub struct Waker {
     conn: Arc<RustConnection>,
     window: Window,

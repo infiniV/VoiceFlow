@@ -1,5 +1,3 @@
-//! Capability probe and report, `voiceflow doctor`, the WebKit env policy and overlay surface styling.
-
 mod facts;
 pub mod linux_env;
 pub mod overlay;

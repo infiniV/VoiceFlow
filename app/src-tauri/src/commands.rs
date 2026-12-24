@@ -1,6 +1,3 @@
-//! Every command of CONTRACTS §5. Each takes the `AppHandle` and works on the shared [`Core`]; the `e2e` CLI
-//! calls these same functions.
-
 use crate::core::{self, ActiveMeeting, Core, lock, now_iso};
 use crate::events::{LearnedEvent, LevelEvent, ModelEvent};
 use serde::{Deserialize, Serialize};
@@ -41,7 +38,6 @@ fn not_found(what: &str) -> AppError {
     AppError::new("not_found", format!("{what} not found"))
 }
 
-// settings
 #[tauri::command]
 pub async fn get_settings(app: AppHandle) -> Res<Settings> {
     Ok(core::get(&app).settings())
@@ -86,7 +82,6 @@ pub async fn set_settings(app: AppHandle, settings: Settings) -> Res<Settings> {
     Ok(new)
 }
 
-// system
 #[tauri::command]
 pub async fn get_capabilities(app: AppHandle) -> Res<CapabilityReport> {
     Ok(core::get(&app).report())
@@ -122,7 +117,6 @@ pub async fn reset_all(app: AppHandle, confirm: String) -> Res<()> {
     Ok(())
 }
 
-// dictation
 #[tauri::command]
 pub async fn dictation_start(app: AppHandle) -> Res<()> {
     core::get(&app).send(Input::CliStart);
@@ -152,7 +146,6 @@ pub async fn paste_last(app: AppHandle) -> Res<()> {
     paste_last_impl(&core::get(&app)).await
 }
 
-// audio
 #[tauri::command]
 pub async fn list_devices() -> Res<Vec<DeviceInfo>> {
     Ok(tauri::async_runtime::spawn_blocking(vf_audio::list_devices).await.map_err(|e| anyhow::anyhow!("{e}"))??)
@@ -186,7 +179,6 @@ pub async fn mic_test(app: AppHandle, on: bool) -> Res<()> {
     Ok(())
 }
 
-// models
 fn row(core: &Core, spec: vf_core::ModelSpec, selected: &ModelId) -> ModelRow {
     let status = core.downloader.status(&spec);
     let selected = &spec.id == selected;
@@ -200,7 +192,6 @@ pub async fn list_models(app: AppHandle) -> Res<Vec<ModelRow>> {
     Ok(core.models().into_iter().map(|m| row(&core, m, &sel)).collect())
 }
 
-/// Downloads `spec` and the VAD model next to it, emitting `ModelEvent`s.
 async fn download(core: Arc<Core>, spec: vf_core::ModelSpec) -> anyhow::Result<()> {
     for spec in [vf_stt::catalog::vad(), spec] {
         let (tx, mut rx) = tokio::sync::mpsc::channel::<ModelStatus>(16);
@@ -280,7 +271,6 @@ pub async fn import_model_file(app: AppHandle, path: PathBuf) -> Res<ModelRow> {
     Ok(row(&core, spec, &core.settings().stt.model))
 }
 
-// history
 #[tauri::command]
 pub async fn history_list(app: AppHandle, query: HistoryQuery) -> Res<Page<DictationRecord>> {
     let page = core::get(&app).store.list_dictations(&query)?;
@@ -385,7 +375,6 @@ pub async fn learning_metrics(app: AppHandle) -> Res<LearningMetrics> {
     })
 }
 
-// dictionary
 #[tauri::command]
 pub async fn dictionary_list(app: AppHandle) -> Res<Vec<DictionaryEntry>> {
     Ok(core::get(&app).store.dictionary()?)
@@ -446,7 +435,6 @@ pub async fn dictionary_delete(app: AppHandle, id: EntryId) -> Res<()> {
     Ok(core::get(&app).store.delete_entry(id)?)
 }
 
-// providers
 #[tauri::command]
 pub async fn providers_list(app: AppHandle) -> Res<Vec<ProviderRow>> {
     let core = core::get(&app);
@@ -502,7 +490,6 @@ pub async fn provider_models(app: AppHandle, id: ProviderId) -> Res<Vec<String>>
     Ok(vf_llm::list_models(&p).await?)
 }
 
-// meetings
 #[tauri::command]
 pub async fn meeting_sources() -> Res<Vec<DeviceInfo>> {
     list_devices().await
@@ -788,7 +775,6 @@ pub async fn recording_import(app: AppHandle, path: PathBuf) -> Res<Recording> {
     Ok(rec)
 }
 
-// app
 #[tauri::command]
 pub async fn open_dashboard(app: AppHandle, route: String) -> Res<()> {
     crate::windows::open_dashboard(&app, &route).map_err(|e| AppError::new("window", e.to_string()))

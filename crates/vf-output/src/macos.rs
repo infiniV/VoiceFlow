@@ -72,7 +72,6 @@ unsafe extern "C" {
     fn objc_msgSend();
 }
 
-/// `NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier`.
 pub(crate) fn focused_app() -> Option<AppId> {
     type MsgSend = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;
     type MsgSendStr = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *const c_char;

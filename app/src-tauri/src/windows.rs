@@ -1,6 +1,5 @@
-//! Lazy windows: created on open, destroyed on close (research 03 §9.4). The overlay is created on first use and
-//! destroyed after 30 s idle; without an overlay surface (`OverlayMethod::None`) it is never created, because a
-//! normal toplevel would take focus from the paste target.
+//! Without an overlay surface (`OverlayMethod::None`) the overlay is never created: a normal toplevel would take
+//! focus from the paste target.
 
 use crate::core::Core;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -32,7 +31,6 @@ pub fn open_dashboard(app: &AppHandle, route: &str) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Shows the overlay while a session runs and schedules its destruction after 30 s idle.
 pub fn on_phase(core: &Core, phase: &Phase) {
     if core.caps.overlay == OverlayMethod::None || !core.settings().ui.overlay {
         return;

@@ -166,7 +166,6 @@ mod tests {
         to_hotkey(&s.parse::<Chord>().unwrap()).map(|h| h.to_string())
     }
 
-    /// 30 user-typed strings: vf-core parses and normalizes, vf-input maps to the handy-keys pattern.
     #[test]
     fn thirty_chords_parse_and_map() {
         let cases: [(&str, &str, Option<&str>); 30] = [

@@ -26,8 +26,6 @@ fn row(id: i64, path: &Path, state: RecordingState) -> Recording {
     }
 }
 
-/// Records `secs` of stereo audio and copies the file mid-recording, before `stop` fixes the header: the state a
-/// crash leaves behind.
 fn crashed_recording(name: &str, secs: u64) -> PathBuf {
     let live = tmp(&format!("{name}.live.wav"));
     let clock = Arc::new(FakeClock::default());
@@ -53,7 +51,6 @@ fn truncated_wavs_of_unfinished_rows_are_repaired() {
     let dir = tmp("rec-dir").with_extension("d");
     std::fs::create_dir_all(&dir).unwrap();
 
-    // Crash copy with a stale header, then a torn write: half a stereo frame at the end.
     let a = crashed_recording("a", 12);
     let on_disk = std::fs::metadata(&a).unwrap().len();
     let stale = read_wav_info(&a).unwrap().declared_bytes;
@@ -62,7 +59,6 @@ fn truncated_wavs_of_unfinished_rows_are_repaired() {
     let data_bytes = on_disk - 44;
     let want_ms = data_bytes / 4 * 1000 / 16_000;
 
-    // A file whose header was never updated (sizes 0), resolved relative to `dir`.
     let b_rel = PathBuf::from("b.wav");
     let mut b = std::fs::read(&a).unwrap();
     b.truncate(44 + 16_000 * 2 * 3 + 1);

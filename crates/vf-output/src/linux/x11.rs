@@ -19,7 +19,6 @@ fn keysym(key: Key) -> u32 {
     }
 }
 
-/// XTest on a native X11 session.
 pub(crate) struct XTest {
     conn: Mutex<Option<(RustConnection, Window)>>,
 }

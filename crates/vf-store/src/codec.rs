@@ -1,5 +1,3 @@
-//! Every enum and list column holds the `serde_json` encoding of its vf-core type.
-
 use rusqlite::Row;
 use rusqlite::types::Type;
 use serde::Serialize;

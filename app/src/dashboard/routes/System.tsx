@@ -1,7 +1,7 @@
 import { Copy, ExternalLink, Settings as SettingsIcon } from "lucide-react";
 import { useNavigate } from "react-router";
 import { commands, events } from "@/lib/bindings";
-import type { CapabilityReport_Serialize, CheckRow_Serialize, CheckState, Fix, Session_Serialize } from "@/lib/bindings";
+import type { CheckRow_Serialize, CheckState, Fix, Session_Serialize } from "@/lib/bindings";
 import { copyText, errorMessage } from "@/lib/platform";
 import { Badge, Button, IconButton, PageHeader, Panel, useToast } from "@/dashboard/components/ui";
 import { useEvent, useLoad } from "@/dashboard/hooks";
@@ -33,7 +33,7 @@ function useCopy() {
 export function SystemPage() {
   const report = useLoad(() => commands.getCapabilities());
   const paths = useLoad(() => commands.getPaths());
-  useEvent(events.capabilitiesEvent, (r) => report.setData(r as CapabilityReport_Serialize));
+  useEvent(events.capabilitiesEvent, (r) => report.setData(r));
   const copy = useCopy();
   const data = report.data;
   const counts = data?.rows.reduce<Record<CheckState, number>>((acc, r) => ({ ...acc, [r.state]: acc[r.state] + 1 }), { Ok: 0, Degraded: 0, Missing: 0 });

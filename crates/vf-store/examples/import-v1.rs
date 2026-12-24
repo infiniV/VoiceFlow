@@ -1,6 +1,3 @@
-//! `VOICEFLOW_DATA_DIR=<dir> cargo run -p vf-store --example import-v1 -- ~/.VoiceFlow/VoiceFlow.db`
-//! Imports a v1 database into `<dir>/voiceflow.db` and prints what landed there.
-
 use std::path::PathBuf;
 use vf_core::{HistoryQuery, Paths};
 use vf_store::Store;

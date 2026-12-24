@@ -32,7 +32,7 @@ export function HomePage() {
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(PAGE);
-  const history = useLoad(() => commands.historyList({ search: query || null, offset: 0, limit }), [query, limit]);
+  const history = useLoad(() => commands.historyList({ search: query || null, offset: 0, limit }), `${limit}:${query}`);
   const [editing, setEditing] = useState<number | null>(null);
 
   useEffect(() => {

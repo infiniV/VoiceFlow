@@ -156,8 +156,6 @@ else
   pred FAIL launch "no tray-ready line (see $RES/app.log)"; exit 1
 fi
 
-# The v1 import here carries show_popup=false; the overlay predicate needs the overlay on. Compute is set before the
-# model loads so the first load already uses the requested backend.
 CP=$([ "$COMPUTE" = gpu ] && echo Gpu || echo Cpu)
 cur=$(call get_settings '{}')
 new=$(echo "$cur" | jq_py "s=d['ok']; s['ui']['overlay']=True; s['stt']['compute']='$CP'; print(json.dumps({'settings': s}))")
@@ -178,7 +176,6 @@ dictate() { # dictate <label>: one hold of the JFK clip; prints the new text in 
   "$BIN" ptt start --audio-file "$JFK" >/dev/null 2>&1
   for _ in $(seq 1 22); do [ "$(overlay_probe)" = 1 ] && : >"$RES/overlay-seen"; sleep 0.5; done
   if [ "$(active_addr)" != "$FOOT_ADDR" ]; then
-    # Something else took focus (follow_mouse, another app): cancel rather than paste into someone's window.
     "$BIN" ptt cancel >/dev/null 2>&1
     echo "[cancelled: focus left foot]"
     return

@@ -1,11 +1,9 @@
-//! The app's shared state and startup sequence (PLAN U2.runtime).
-
 use crate::events::{CapabilitiesEvent, JobEvent, MeetingEvent, ModelEvent};
 use anyhow::Context;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
-use std::time::{Instant, SystemTime};
+use std::time::Instant;
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 use tokio::sync::mpsc;
@@ -18,15 +16,15 @@ use vf_meetings::{JobOutput, JobQueue, JobUpdate, Recorder};
 use vf_store::Store;
 use vf_stt::{Downloader, Supervisor};
 
-static STARTED: OnceLock<(Instant, SystemTime)> = OnceLock::new();
+static STARTED: OnceLock<Instant> = OnceLock::new();
 
 /// Marks process start; `main` calls it first so `tray-ready` can report cold start.
 pub fn mark_start() {
-    STARTED.get_or_init(|| (Instant::now(), SystemTime::now()));
+    STARTED.get_or_init(Instant::now);
 }
 
 pub fn since_start_ms() -> u128 {
-    STARTED.get().map(|(i, _)| i.elapsed().as_millis()).unwrap_or(0)
+    STARTED.get().map(|i| i.elapsed().as_millis()).unwrap_or(0)
 }
 
 /// `VOICEFLOW_DATA_DIR`, else the platform data dir + `VoiceFlow` (CONTRACTS §2).
@@ -94,7 +92,6 @@ impl Core {
         let _ = self.inputs.send(input);
     }
 
-    /// Catalog models (without the VAD) plus imported ones.
     pub fn models(&self) -> Vec<ModelSpec> {
         let mut all: Vec<ModelSpec> =
             vf_stt::catalog::catalog().into_iter().filter(|m| m.family != vf_core::ModelFamily::Vad).collect();
@@ -104,10 +101,6 @@ impl Core {
 
     pub fn model(&self, id: &ModelId) -> Option<ModelSpec> {
         self.models().into_iter().find(|m| &m.id == id)
-    }
-
-    pub fn model_path(&self, spec: &ModelSpec) -> PathBuf {
-        self.downloader.path(spec)
     }
 
     /// Loads `id` into `engine` if it is on disk. Returns false when the model is missing.
@@ -121,7 +114,7 @@ impl Core {
         if engine.info().is_some_and(|i| &i.model == id) {
             return Ok(true);
         }
-        let path = self.model_path(&spec);
+        let path = self.downloader.path(&spec);
         let info = engine.load(&spec, &path, compute).await?;
         log::info!("stt model loaded: {} on {} in {} ms", info.model.0, info.backend, info.load_ms);
         Ok(true)
@@ -154,7 +147,6 @@ impl Core {
         report
     }
 
-    /// Relabels mono segments from the recording's single source.
     pub fn label_segments(rec: &Recording, mut segs: Vec<MeetingSegment>) -> Vec<MeetingSegment> {
         if rec.channels == 1 {
             let who = match rec.sources.as_slice() {
@@ -176,8 +168,6 @@ impl Core {
     }
 }
 
-/// The startup sequence: probe, settings, v1 import (once), STT worker + model (background), hotkeys
-/// (background), tray. Runs inside Tauri's `setup`.
 pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
     let paths = Paths::under(data_dir());
     for d in [&paths.models, &paths.recordings, &paths.audio, &paths.exports, &paths.logs] {
@@ -186,12 +176,9 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
     #[cfg(feature = "e2e")]
     vf_llm::secrets::install(Arc::new(vf_llm::secrets::FileStore::new(paths.data_dir.join("secrets.json"))));
 
-    // 1. probe
     let caps = vf_platform::probe();
     log::info!("probe: {caps:?}");
-    // 2. settings
     let store = Arc::new(Store::open(&paths.db)?);
-    // 3. v1 import, once
     import_v1(&store);
     let settings = store.settings().unwrap_or_else(|e| {
         log::error!("stored settings unreadable, using defaults: {e:#}");
@@ -237,7 +224,6 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
     spawn_job_updates(core.clone(), job_rx);
     spawn_partials(core.clone());
 
-    // 4. STT worker + selected model, in the background
     {
         let core = core.clone();
         tauri::async_runtime::spawn(async move {
@@ -247,12 +233,10 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
             }
         });
     }
-    // The always-open mic (500 ms pre-roll).
     {
         let core = core.clone();
         tauri::async_runtime::spawn_blocking(move || reopen_mic(&core));
     }
-    // 5. hotkeys, in the background; failures degrade to a capability row
     {
         let core = core.clone();
         tauri::async_runtime::spawn(async move { start_hotkeys(core).await });
@@ -280,7 +264,6 @@ fn import_v1(store: &Store) {
                 report.segments,
                 report.settings
             );
-            // Copy, never delete: the v1 entry stays (see LOG deviations).
             for (preset, id) in report.keyring {
                 match vf_llm::secrets::migrate_v1(&preset, &id) {
                     Ok(true) => log::info!("v1 key for {preset} copied to provider:{}", id.0),
@@ -478,7 +461,6 @@ pub fn spawn_meeting_ticker(core: Arc<Core>, id: RecordingId) {
     });
 }
 
-/// Opens a meeting capture source by key.
 pub fn open_source(kind: DeviceKind, key: &vf_core::DeviceKey) -> anyhow::Result<Box<dyn CaptureSource>> {
     let key = Some(key).filter(|k| !k.0.is_empty() && k.0 != "default");
     Ok(match kind {

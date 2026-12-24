@@ -12,7 +12,6 @@ crate-type = ["rlib"]
 [features]
 # Serve the built frontend (`app/dist`) instead of `devUrl`; `tauri build` turns this on.
 custom-protocol = ["tauri/custom-protocol"]
-# `voiceflow ptt start --audio-file <wav>`: the session's capture source reads the WAV instead of the mic.
 e2e = []
 layer-shell = ["vf-platform/layer-shell"]
 # Vulkan STT with dynamic ggml backends. The direct transcribe-cpp dependency exists only so build.rs receives

@@ -19,7 +19,6 @@ use crate::pipeline::Injector;
 
 const VK_V: VIRTUAL_KEY = 0x56;
 
-/// `SendInput` with virtual-key codes.
 pub(crate) struct SendInputInjector;
 
 fn key(vk: VIRTUAL_KEY, up: bool) -> INPUT {

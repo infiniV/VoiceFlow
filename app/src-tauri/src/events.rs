@@ -1,5 +1,3 @@
-//! Typed events (CONTRACTS §5).
-
 use serde::{Deserialize, Serialize};
 use vf_core::{
     CapabilityReport, Delivery, DictionaryEntry, JobKind, JobState, ModelId, ModelStatus, Phase, RecordingId,

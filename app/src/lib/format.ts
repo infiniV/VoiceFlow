@@ -1,4 +1,4 @@
-import type { Chord, Delivery, JobState, Key, ModelStatus } from "@/lib/bindings";
+import type { Chord, Delivery, JobState, Key } from "@/lib/bindings";
 
 export function words(text: string): number {
   const t = text.trim();
@@ -36,7 +36,7 @@ export function dayLabel(iso: string, now = new Date()): string {
 }
 
 export function keyLabel(key: Key): string {
-  if (typeof key === "string") return key === "Super" ? "Super" : key;
+  if (typeof key === "string") return key;
   if (key.F !== undefined) return `F${key.F}`;
   if (key.Char !== undefined) return key.Char.toUpperCase();
   return key.Named ?? "?";
@@ -55,12 +55,6 @@ export function deliveryLabel(d: Delivery): string {
 export function jobLabel(s: JobState): string {
   if (typeof s === "string") return s.toLowerCase();
   if (s.Running) return s.Running.progress == null ? "running" : `${Math.round(s.Running.progress * 100)}%`;
-  return "failed";
-}
-
-export function modelStatusLabel(s: ModelStatus): string {
-  if (typeof s === "string") return s.toLowerCase();
-  if ("Downloading" in s) return "downloading";
   return "failed";
 }
 

@@ -1,6 +1,3 @@
-//! Global hotkeys behind one `start`: handy-keys, the GlobalShortcuts portal, X11 XInput2, plus
-//! compositor bind snippets and the stuck-key watchdog.
-
 mod keys;
 mod matcher;
 #[cfg(target_os = "linux")]
@@ -67,7 +64,6 @@ pub(crate) fn bindings_of(b: &Hotkeys) -> impl Iterator<Item = (Action, &Chord)>
     .filter_map(|(a, c)| c.as_ref().map(|c| (a, c)))
 }
 
-/// Raw-event backends: a thread feeds the shared matcher until `stop` is set.
 struct Raw {
     matcher: Arc<Mutex<Matcher>>,
     events: mpsc::UnboundedSender<HotkeyEvent>,

@@ -4,7 +4,6 @@ use std::fmt::Write;
 use std::path::Path;
 use vf_core::{Chord, Compositor, Hotkeys, Key, NamedKey};
 
-/// What a generated bind line runs.
 #[derive(Debug, Clone, Copy)]
 pub enum BindTarget<'a> {
     /// `exe ptt start|stop|toggle` (CONTRACTS §1). Only Hold and Toggle have a CLI verb.

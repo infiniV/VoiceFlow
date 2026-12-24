@@ -309,7 +309,6 @@ fn stop_capture(core: &Core, capture: &Capture) {
     }
 }
 
-/// Feeds captured audio to the engine while the key is held and emits levels. Returns the sample count.
 async fn pump(core: Arc<Core>, s: SessionId, opts: SttOptions, mut rx: mpsc::Receiver<PcmChunk>) -> u64 {
     let began = core.stt.begin(s, opts).await;
     if let Err(e) = &began {
@@ -331,7 +330,6 @@ async fn pump(core: Arc<Core>, s: SessionId, opts: SttOptions, mut rx: mpsc::Rec
     samples
 }
 
-/// `e2e`: reads a WAV and sends it in real time, 100 ms per chunk, like the mic would.
 fn feed_file(path: PathBuf, tx: mpsc::Sender<PcmChunk>, stop: Arc<AtomicBool>) {
     std::thread::spawn(move || {
         let pcm = match vf_stt::worker::read_wav(&path, vf_core::Channel::Mono) {
@@ -357,7 +355,6 @@ fn feed_file(path: PathBuf, tx: mpsc::Sender<PcmChunk>, stop: Arc<AtomicBool>) {
                 std::thread::sleep(wait);
             }
         }
-        // Hold the channel open until the key is released, as the mic would.
         while !stop.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(10));
         }

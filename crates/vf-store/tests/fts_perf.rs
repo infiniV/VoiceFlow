@@ -1,6 +1,3 @@
-//! R46: history search over 50,000 dictations answers in under 100 ms.
-//! Run with `cargo test -p vf-store --release --test fts_perf -- --ignored --nocapture`.
-
 use std::time::{Duration, Instant};
 use vf_core::*;
 use vf_store::Store;

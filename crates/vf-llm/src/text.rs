@@ -1,5 +1,3 @@
-//! Pure text helpers: reasoning stripping, the cleanup validator and transcript chunking.
-
 use std::collections::HashSet;
 
 /// Largest relative change in word count the validator accepts.
@@ -40,8 +38,6 @@ fn tokens(s: &str) -> Vec<String> {
         .collect()
 }
 
-/// Words a cleanup may add without adding content: articles, pronouns, auxiliaries, prepositions, conjunctions,
-/// positive contractions (apostrophes stripped) and the standard forms of informal speech ("gonna" → "going").
 const FUNCTION_WORDS: &[&str] = &[
     "a", "an", "the", "i", "me", "my", "mine", "we", "us", "our", "ours", "you", "your", "yours", "he", "him", "his",
     "she", "her", "hers", "it", "its", "they", "them", "their", "theirs", "this", "that", "these", "those", "who",
@@ -54,7 +50,6 @@ const FUNCTION_WORDS: &[&str] = &[
     "yeah", "please", "s", "t", "re", "ll", "ve", "d", "m",
 ];
 
-/// Negative contractions are content (they add a negation) unless the input already negates.
 const NEGATIONS: &[&str] = &[
     "not", "no", "never", "dont", "doesnt", "didnt", "cant", "cannot", "wont", "wouldnt", "shouldnt", "couldnt",
     "isnt", "arent", "wasnt", "werent", "havent", "hasnt", "hadnt", "mustnt", "neednt", "aint",
@@ -132,7 +127,6 @@ fn edit_distance(a: &[char], b: &[char]) -> usize {
     prev[b.len()]
 }
 
-/// Same word up to a typo, an inflection or a fixed transcription error: about one edit per five letters.
 fn similar(a: &str, b: &str) -> bool {
     if a == b {
         return true;
@@ -148,8 +142,9 @@ fn similar(a: &str, b: &str) -> bool {
     edit_distance(&ca, &cb) <= 1 + (long - 4) / 5
 }
 
-/// Words in `output` that neither appear in `input` (up to [`similar`], or as two or three joined input words) nor
-/// belong to the function-word, number or vocabulary sets.
+/// Words in `output` the validator counts as added content: not in `input` (up to a typo, or as two or three joined
+/// input words), not in `vocabulary`, not a function word, not a negation unless `input` negates, and not a number
+/// unless `input` has one.
 pub fn novel_words(input: &str, output: &str, vocabulary: &[String]) -> Vec<String> {
     let seq = tokens(input);
     let set: HashSet<&str> = seq.iter().map(String::as_str).collect();

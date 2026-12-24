@@ -25,7 +25,6 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// The tray tooltip is the phase indicator when there is no overlay.
 pub fn set_phase(app: &AppHandle, phase: &Phase) {
     let text = match phase {
         Phase::Idle => "VoiceFlow",

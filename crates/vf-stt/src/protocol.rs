@@ -4,7 +4,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use vf_core::{Channel, ComputePref, EngineInfo, ModelSpec, SessionId, SttOptions, SttResult};
 
-/// Frames larger than this are refused as corrupt (an hour of f32 PCM is ~230 MB; pushes are small).
+/// Frames larger than this are refused as corrupt.
 pub const MAX_FRAME: usize = 256 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

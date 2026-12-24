@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { DependencyList } from "react";
 import type { EventCallback, UnlistenFn } from "@tauri-apps/api/event";
 import { errorMessage } from "@/lib/platform";
 
-export function useLoad<T>(fn: () => Promise<T>, deps: DependencyList = []) {
+export function useLoad<T>(fn: () => Promise<T>, key?: string | number) {
   const [data, setData] = useState<T | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const fnRef = useRef(fn);
@@ -20,8 +19,7 @@ export function useLoad<T>(fn: () => Promise<T>, deps: DependencyList = []) {
   }, []);
   useEffect(() => {
     void reload();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
+  }, [reload, key]);
   return { data, error, reload, setData };
 }
 

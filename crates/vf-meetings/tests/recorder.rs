@@ -114,11 +114,9 @@ fn two_hour_recording_with_pauses_keeps_duration_and_alignment() {
     let recorded_ms: u64 = 7_200_000;
     let wall_end = recorded_ms + sc.paused_before(u64::MAX);
     let lb_stalls = vec![(600_500, 608_500), (3_000_500, 3_000_800), (5_000_500, 5_030_500), (7_500_500, 7_502_500)];
-    // A fast mic and a slow loopback: 2e-4 is 1.44 s of drift each over two hours.
     let mut mic_sim = SimSource { feed: mic_feed.clone(), rate: 1.0002, emitted: 0, stalls: vec![] };
     let mut lb_sim = SimSource { feed: lb_feed, rate: 0.9998, emitted: 0, stalls: lb_stalls.clone() };
 
-    // The mic replays its 500 ms pre-roll ring on start, all of it from before the recording began.
     let mut preroll = vec![0.0f32; 8000];
     preroll[4000] = MARKER;
     mic_feed.send(0, preroll);

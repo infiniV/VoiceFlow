@@ -9,27 +9,26 @@ struct Pat<'r> {
     words: Vec<String>,
     gaps: Vec<String>,
     letters: Vec<u8>,
-    phonetic: Key,
+    phonetic: PhoneticHash,
     mask: u64,
 }
 
 struct Window {
     letters: Vec<u8>,
-    phonetic: Key,
+    phonetic: PhoneticHash,
     mask: u64,
 }
 
-/// A sound-alike key with its hash, so unequal keys compare in one step.
 #[derive(Default, PartialEq)]
-struct Key {
+struct PhoneticHash {
     hash: u64,
     len: usize,
 }
 
-impl Key {
-    fn new(key: &str) -> Key {
+impl PhoneticHash {
+    fn new(key: &str) -> PhoneticHash {
         let hash = key.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3));
-        Key { hash, len: key.len() }
+        PhoneticHash { hash, len: key.len() }
     }
 }
 
@@ -160,7 +159,11 @@ fn compile(rule: &ReplacementRule) -> Option<Pat<'_>> {
         .collect();
     let gaps = spans.windows(2).map(|w| rule.pattern[w[0].1..w[1].0].to_string()).collect();
     let letters = words::letters(&rule.pattern);
-    let phonetic = if rule.mode == MatchMode::Fuzzy { Key::new(&words::phonetic(&letters)) } else { Key::default() };
+    let phonetic = if rule.mode == MatchMode::Fuzzy {
+        PhoneticHash::new(&words::phonetic(&letters))
+    } else {
+        PhoneticHash::default()
+    };
     let mask = words::letter_mask(letters.as_bytes());
     Some(Pat { rule, words, gaps, letters: letters.into_bytes(), phonetic, mask })
 }
@@ -209,7 +212,7 @@ fn fill_windows(
         acc.extend(lower[j].chars().filter(|c| c.is_alphanumeric()));
         windows.push(Window {
             letters: acc.clone().into_bytes(),
-            phonetic: Key::new(&words::phonetic(&acc)),
+            phonetic: PhoneticHash::new(&words::phonetic(&acc)),
             mask: words::letter_mask(acc.as_bytes()),
         });
     }

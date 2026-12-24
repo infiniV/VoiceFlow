@@ -1,4 +1,3 @@
-//! Supervisor tests against a fake worker: this binary re-enters itself as `stt-worker`.
 use std::path::Path;
 use std::time::Duration;
 use vf_core::{
@@ -7,7 +6,8 @@ use vf_core::{
 use vf_stt::Supervisor;
 use vf_stt::worker::{Decoded, Engine, Fault};
 
-/// Decodes to "<n> samples"; on the GPU, a 9.0 sample is a GPU fault.
+const GPU_FAULT_SAMPLE: f32 = 9.0;
+
 struct Fake {
     gpu: bool,
 }
@@ -19,7 +19,7 @@ impl Engine for Fake {
         Ok(EngineInfo { model: spec.id.clone(), backend: backend.into(), load_ms: 1 })
     }
     fn decode(&mut self, pcm: &[f32], _: &SttOptions, _: bool) -> Result<Decoded, Fault> {
-        if self.gpu && pcm.contains(&9.0) {
+        if self.gpu && pcm.contains(&GPU_FAULT_SAMPLE) {
             return Err(Fault { message: "device lost".into(), gpu: true });
         }
         Ok(Decoded { text: format!("{} samples", pcm.len()), ..Default::default() })
@@ -105,7 +105,7 @@ async fn gpu_fault_restarts_cpu_only() {
     let info = sup.load(&spec(), Path::new("/fake.gguf"), ComputePref::Gpu).await.unwrap();
     assert_eq!(info.backend, "vulkan:fake");
     let mut pcm = vec![0.0; 16_000];
-    pcm[100] = 9.0;
+    pcm[100] = GPU_FAULT_SAMPLE;
     assert_eq!(dictate(&sup, 1, pcm).await.unwrap(), "16000 samples");
     assert_eq!(sup.info().unwrap().backend, "cpu");
     assert_eq!(sup.restarts().await, 1);

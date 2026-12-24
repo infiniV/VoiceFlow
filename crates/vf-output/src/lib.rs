@@ -1,5 +1,3 @@
-//! Clipboard, the paste-injector ladder and the focused app.
-
 mod pipeline;
 mod restore;
 
@@ -30,11 +28,6 @@ pub struct Output {
 impl Output {
     pub fn new(caps: &Capabilities) -> Output {
         let (clipboard, injectors) = platform_parts(caps);
-        Output::from_parts(clipboard, injectors)
-    }
-
-    /// Builds an `Output` from explicit parts; the ladder is tried in `injectors` order.
-    pub fn from_parts(clipboard: Arc<dyn ClipboardSink>, injectors: Vec<Arc<dyn Injector>>) -> Output {
         Output {
             inner: Arc::new(pipeline::Pipeline {
                 clipboard,
@@ -53,7 +46,6 @@ impl Output {
         Output { inner: Arc::new(p) }
     }
 
-    /// Replaces the 150 ms grace (tests and benchmarks).
     pub fn with_grace(self, grace: Duration) -> Output {
         let mut p = Arc::try_unwrap(self.inner).unwrap_or_else(|a| a.as_ref().clone());
         p.grace = grace;

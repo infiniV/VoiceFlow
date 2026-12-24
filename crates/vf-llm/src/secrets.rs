@@ -162,7 +162,6 @@ impl SecretStore for FileStore {
     }
 }
 
-/// In-memory store for tests.
 #[derive(Default)]
 pub struct MemoryStore(Mutex<BTreeMap<String, String>>);
 
@@ -182,8 +181,8 @@ impl SecretStore for MemoryStore {
     }
 }
 
-/// The keyring first; the file only for operations the keyring cannot serve because it does not exist.
-/// A key written to the keyring is removed from the file so it never lingers in plain text.
+/// The keyring first; the file when the keyring is unavailable or has no entry. A key written to the keyring is
+/// removed from the file so it never lingers in plain text.
 pub struct FallbackStore<P, F> {
     primary: P,
     file: F,

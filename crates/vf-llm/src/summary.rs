@@ -54,8 +54,6 @@ fn map_system(part: usize, parts: usize, notes: bool) -> String {
     )
 }
 
-/// The final request. A `{transcript}` placeholder in `prompt` (v1 templates) is filled in place; otherwise the
-/// prompt is the system message and the transcript is the user message.
 fn reduce_request(prompt: &str, body: &str, notes: bool) -> LlmRequest {
     let preamble = if notes { NOTES_PREAMBLE } else { "" };
     let (system, user) = if prompt.contains("{transcript}") {
@@ -66,7 +64,6 @@ fn reduce_request(prompt: &str, body: &str, notes: bool) -> LlmRequest {
     LlmRequest { system, user, max_tokens: REDUCE_MAX_TOKENS, timeout_ms: SUMMARY_TIMEOUT_MS }
 }
 
-/// `summarize` with a chunk size, for tests and callers that know their model's context.
 pub async fn summarize_chunked(
     llm: &dyn TextGenerator,
     transcript: &str,
