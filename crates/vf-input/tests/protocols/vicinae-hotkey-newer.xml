@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What the fake compositor in src/wl_hotkey/fake.rs speaks: version 1 of the real protocol, plus a made-up version 2,
+     so the tests can offer a newer version than the client knows. -->
+<protocol name="vicinae_hotkey_v1">
+  <interface name="vicinae_hotkey_manager_v1" version="2">
+    <enum name="modifiers" bitfield="true">
+      <entry name="shift" value="1"/>
+      <entry name="ctrl" value="2"/>
+      <entry name="alt" value="4"/>
+      <entry name="super" value="8"/>
+    </enum>
+    <request name="destroy" type="destructor"/>
+    <request name="bind">
+      <arg name="id" type="new_id" interface="vicinae_hotkey_v1"/>
+      <arg name="keysym" type="uint"/>
+      <arg name="modifiers" type="uint" enum="modifiers"/>
+      <arg name="seat" type="object" interface="wl_seat" allow-null="true"/>
+      <arg name="app_id" type="string"/>
+      <arg name="description" type="string"/>
+    </request>
+  </interface>
+  <interface name="vicinae_hotkey_v1" version="2">
+    <enum name="deny_reason">
+      <entry name="already_bound" value="0"/>
+      <entry name="not_permitted" value="1"/>
+      <entry name="invalid" value="2"/>
+    </enum>
+    <enum name="revoke_reason">
+      <entry name="removed" value="0"/>
+      <entry name="superseded" value="1"/>
+      <entry name="not_permitted" value="2"/>
+    </enum>
+    <request name="destroy" type="destructor"/>
+    <event name="bound"/>
+    <event name="denied">
+      <arg name="reason" type="uint" enum="deny_reason"/>
+      <arg name="message" type="string"/>
+    </event>
+    <event name="revoked">
+      <arg name="reason" type="uint" enum="revoke_reason"/>
+      <arg name="message" type="string"/>
+    </event>
+    <event name="pressed">
+      <arg name="serial" type="uint"/>
+      <arg name="time" type="uint"/>
+    </event>
+    <event name="released">
+      <arg name="serial" type="uint"/>
+      <arg name="time" type="uint"/>
+    </event>
+    <event name="only_in_version_two" since="2"/>
+  </interface>
+</protocol>

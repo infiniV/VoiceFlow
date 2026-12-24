@@ -1,0 +1,71 @@
+{
+  "caps": {
+    "os": "Linux",
+    "session": {
+      "Wayland": {
+        "compositor": "Hyprland"
+      }
+    },
+    "flatpak": false,
+    "hotkey": [
+      "WaylandHotkey",
+      "Portal",
+      "CompositorBind"
+    ],
+    "inject": [
+      "VirtualKeyboard",
+      "Uinput"
+    ],
+    "clipboard": [
+      "DataControl",
+      "X11"
+    ],
+    "overlay": "LayerShell",
+    "tray": true,
+    "loopback": true
+  },
+  "rows": [
+    {
+      "capability": "hotkey",
+      "method": "WaylandHotkey",
+      "state": "Ok",
+      "why": "Works. Tap it or hold it.",
+      "fix": null
+    },
+    {
+      "capability": "paste",
+      "method": "VirtualKeyboard",
+      "state": "Ok",
+      "why": "Works.",
+      "fix": null
+    },
+    {
+      "capability": "clipboard",
+      "method": "DataControl",
+      "state": "Ok",
+      "why": "Works.",
+      "fix": null
+    },
+    {
+      "capability": "overlay",
+      "method": "LayerShell",
+      "state": "Ok",
+      "why": "Works. It never takes clicks or typing from other apps.",
+      "fix": null
+    },
+    {
+      "capability": "tray",
+      "method": "StatusNotifierItem",
+      "state": "Ok",
+      "why": "Works.",
+      "fix": null
+    },
+    {
+      "capability": "loopback",
+      "method": null,
+      "state": "Ok",
+      "why": "Works. Meetings can record what the computer plays.",
+      "fix": null
+    }
+  ]
+}
