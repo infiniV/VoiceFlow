@@ -236,3 +236,16 @@ Notes on U6:
 - Newer Cargo put the GPU libraries in the wrong folder, so the documented build did not start. Fixed, and `shipped-features.sh` checks it.
 - Setup does not offer the copy from the older VoiceFlow yet. Settings does. Goes with U18.
 - `scripts/setup-shots.mjs` was not run after the merge with U16. `@tauri-apps/plugin-autostart` in `package.json` is unused (U23).
+
+| Unit | Commit | Verdict | Evidence |
+|---|---|---|---|
+| U9 microphone and sounds | merge: v2n-u9-audio | VERIFIED headless with a fake microphone; real opening times, Bluetooth headset, sleep, sound by ear, Windows and macOS NOT VERIFIED (`LAPTOP-CHECKS.md`) | The microphone closes when idle only after 50 takes in a row on that device without a clipped first word. One clip opens it and starts the count again. The pill and the start sound wait for real audio. A headset the system picked is skipped with one notice. 80 ms are recorded after release. Orbit sounds in stereo, byte for byte from `gen-cues.py --check`. 13 of 13 deliberate breaks in `vf-audio` caught. `scripts/check.sh` exit 0, `scripts/agent-e2e.sh` 114 PASS. The merge has the same tree. |
+
+Notes on U9:
+- The microphone stays open for the first 50 takes, so its indicator stays on until then. A device that opens slower than 200 ms never closes.
+- A test hung on a channel that never closed. The same mistake in the app made setup wait its full 5 s before it said "no microphone". Fixed.
+- A microphone pulled out and put back quickly stayed dead until the next key press. Fixed.
+- The notice about a skipped headset shows only when the pill is switched on.
+- A desktop with nothing plugged into its built-in input would record silence when a headset is skipped. The user can pick another microphone.
+- Meetings still open their own microphone.
+- `scripts/setup-shots.mjs` was not run after the merge.

@@ -11,10 +11,10 @@
 
 A build is "VoiceFlow Dev" unless it was built with `VOICEFLOW_CHANNEL=release`. Dev has its own data folder, ids, keys and tray colour and never starts at login; with `VOICEFLOW_DATA_DIR` any build is a test build in that folder. The table is in `docs/v2/CONTRACTS.md` section 2, the code in `crates/vf-core/src/profile.rs`.
 
-To run a checkout as the real app on purpose, on the user's own history and keys. Only the user does this, after making a copy (`docs/v2/LAPTOP-CHECKS.md`, first U6 row):
+To run a checkout as the real app on purpose, on the user's own history and keys. Only the user does this, after making a copy (`docs/v2/LAPTOP-CHECKS.md`, first U6 row, which also says what `$T` is):
 
 ```bash
-pnpm -C app install && pnpm -C app build && VOICEFLOW_CHANNEL=release CARGO_TARGET_DIR=target/vulkan cargo build -p voiceflow --features custom-protocol,layer-shell,vulkan
+pnpm -C app install && pnpm -C app build && VOICEFLOW_CHANNEL=release CARGO_TARGET_DIR="$T" cargo build -p voiceflow --features custom-protocol,layer-shell,vulkan
 ```
 
 ## Checks
