@@ -47,13 +47,18 @@ What the model writes with no gate at all, and what the new worker lets through.
 
 | Clips | Count | Model alone | Old | New |
 |---|---|---|---|---|
-| hush: silence, noise, music, nonverbal (seconds to minutes) | 750 | 1, and 3 more loop until cut off | 1 | HUSH_NEW |
-| hush: speech with other sound, clips with text | 200 | 198 | 196 | HUSH_SPEECH |
+| hush: silence, noise, music, nonverbal (seconds to minutes) | 750 | 1, and 3 more loop until cut off | 1 | 3 |
+| hush: speech with other sound, clips with text | 200 | 198 | 196 | 198 |
 | Taps, 0.1 to 2.5 s, the rule was tuned on these | 537 | 133 (25%) | not run | 1 |
 | Taps held out: music, and other parts of the other sounds | 750 | 174 (23%) | not run | **6 (0.8%)** |
 | Pieces of 2.5 to 8 s, tuned on these | 300 | 7 | not run | 0 |
 
-Long silence is safe. A short tap is not: the model answers "Okay." or "Yeah." to a quarter of them.
+On those 200, WER is 9.65 old, 8.18 new, change -1.47 [-3.63, +0.40]: not separated.
+
+The 3 the new worker lets through: generated silence with one click in it (11 s and 20 s), where the model loops and also
+finds words in the second look, and 28 s of footsteps ("Superhuman."). The old worker had 1, a different clip ("はあ。").
+
+Long silence is nearly safe. A short tap is not: the model answers "Okay." or "Yeah." to a quarter of them.
 
 **The rule.** Where the gate hears no voice, decode anyway. If words come back, decode once more with silence after the audio
 (3 s, or up to 6 s in total). Words that vanish were invented and are dropped. 3 s alone left 20 of 133; 6 s in total left 1.
@@ -68,6 +73,7 @@ Pause that ends a segment / shortest segment. "Whole" means a take is not cut un
 | Setting | WER | False ends | Decoded after release, s: mean | p50 | p95 | max |
 |---|---|---|---|---|---|---|
 | Old: 300 ms / 1 s | 11.01 | 36.1 | 1.0 | 0.0 | 2.1 | 28.0 |
+| 500 / 4 | 6.64 | 18.9 | 6.8 | 5.1 | 20.7 | 50.5 |
 | 700 / 4 | 6.43 | 14.0 | 8.5 | 6.2 | 23.9 | 50.5 |
 | 700 / 8 | 6.22 | 12.6 | 9.1 | 6.9 | 23.9 | 45.8 |
 | 700 / 12 | 5.88 | 11.4 | 9.7 | 7.4 | 23.7 | 50.5 |
