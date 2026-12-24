@@ -1,0 +1,219 @@
+//! A take's audio on its way from the microphone to the disk, and what it sounded like.
+
+use crate::core::{Core, lock};
+use crate::events::LevelEvent;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tauri_specta::Event as _;
+use tokio::sync::{mpsc, watch};
+use vf_core::{Empty, Event, PcmChunk, SAMPLE_RATE, SessionId};
+
+/// An open microphone delivers many times a second, silence included. This long without a chunk and it is gone.
+const NO_CHUNKS: Duration = Duration::from_secs(3);
+
+const FRAME: usize = 512;
+const FRAME_MS: u64 = FRAME as u64 * 1000 / SAMPLE_RATE as u64;
+/// Quieter than this throughout (-70 dBFS) is a muted or dead microphone.
+const DEAD_RMS: f32 = 0.0003;
+/// A voice is louder than this (-50 dBFS) and stands this far above the quietest moment of the take.
+const VOICE_RMS: f32 = 0.003;
+const VOICE_OVER_FLOOR: f32 = 3.0;
+/// This much voice with no words is missed speech, not silence.
+const SPOKE_MS: u64 = 300;
+
+/// What a take sounded like, judged by level alone. It errs towards hearing a voice: that costs a second decode, while
+/// the other mistake loses words. A steady noise, however loud, is not a voice.
+pub struct Heard {
+    pub samples: u64,
+    partial: Vec<f32>,
+    floor: f32,
+    peak: f32,
+    voiced_ms: u64,
+}
+
+impl Default for Heard {
+    fn default() -> Self {
+        Heard { samples: 0, partial: Vec::with_capacity(FRAME), floor: f32::MAX, peak: 0.0, voiced_ms: 0 }
+    }
+}
+
+impl Heard {
+    /// True when a voice may be in `pcm`.
+    pub fn feed(&mut self, pcm: &[f32]) -> bool {
+        self.samples += pcm.len() as u64;
+        self.partial.extend_from_slice(pcm);
+        let before = self.voiced_ms;
+        let whole = self.partial.len() / FRAME * FRAME;
+        for frame in self.partial[..whole].chunks(FRAME) {
+            let rms = (frame.iter().map(|v| v * v).sum::<f32>() / FRAME as f32).sqrt();
+            self.floor = self.floor.min(rms);
+            self.peak = self.peak.max(rms);
+            if rms >= VOICE_RMS && rms >= self.floor * VOICE_OVER_FLOOR {
+                self.voiced_ms += FRAME_MS;
+            }
+        }
+        self.partial.drain(..whole);
+        self.voiced_ms > before
+    }
+
+    /// Why a transcript of this audio is empty.
+    pub fn nothing(&self) -> Empty {
+        if self.peak < DEAD_RMS {
+            Empty::DeadMic
+        } else if self.voiced_ms >= SPOKE_MS {
+            Empty::MissedSpeech
+        } else {
+            Empty::NoSpeech
+        }
+    }
+}
+
+/// The recording side of one take.
+pub struct Recording {
+    /// Set before the capture is stopped, so the end of the audio is not mistaken for a lost microphone.
+    pub sealed: Arc<AtomicBool>,
+    pub heard: Arc<Mutex<Heard>>,
+    pub closed: watch::Receiver<bool>,
+}
+
+pub async fn wait_closed(mut closed: watch::Receiver<bool>) {
+    let _ = closed.wait_for(|c| *c).await;
+}
+
+/// Writes every chunk to the take's file before anything else sees it, then passes it to the speech worker. The file
+/// never waits for a model to load.
+pub fn record(
+    core: Arc<Core>,
+    s: SessionId,
+    mut wav: vf_audio::WavWriter,
+    mut rx: mpsc::Receiver<PcmChunk>,
+    to_stt: mpsc::UnboundedSender<Vec<f32>>,
+) -> Recording {
+    let (sealed, heard) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Heard::default())));
+    let (closed_tx, closed) = watch::channel(false);
+    let recording = Recording { sealed: sealed.clone(), heard: heard.clone(), closed };
+    tokio::task::spawn_blocking(move || {
+        let rt = tokio::runtime::Handle::current();
+        let mut meter = vf_audio::LevelMeter::new(30);
+        let mut writes = true;
+        let mut voice_at: Option<Instant> = None;
+        loop {
+            let chunk = rt.block_on(async { tokio::time::timeout(NO_CHUNKS, rx.recv()).await });
+            let lost = match chunk {
+                Ok(Some(chunk)) => {
+                    if writes && let Err(e) = wav.write(&chunk.samples).and_then(|()| wav.flush()) {
+                        log::error!("writing a dictation's audio: {e:#}");
+                        writes = false;
+                        core.send(Event::JournalFailed(s, format!("{e:#}")));
+                    }
+                    let voice = lock(&heard).feed(&chunk.samples);
+                    crate::pill::heard(&core, s, voice);
+                    if voice && voice_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
+                        voice_at = Some(Instant::now());
+                        core.send(Event::Voice(s));
+                    }
+                    if let Some(rms) = meter.feed(&chunk.samples, Instant::now()) {
+                        LevelEvent { rms }.emit(&core.app).ok();
+                    }
+                    let _ = to_stt.send(chunk.samples);
+                    continue;
+                }
+                _ if sealed.load(Ordering::Acquire) => break,
+                Ok(None) => "something else took the microphone",
+                Err(_) => {
+                    // The next take opens it afresh.
+                    *lock(&core.mic) = None;
+                    "the microphone stopped sending audio"
+                }
+            };
+            log::warn!("take {}: {lost}", s.0);
+            core.send(Event::MicFailed(s, lost.into()));
+            break;
+        }
+        drop(to_stt);
+        if let Err(e) = wav.finalize() {
+            log::error!("closing a dictation's audio: {e:#}");
+        }
+        let _ = closed_tx.send(true);
+    });
+    recording
+}
+
+/// `e2e`: plays a WAV as the microphone in real time, then silence, until `stop`.
+pub fn feed_file(path: PathBuf, tx: mpsc::Sender<PcmChunk>, stop: Arc<AtomicBool>) {
+    std::thread::spawn(move || {
+        let mut pcm = match vf_stt::worker::read_wav(&path, vf_core::Channel::Mono) {
+            Ok(p) => p,
+            Err(e) => {
+                log::error!("audio file {}: {e:?}", path.display());
+                return;
+            }
+        };
+        log::info!("e2e audio file {} ({} samples)", path.display(), pcm.len());
+        let step = SAMPLE_RATE as usize / 10;
+        let (start, mut ended) = (Instant::now(), false);
+        for i in 0u64.. {
+            let samples = if pcm.is_empty() { vec![0.0; step] } else { pcm.drain(..step.min(pcm.len())).collect() };
+            if tx.blocking_send(PcmChunk { at_ms: i * 100, samples }).is_err() {
+                return;
+            }
+            let due = Duration::from_millis(i * 100 + 100);
+            while let Some(wait) = due.checked_sub(start.elapsed()).filter(|w| !w.is_zero()) {
+                if stop.load(Ordering::Relaxed) {
+                    return;
+                }
+                std::thread::sleep(wait.min(Duration::from_millis(10)));
+            }
+            if pcm.is_empty() && !ended {
+                ended = true;
+                #[cfg(feature = "e2e")]
+                crate::e2e::events::note("AudioFileEnd", serde_json::json!({ "path": path, "kind": "Dictation" }));
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn noise(ms: usize, level: f32, seed: &mut u32) -> Vec<f32> {
+        (0..ms * 16)
+            .map(|_| {
+                *seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (*seed as f32 / u32::MAX as f32 * 2.0 - 1.0) * level
+            })
+            .collect()
+    }
+
+    fn judge(parts: &[(usize, f32)]) -> Empty {
+        let (mut h, mut seed) = (Heard::default(), 7);
+        for (ms, level) in parts {
+            for chunk in noise(*ms, *level, &mut seed).chunks(700) {
+                h.feed(chunk);
+            }
+        }
+        h.nothing()
+    }
+
+    #[test]
+    fn silence_a_dead_microphone_and_missed_speech_are_told_apart() {
+        let room = 0.004;
+        assert_eq!(judge(&[]), Empty::DeadMic, "nothing arrived");
+        assert_eq!(judge(&[(9_000, 0.0)]), Empty::DeadMic);
+        assert_eq!(judge(&[(9_000, room)]), Empty::NoSpeech);
+        assert_eq!(judge(&[(9_000, 0.2)]), Empty::NoSpeech, "a fan is loud and steady");
+        assert_eq!(judge(&[(3_000, room), (60, 0.3), (3_000, room)]), Empty::NoSpeech, "a click");
+        assert_eq!(judge(&[(1_000, room), (600, 0.05), (1_000, room)]), Empty::MissedSpeech);
+    }
+
+    #[test]
+    fn a_voice_is_reported_while_it_lasts() {
+        let (mut h, mut seed) = (Heard::default(), 7);
+        assert!(!h.feed(&noise(1_024, 0.004, &mut seed)));
+        assert!(h.feed(&noise(192, 0.1, &mut seed)));
+        assert!(!h.feed(&noise(1_024, 0.004, &mut seed)));
+    }
+}

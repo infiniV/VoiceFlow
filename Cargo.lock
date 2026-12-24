@@ -6098,6 +6098,7 @@ dependencies = [
  "time",
  "tokio",
  "transcribe-cpp",
+ "uuid",
  "vf-audio",
  "vf-core",
  "vf-input",

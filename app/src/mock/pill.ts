@@ -1,5 +1,5 @@
 import { events } from "@/lib/bindings";
-import type { Pill, PillEvent } from "@/lib/bindings";
+import type { Pill_Serialize as Pill, PillEvent_Serialize as PillEvent } from "@/lib/bindings";
 
 const take = { elapsed_ms: 3_000, latched: false, quiet: false, finish: [{ F: 9 }] };
 
@@ -15,6 +15,13 @@ export const PILLS = {
   sent: "Sent",
   "not-pasted": { Copied: { press: "CtrlV", failed: true } },
   "no-text": { NoText: { kept: true, retry: ["Ctrl", "Alt", { Char: "f" }] } },
+  "no-text-kept": { NoText: { kept: true, retry: null } },
+  "no-text-lost": { NoText: { kept: false, retry: null } },
+  "kept-quiet": { Kept: { why: "Quiet" } },
+  "kept-limit": { Kept: { why: "TimeLimit" } },
+  "kept-mic": { Kept: { why: "MicLost" } },
+  "kept-disk": { Kept: { why: "DiskError" } },
+  "kept-restart": { Kept: { why: "Restart" } },
   silent: { Silent: { mic: "Blue Yeti" } },
   "silent-wide": { Silent: { mic: "HD Pro Webcam C920 Analog Stereo, back of the desk" } },
   nothing: "NothingHeard",

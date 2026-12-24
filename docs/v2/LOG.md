@@ -118,3 +118,16 @@ Notes on U4 and U5:
 - "um" is still removed in Portuguese and German, where it is a word. The language has to be passed from `runtime.rs`.
 - Three wall-clock tests in `core.rs` flaked on a busy machine; `pasted_once` now allows 400 ms more.
 - Two e2e runs at once took the same broadway display. `vf-agent` now proves its own process owns the display.
+
+| Unit | Commit | Verdict | Evidence |
+|---|---|---|---|
+| U3 nothing is lost | merge: v2n-u3-takes | VERIFIED headless; microphone, GPU and real paste NOT VERIFIED (`LAPTOP-CHECKS.md`) | Every take of 300 ms or more has a row and `takes/<uid>.wav` before the app listens, and ends in exactly one `Outcome` (20,000 random runs). A new take records while the last one is pasted. agent-e2e `takes.*`: a kill after 8 s, 9 s of noise, missed speech, cancel, retry, a hold during a paste. `scripts/check.sh` exit 0 and `scripts/agent-e2e.sh` PASS on the merge. |
+
+Notes on U3:
+- Audio goes 24 h after a take ends unless it is starred. With the audio switch off, only delivered takes drop it.
+- A crash, long silence, the 30-minute limit, a lost microphone or a disk error puts the text in history, never at the cursor or on the clipboard.
+- Settings version 2 turns the audio switch on and changes "Never unload" to 15 minutes, once. Someone who chose either on purpose must set it again.
+- Until U10, Home and Fix Last show blank text for failed, empty and cancelled takes.
+- A hung speech worker is replaced only after up to 120 s. U15 shortens this.
+- A really full disk was not tested. No space is reserved for it.
+- "Today" is counted in one place, `Store::stats`, on the local day and only for takes with text.

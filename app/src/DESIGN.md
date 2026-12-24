@@ -28,7 +28,7 @@ the app they were writing in. The approved pictures are in `docs/v2/redo/sky/sho
 Jost everywhere, weight 500, 600 for emphasis. Nothing under 15 px. Use the `font` tokens through
 the classes: `.hero` (60), `h1` (28), `.take-text` (27), `h2` and `.head` (19), `.read` (18), body
 (17), `.small` (15). `.num` gives figures one width. `.code` is only for commands, paths and model
-ids. The overlay pill still has its own fonts until it is rebuilt.
+ids. The pill uses it too.
 
 ## Layout
 
@@ -52,9 +52,21 @@ ids. The overlay pill still has its own fonts until it is rebuilt.
 
 - A bright scene never lies behind text. Words and Settings use a dim one, which does.
 - Changes take `--fast` or `--move`. Nothing moves unless something is happening.
+- The light moves only while VoiceFlow hears the microphone, and comes to rest after it. Behind text it never moves.
+- Loudness makes the ribbon wider and brighter, smoothed. Never bars, rays or a waveform.
 - With reduced motion, from the system or from Settings, nothing moves at all.
 
 ## Words
 
 Short, plain sentences. Say what happened and what to do next. Name things as the user does:
 "This computer", not "System diagnostics". No filler, no exclamation marks, no made-up data.
+
+## The pill
+
+`src/overlay` draws what `app/src-tauri/src/pill.rs` decides. The page has no timers for an outcome, and asks
+`pill_state` when it loads. It is always dark, so it reads the same on any desktop.
+
+- Every state is a different picture without its colour. `scripts/pill-check.mjs` compares them in greyscale, and also
+  checks words, size, contrast and stillness.
+- No live text. Words only when there is something to do or to know.
+- See one with `VITE_MOCK=1 pnpm dev` and `overlay.html?pill=<name>`. The names are in `src/mock/pill.ts`.

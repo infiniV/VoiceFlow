@@ -7,16 +7,19 @@ mod schema;
 
 use anyhow::{Context, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 use vf_core::{ProviderId, Result, Settings};
 
+pub use dictations::NewTake;
 pub use schema::VERSION as SCHEMA_VERSION;
 
 /// One WAL database. `Send + Sync`; every method is short and blocking.
 pub struct Store {
     conn: Mutex<Connection>,
+    /// The folder that holds the database, resolved. The store deletes no file outside it, and none when in memory.
+    root: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -42,18 +45,20 @@ impl Store {
         let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
         let mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
         ensure!(mode.eq_ignore_ascii_case("wal"), "could not enable WAL on {} (got {mode})", path.display());
-        Self::init(conn)
+        let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let root = dir.canonicalize().with_context(|| format!("resolving {}", dir.display()))?;
+        Self::init(conn, Some(root))
     }
 
     pub fn open_in_memory() -> Result<Store> {
-        Self::init(Connection::open_in_memory()?)
+        Self::init(Connection::open_in_memory()?, None)
     }
 
-    fn init(mut conn: Connection) -> Result<Store> {
+    fn init(mut conn: Connection, root: Option<PathBuf>) -> Result<Store> {
         conn.busy_timeout(Duration::from_secs(5))?;
         conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;")?;
         schema::migrate(&mut conn)?;
-        Ok(Store { conn: Mutex::new(conn) })
+        Ok(Store { conn: Mutex::new(conn), root })
     }
 
     fn db(&self) -> MutexGuard<'_, Connection> {

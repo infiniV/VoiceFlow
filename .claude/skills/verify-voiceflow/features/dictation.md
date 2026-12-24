@@ -8,7 +8,8 @@ The user holds the hotkey (or runs `voiceflow ptt start` from a compositor bind)
 - `dict-partials` live partial text per finished VAD segment.
 - `dict-deliver` the final text reaches the target once, with the configured spacing.
 - `dict-row` one `dictations` row with `audio_ms`, `t_stt_ms`, `t_tail_ms`, `t_rules_ms`, `t_paste_ms` and a truthful `delivery`.
-- `dict-cancel` cancelling mid-hold delivers nothing and saves no row.
+- `dict-cancel` cancelling mid-hold delivers nothing; the row and its audio stay for a day.
+- `dict-lost` a take that failed, was empty, or was cut off by a crash is in history with its audio, and can be tried again.
 
 ## How to get to it (user POV)
 
@@ -27,14 +28,21 @@ Preconditions:
 - **Speak.** Let the clip play to its end. Run `scripts/vf-agent wait AudioFileEnd --contains Dictation --since $M --timeout 30`. Before it returns, `PartialEvent` lines grow to the full sentence (`grep PartialEvent $VF_AGENT_DATA/e2e/events.jsonl`).
 - **Release.** Run `scripts/vf-agent ptt stop` then `scripts/vf-agent wait PhaseEvent --contains '"Idle"' --since $M --timeout 60`. Between them the log shows `Transcribing`, `Delivering`, `DeliveredEvent` with `{"Pasted":{"method":"FileSink"}}`.
 - **Delivered text.** Run `cat $VF_AGENT_DATA/e2e/delivered.txt | tee $EV/delivered.txt`. Normalised, it equals the expected JFK sentence, exactly once.
-- **History row.** Run `scripts/vf-agent call history_list '{"query":{"search":null,"offset":0,"limit":0}}' | tee $EV/history.json`. `total` is 1; the item has `stt_model` `cohere-2-nano-q4`, `audio_ms` 11000, integer `t_tail_ms` (0 is valid), integer `t_paste_ms`, `delivery` `{"Pasted":{"method":"FileSink"}}`, `raw` = `pasted`.
+- **History row.** Run `scripts/vf-agent call history_list '{"query":{"search":null,"offset":0,"limit":0}}' | tee $EV/history.json`. `total` is 1; the item has `stt_model` `cohere-2-nano-q4`, `audio_ms` a little over 11000 (the clip, then silence until the stop), `outcome` `"Delivered"`, `has_audio` true, integer `t_tail_ms` (0 is valid), integer `t_paste_ms`, `delivery` `{"Pasted":{"method":"FileSink"}}`, `raw` = `pasted`.
 - **Hotkey.** `call hotkey '{"action":"hold","down":true,"audio":"<wav>"}'` presses the dictation key and `"down":false` lets go. Under 500 ms latches the take, longer is hold-to-talk, and a second press ends either. `"heard":false` moves the key without telling the app, like a compositor that drops a release. The sink must hold the text with no escape code (`grep -c $'\x1b' delivered.txt` prints 0).
-- **Cancel.** Start another hold and cancel it. Run `M=$(scripts/vf-agent mark); scripts/vf-agent ptt start --audio-file /data/voiceflow-v2/spikes/models/jfk.wav; scripts/vf-agent wait PhaseEvent --contains Recording --since $M; scripts/vf-agent ptt cancel; scripts/vf-agent wait PhaseEvent --contains '"Idle"' --since $M`. `delivered.txt` is unchanged and `history_list` still has `total` 1.
+- **Cancel.** Start another hold and cancel it. Run `M=$(scripts/vf-agent mark); scripts/vf-agent ptt start --audio-file /data/voiceflow-v2/spikes/models/jfk.wav; scripts/vf-agent wait PhaseEvent --contains Recording --since $M; scripts/vf-agent ptt cancel; scripts/vf-agent wait PhaseEvent --contains '"Idle"' --since $M`. `delivered.txt` is unchanged and `history_list` has a new row with `outcome` `"Cancelled"`, empty `pasted` and `has_audio` true. Cancel within 300 ms of the start leaves no row.
+- **Try again.** Run `scripts/vf-agent call history_retranscribe '{"id":<id>,"model":null}'` on that row. It returns the text, and the row now holds it with `outcome` `{"Kept":{"why":"Retry"}}`. Nothing reaches the sink. A row that already has text is not changed.
+- **Missed speech.** `scripts/vf-agent call deafen '{"decodes":2}'` makes the next two transcripts come back empty. The next take of the clip ends as `{"Empty":{"why":"MissedSpeech"}}`; with `1`, the second decode saves it and it is delivered.
+- **Crash.** Start a take, wait 8 s, `kill -9` the `app=` PID in `$VF_AGENT_DATA/e2e/pids`, then `scripts/vf-agent stop` and `scripts/vf-agent start $VF_AGENT_DATA`. `scripts/vf-agent wait TakeEvent --contains Restart --since <mark before the start> --timeout 90` prints a line, and the row has the text of those 8 s.
 - **Proof.** Run `scripts/vf-agent collect $EV`. The directory holds the events, the sink, the history JSON and `app.log` with `dictation 1 saved: audio_ms=… t_paste_ms=…`.
+
+- **Pill.** `call pill_state` during a take answers `{"Recording":{"elapsed_ms":…}}`. After it, `grep PillEvent $VF_AGENT_DATA/e2e/events.jsonl` shows `Recording`, `Writing`, `Sent`, `Hidden`. Its pictures: `scripts/pill-check.mjs --shots <dir>`.
 
 ## Gotchas
 
 - Take the mark before `ptt start`; `wait` without `--since` matches the previous session's `Idle`.
+- `TakeEvent` is the end of a take and comes with its `outcome`; `Idle` only says that no take is left. With two takes in flight, wait for the `TakeEvent`s.
+- Talk key ids are `hold` and `hold-language`; `call hotkey` answers `bad_args` for anything else, so do not throw its reply away.
 - `ptt stop` before `AudioFileEnd` truncates the audio: the transcript is a prefix, not a failure of STT.
 - `ptt stop` and `ptt toggle` come from a key the app cannot see, so the paste waits until 150 ms after the command; `t_paste_ms` is what was left of that when the text was ready.
 - Default settings set `output.append_space`/`prepend_space` off; if a recipe turns them on, the sink gets the extra spaces too.

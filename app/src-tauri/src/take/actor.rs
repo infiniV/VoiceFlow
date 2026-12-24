@@ -1,0 +1,481 @@
+//! Runs the take machine: the only caller of `vf_core::Machine::step`. Slow work runs in tasks that answer with a
+//! [`Msg`]; each answer names its take.
+
+use super::audio::{self, Recording, record};
+use super::{Msg, audio_path, blank_row, cues, decode, finish_row, samples_ms, when_closed};
+use crate::core::{Core, lock, now_iso};
+use crate::events::{DeliveredEvent, PhaseEvent};
+use crate::pill::{self, Reached};
+use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+use tauri_specta::Event as _;
+use tokio::sync::mpsc;
+use vf_core::{
+    AppId, CaptureSource, Decode, Delivery, DictationRecord, Effect, Empty, Event, Heard, Machine, Outcome, OutputMode,
+    PcmChunk, Phase, SAMPLE_RATE, SessionId, Settings, SttOptions, TalkKey,
+};
+use vf_store::NewTake;
+
+const BUSY_TICK: Duration = Duration::from_millis(200);
+/// Often enough to notice that the speech model has been idle.
+const IDLE_TICK: Duration = Duration::from_secs(30);
+/// Past this the paste is given up: the text stays on the clipboard rather than mixing with held keys.
+const HANDS_WAIT: Duration = Duration::from_secs(2);
+
+enum Capture {
+    Mic,
+    File(Arc<AtomicBool>),
+}
+
+/// Everything about one take that the machine does not need. The settings are frozen at key down, so a change during
+/// the take cannot touch it.
+struct Take {
+    row: DictationRecord,
+    /// Relative to the data folder.
+    audio: PathBuf,
+    /// Waits for the microphone.
+    wav: Option<vf_audio::WavWriter>,
+    settings: Settings,
+    opts: SttOptions,
+    hits: Vec<i64>,
+    capture: Option<Capture>,
+    recording: Option<Recording>,
+    live: Option<decode::Live>,
+    released: Instant,
+}
+
+struct Actor {
+    core: Arc<Core>,
+    machine: Machine,
+    takes: HashMap<SessionId, Take>,
+    /// Answers to effects that need no task, stepped before the message is done.
+    queue: VecDeque<Event>,
+    /// `Machine::key_held` for the tasks that wait to paste.
+    key_held: Arc<AtomicBool>,
+    shown: Phase,
+    epoch: Instant,
+    last_use: Instant,
+}
+
+pub fn spawn(core: Arc<Core>, mut rx: mpsc::UnboundedReceiver<Msg>) {
+    tauri::async_runtime::spawn(async move {
+        let now = Instant::now();
+        let mut actor = Actor {
+            core,
+            machine: Machine::default(),
+            takes: HashMap::new(),
+            queue: VecDeque::new(),
+            key_held: Arc::default(),
+            shown: Phase::Idle,
+            epoch: now,
+            last_use: now,
+        };
+        let mut ticked = now;
+        loop {
+            let every = if actor.machine.is_idle() { IDLE_TICK } else { BUSY_TICK };
+            match tokio::time::timeout(every.saturating_sub(ticked.elapsed()), rx.recv()).await {
+                Ok(Some(msg)) => actor.handle(msg),
+                Ok(None) => return,
+                Err(_) => {
+                    ticked = Instant::now();
+                    actor.handle(Event::Tick.into());
+                    actor.unload_if_idle();
+                }
+            }
+        }
+    });
+}
+
+/// For the log, which never holds dictated text (`Phase::Cleaning` carries some).
+fn phase_name(p: &Phase) -> &'static str {
+    match p {
+        Phase::Idle => "idle",
+        Phase::Starting { .. } => "starting",
+        Phase::Recording { .. } => "recording",
+        Phase::Transcribing { .. } => "transcribing",
+        Phase::Cleaning { .. } => "cleaning",
+        Phase::Delivering { .. } => "delivering",
+    }
+}
+
+fn wants_cleanup(s: &Settings, app: Option<&AppId>) -> bool {
+    let per_app = app.and_then(|a| s.output.per_app.iter().find(|o| o.app.0.eq_ignore_ascii_case(&a.0)));
+    per_app.and_then(|o| o.cleanup).unwrap_or(s.text.cleanup.enabled) && s.text.cleanup.provider.is_some()
+}
+
+impl Actor {
+    fn handle(&mut self, msg: Msg) {
+        let event = match msg {
+            Msg::Event(e) => Some(e),
+            Msg::MicReady(s) => {
+                self.start_capture(s, false);
+                None
+            }
+            Msg::Decoded { s, how, at, result } => self.decoded(s, how, at, result),
+            Msg::Polished { s, result } => Some(self.polished(s, result)),
+            Msg::Landed { s, took_ms, result } => Some(self.landed(s, took_ms, result)),
+        };
+        self.queue.extend(event);
+        while let Some(event) = self.queue.pop_front() {
+            let now = self.epoch.elapsed().as_millis() as u64;
+            let effects = self.machine.step(event, now);
+            self.key_held.store(self.machine.key_held(), Ordering::Release);
+            for e in effects {
+                self.run(e);
+            }
+        }
+        self.show();
+    }
+
+    fn show(&mut self) {
+        let phase = self.machine.phase();
+        if phase == self.shown {
+            return;
+        }
+        log::info!("phase {}", phase_name(&phase));
+        self.last_use = Instant::now();
+        crate::tray::set_phase(&self.core.app, &phase);
+        crate::windows::on_phase(&self.core, &phase);
+        PhaseEvent(phase.clone()).emit(&self.core.app).ok();
+        self.shown = phase;
+    }
+
+    fn unload_if_idle(&self) {
+        let after = self.core.settings().stt.unload_after;
+        let idle_for = self.last_use.elapsed();
+        if self.machine.is_idle() && self.core.stt.info().is_some() && crate::idle::should_unload(idle_for, after) {
+            log::info!("dictation model idle for {} s; unloading", idle_for.as_secs());
+            let core = self.core.clone();
+            tauri::async_runtime::spawn(async move { core.stt.unload().await });
+        }
+    }
+
+    fn run(&mut self, effect: Effect) {
+        match effect {
+            Effect::Begin { s, key } => self.begin(s, key),
+            Effect::OpenMic(s) => self.start_capture(s, true),
+            Effect::Seal(s) => self.seal(s),
+            Effect::Decode { s, how } => self.decode(s, how),
+            Effect::Polish { s, text } => self.polish(s, text),
+            Effect::Deliver { s, text } => self.deliver(s, text),
+            Effect::Finish { s, outcome } => self.finish(s, outcome),
+            Effect::Cue(cue) => {
+                if self.core.settings().audio.cues && !crate::core::headless() {
+                    cues::play(cue);
+                }
+            }
+        }
+    }
+
+    fn begin(&mut self, s: SessionId, key: TalkKey) {
+        let core = &self.core;
+        let settings = core.settings();
+        let app = crate::core::focused_app();
+        let vocabulary = match core.model(&settings.stt.model) {
+            Some(spec) if spec.vocabulary => {
+                vf_text::vocab::select(&core.store.dictionary().unwrap_or_default(), app.as_ref(), 50)
+            }
+            _ => Vec::new(),
+        };
+        let language = match key {
+            TalkKey::Main => settings.stt.language.clone(),
+            TalkKey::Language => settings.stt.alt_language.clone(),
+        };
+        log::info!("take {} begins (app {:?}, {} vocab terms)", s.0, app, vocabulary.len());
+        let uid = uuid::Uuid::now_v7().to_string();
+        let audio = audio_path(&core.paths, &uid);
+        let mut row = blank_row(now_iso(), app, settings.stt.model.clone());
+        let wav = match vf_audio::WavWriter::create(&core.paths.data_dir.join(&audio), 1, SAMPLE_RATE) {
+            Ok(w) => Some(w),
+            Err(e) => {
+                log::error!("creating a dictation's audio file: {e:#}");
+                self.queue.push_back(Event::JournalFailed(s, format!("could not save audio: {e:#}")));
+                None
+            }
+        };
+        match core.store.begin_take(&NewTake { uid: &uid, audio: &audio, language: &language, record: &row }) {
+            Ok(id) => row.id = Some(id),
+            Err(e) => log::error!("creating a dictation's row: {e:#}"),
+        }
+        let opts = SttOptions { language, vocabulary, ..Default::default() };
+        let take = Take {
+            row,
+            audio,
+            wav,
+            settings,
+            opts,
+            hits: Vec::new(),
+            capture: None,
+            recording: None,
+            live: None,
+            released: Instant::now(),
+        };
+        self.takes.insert(s, take);
+    }
+
+    /// Connects the microphone to the take's file. With `reopen`, a microphone that is not open is opened first, which
+    /// answers with [`Msg::MicReady`].
+    fn start_capture(&mut self, s: SessionId, reopen: bool) {
+        if !self.machine.is_opening(s) {
+            return;
+        }
+        let core = self.core.clone();
+        // No file means the take has already failed; `JournalFailed` is in the queue.
+        let Some(take) = self.takes.get_mut(&s).filter(|t| t.wav.is_some()) else { return };
+        let (tx, rx) = mpsc::channel::<PcmChunk>(2048);
+        let capture = if let Some(path) = lock(&core.pending_audio).take() {
+            let stop = Arc::new(AtomicBool::new(false));
+            audio::feed_file(path, tx, stop.clone());
+            Ok(Capture::File(stop))
+        } else {
+            match lock(&core.mic).as_mut() {
+                Some(mic) => mic.start(tx).map(|()| Capture::Mic),
+                None if reopen && !crate::core::headless() => {
+                    let core = core.clone();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        crate::core::reopen_mic(&core);
+                        core.send(Msg::MicReady(s));
+                    });
+                    return;
+                }
+                None => Err(anyhow::anyhow!("no microphone")),
+            }
+        };
+        let capture = match capture {
+            Ok(c) => c,
+            Err(e) => {
+                log::error!("starting the microphone: {e:#}");
+                return self.queue.push_back(Event::MicFailed(s, format!("{e:#}")));
+            }
+        };
+        take.capture = Some(capture);
+        let Some(wav) = take.wav.take() else { return };
+        let (to_stt, from_mic) = mpsc::unbounded_channel();
+        take.recording = Some(record(core.clone(), s, wav, rx, to_stt));
+        let (model, compute) = (take.row.stt_model.clone(), take.settings.stt.compute);
+        take.live = Some(decode::live(core, s, model, compute, take.opts.clone(), from_mic));
+        self.queue.push_back(Event::MicOpened(s));
+    }
+
+    fn seal(&mut self, s: SessionId) {
+        let Some(take) = self.takes.get_mut(&s) else { return };
+        take.released = Instant::now();
+        if let Some(r) = &take.recording {
+            r.sealed.store(true, Ordering::Release);
+        }
+        match take.capture.take() {
+            Some(Capture::Mic) => {
+                if let Some(mic) = lock(&self.core.mic).as_mut()
+                    && let Err(e) = mic.stop()
+                {
+                    log::warn!("mic stop: {e:#}");
+                }
+            }
+            Some(Capture::File(stop)) => stop.store(true, Ordering::Relaxed),
+            None => {}
+        }
+    }
+
+    fn decode(&mut self, s: SessionId, how: Decode) {
+        let Some(take) = self.takes.get_mut(&s) else { return };
+        let core = self.core.clone();
+        let live = take.live.take();
+        let closed = take.recording.as_ref().map(|r| r.closed.clone());
+        let wav = core.paths.data_dir.join(&take.audio);
+        let (model, compute, opts) = (take.row.stt_model.clone(), take.settings.stt.compute, take.opts.clone());
+        tauri::async_runtime::spawn(async move {
+            if how != Decode::Live
+                && let Some(closed) = closed
+            {
+                audio::wait_closed(closed).await;
+            }
+            let result = match (how, live) {
+                (Decode::Live, Some(live)) => live.task.await.unwrap_or_else(|e| Err(e.into())),
+                (Decode::Live, None) => Err(anyhow::anyhow!("nothing was recorded")),
+                (Decode::Again, _) => decode::redo(&core, &wav, &model, vf_core::ComputePref::Cpu, opts).await,
+                (Decode::Ungated, _) => decode::ungated(&core, &wav, &model, compute, opts).await,
+            };
+            core.send(Msg::Decoded { s, how, at: Instant::now(), result });
+        });
+    }
+
+    fn decoded(
+        &mut self,
+        s: SessionId,
+        how: Decode,
+        at: Instant,
+        result: anyhow::Result<vf_core::SttResult>,
+    ) -> Option<Event> {
+        // An answer that comes after the machine moved on must not change the row.
+        if !self.machine.is_decoding(s) {
+            return None;
+        }
+        #[cfg(feature = "e2e")]
+        let result = crate::e2e::faults::on_decode(result);
+        let take = self.takes.get_mut(&s)?;
+        let heard = match result {
+            Ok(r) => {
+                let t = Instant::now();
+                let (text, hits) =
+                    decode::after_rules(&self.core, &take.settings, take.row.app.as_ref(), r.text.trim());
+                take.row.t_rules_ms = t.elapsed().as_millis() as u64;
+                take.row.t_stt_ms = r.timings.decode_ms;
+                take.row.t_tail_ms = at.saturating_duration_since(take.released).as_millis() as u64;
+                log::info!("stt {how:?}: {} chars, tail {} ms", r.text.len(), take.row.t_tail_ms);
+                decode::set_text(&mut take.row, &r.text, &text);
+                take.hits = hits;
+                Ok(if !text.trim().is_empty() {
+                    Heard::Text { text, polish: wants_cleanup(&take.settings, take.row.app.as_ref()) }
+                } else if take.row.raw.is_empty() {
+                    Heard::Nothing(take.recording.as_ref().map_or(Empty::DeadMic, |r| lock(&r.heard).nothing()))
+                } else {
+                    // The rules removed all of it: only fillers, or "scratch that".
+                    Heard::Nothing(Empty::NoSpeech)
+                })
+            }
+            Err(e) => {
+                log::error!("stt {how:?} failed: {e:#}");
+                Err(format!("{e:#}"))
+            }
+        };
+        Some(Event::Decoded { s, how, heard })
+    }
+
+    fn polish(&mut self, s: SessionId, text: String) {
+        let Some(take) = self.takes.get(&s) else { return };
+        let (core, settings, app) = (self.core.clone(), take.settings.clone(), take.row.app.clone());
+        let vocabulary = take.opts.vocabulary.clone();
+        tauri::async_runtime::spawn(async move {
+            let result = decode::polish(&core, &settings, app.as_ref(), vocabulary, &text).await;
+            core.send(Msg::Polished { s, result });
+        });
+    }
+
+    fn polished(&mut self, s: SessionId, result: anyhow::Result<decode::Polished>) -> Event {
+        let polishing = self.machine.is_polishing(s);
+        let text = match (result, self.takes.get_mut(&s).filter(|_| polishing)) {
+            (Ok(p), Some(take)) => {
+                take.row.after_llm = Some(p.text.clone());
+                take.row.pasted = p.text.clone();
+                take.row.t_llm_ms = Some(p.took_ms);
+                take.row.llm_model = Some(p.model);
+                take.hits.extend(p.hits);
+                Some(p.text)
+            }
+            (Err(e), _) => {
+                log::warn!("cleanup failed, delivering the after-rules text: {}", vf_llm::log_reason(&e));
+                None
+            }
+            (Ok(_), None) => None,
+        };
+        Event::Polished { s, text }
+    }
+
+    fn deliver(&mut self, s: SessionId, text: String) {
+        let Some(take) = self.takes.get(&s) else { return };
+        let (core, key_held) = (self.core.clone(), self.key_held.clone());
+        let (app, mut settings) = (take.row.app.clone(), take.settings.output.clone());
+        tauri::async_runtime::spawn(async move {
+            let t = Instant::now();
+            let mut held_too_long = false;
+            while core.hands.on_keys(Instant::now()) {
+                if key_held.load(Ordering::Acquire) {
+                    return core.send(Event::KeysBusy(s));
+                }
+                if t.elapsed() >= HANDS_WAIT {
+                    held_too_long = settings.mode != OutputMode::ClipboardOnly;
+                    settings.mode = OutputMode::ClipboardOnly;
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let mut result = core.output.deliver(&text, app.as_ref(), &settings).await;
+            if held_too_long && let Ok(Delivery::Copied { reason }) = &mut result {
+                *reason = "the hotkey was still held down".into();
+            }
+            core.send(Msg::Landed { s, took_ms: t.elapsed().as_millis() as u64, result });
+        });
+    }
+
+    fn landed(&mut self, s: SessionId, took_ms: u64, result: anyhow::Result<Delivery>) -> Event {
+        let result = result.map_err(|e| {
+            log::error!("deliver failed: {e:#}");
+            format!("{e:#}")
+        });
+        if let (Some(take), Ok(delivery)) = (self.takes.get_mut(&s), &result) {
+            take.row.t_paste_ms = took_ms;
+            take.row.delivery = delivery.clone();
+            log::info!("delivered {} chars via {delivery:?} in {took_ms} ms", take.row.pasted.chars().count());
+            DeliveredEvent { text: take.row.pasted.clone(), delivery: delivery.clone() }.emit(&self.core.app).ok();
+        }
+        Event::Landed { s, result: result.map(|_| ()) }
+    }
+
+    fn finish(&mut self, s: SessionId, outcome: Outcome) {
+        let Some(mut take) = self.takes.remove(&s) else { return };
+        let core = &self.core;
+        if let Some(live) = take.live.take() {
+            live.cancel();
+        }
+        let closed = take.recording.as_ref().map(|r| r.closed.clone());
+        let samples = take.recording.as_ref().map_or(0, |r| lock(&r.heard).samples);
+        let reached = match (&take.recording, &take.wav) {
+            (None, Some(_)) => Reached::NoMic,
+            _ if samples == 0 => Reached::NoAudio,
+            _ => Reached::Audio,
+        };
+        pill::ended(core, s, &outcome, &take.row, &take.settings.output, reached);
+        // Closes the file of a take whose microphone never opened.
+        drop(take.wav.take());
+        let closed = closed.unwrap_or_else(|| tokio::sync::watch::channel(true).1);
+        if outcome == Outcome::TooShort {
+            log::info!("take {}: too short, dropped", s.0);
+            if let Some(id) = take.row.id {
+                when_closed(core, closed, move |core| {
+                    if let Err(e) = core.store.delete_dictation(id) {
+                        log::warn!("dropping a short take: {e:#}");
+                    }
+                });
+            }
+            return;
+        }
+        take.row.audio_ms = samples_ms(samples);
+        let keep = samples > 0 && (outcome != Outcome::Delivered || core.settings().history.keep_audio);
+        let kind = outcome_name(&outcome);
+        finish_row(core, &mut take.row, outcome, &take.audio);
+        let r = &take.row;
+        log::info!(
+            "dictation {} saved: {kind} audio_ms={} t_stt_ms={} t_tail_ms={} t_rules_ms={} t_llm_ms={:?} t_paste_ms={}",
+            r.id.map_or(0, |id| id.0),
+            r.audio_ms,
+            r.t_stt_ms,
+            r.t_tail_ms,
+            r.t_rules_ms,
+            r.t_llm_ms,
+            r.t_paste_ms
+        );
+        if let (false, Some(id)) = (keep, r.id) {
+            when_closed(core, closed, move |core| {
+                if let Err(e) = core.store.drop_audio(id) {
+                    log::warn!("dropping a dictation's audio: {e:#}");
+                }
+            });
+        }
+        if !take.hits.is_empty()
+            && let Err(e) = core.store.record_rule_hits(&take.hits, &now_iso())
+        {
+            log::warn!("rule hits: {e:#}");
+        }
+    }
+}
+
+/// Without the error text, which may quote anything.
+fn outcome_name(o: &Outcome) -> String {
+    match o {
+        Outcome::Failed { .. } => "Failed".into(),
+        o => format!("{o:?}"),
+    }
+}

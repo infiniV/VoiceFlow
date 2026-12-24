@@ -1,10 +1,10 @@
 import type { PillEvent } from "@/lib/bindings";
 import { clock, keyLabel } from "@/lib/format";
-import type { Chord, PasteChord } from "@/lib/bindings";
+import type { Chord, Kept, PasteChord } from "@/lib/bindings";
 import { createLight } from "./light";
 
 /** What the pill shows, as the page names it: `data-state` in the CSS and in scripts/pill-check.mjs. */
-export type PillState = "hidden" | "recording" | "writing" | "sent" | "not-pasted" | "no-text" | "silent" | "nothing" | "no-mic";
+export type PillState = "hidden" | "recording" | "writing" | "sent" | "not-pasted" | "no-text" | "kept" | "silent" | "nothing" | "no-mic";
 
 /** A take shorter than this shows no time: it would only be a thing to watch. */
 const TIME_AFTER_MS = 20_000;
@@ -16,6 +16,15 @@ const PASTE: Record<PasteChord, string[]> = {
   CtrlShiftV: ["Ctrl", "Shift", "V"],
   ShiftInsert: ["Shift", "Insert"],
   CmdV: ["⌘", "V"],
+};
+
+const STOPPED: Record<Kept, string> = {
+  Quiet: "Stopped after a long silence",
+  TimeLimit: "Stopped after 30 minutes",
+  MicLost: "The microphone went away",
+  DiskError: "Couldn't save more audio",
+  Restart: "Recovered a dictation",
+  Retry: "Written on the second try",
 };
 
 const el = (tag: string, className: string, ...children: (Node | string)[]) => {
@@ -116,6 +125,7 @@ export function createOverlay(root: HTMLElement): Overlay {
       if (p === "NoMic") return set("no-mic", "", ...card("No microphone found"));
       if (p.Recording) return recording(p.Recording, calm);
       if (p.Copied) return set("not-pasted", "", ...card(p.Copied.failed ? "Couldn't paste here" : "It's copied", p.Copied.failed ? "It's copied. Press " : "Press ", PASTE[p.Copied.press]));
+      if (p.Kept) return set("kept", "", ...card(STOPPED[p.Kept.why], "The text is in history."));
       if (p.Silent) return set("silent", "", ...card(`No sound from ${p.Silent.mic ?? "the microphone"}`, "Is it muted?"));
       if (p.NoText) {
         const { kept, retry } = p.NoText;

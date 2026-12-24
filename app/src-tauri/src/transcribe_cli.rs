@@ -90,7 +90,7 @@ async fn transcribe(
     let engine = vf_stt::Supervisor::new(exe);
     engine.load(&spec, &downloader.path(&spec), settings.stt.compute).await?;
 
-    let opts = SttOptions { language: settings.stt.language.clone(), vocabulary: Vec::new(), word_timestamps: true };
+    let opts = SttOptions { language: settings.stt.language.clone(), word_timestamps: true, ..Default::default() };
     let channels = vf_meetings::channels_for(info.channels as u8);
     let mut results = Vec::new();
     for ch in channels {

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Headless end-to-end loop for agents (no window, tray, focus change, keystroke, clipboard or sound): dictate the JFK
-# clip into the file sink, correct it and accept the suggested spelling, dictate again, drive the hotkey (tap, hold, slow press), record a file-backed meeting (mic = silence,
+# clip into the file sink, correct it and accept the suggested spelling, dictate again, drive the hotkey (tap, hold, slow
+# press), lose takes in every way (noise, cancel, missed speech, a kill) and find them in history, record a file-backed meeting (mic = silence,
 # loopback = JFK) and transcribe it.
 #
 # Env: VF_AGENT_SKIP_BUILD=1 reuse the binary; VF_AGENT_KEEP=1 keep the data dir; VF_AGENT_RESULTS results root
@@ -96,7 +97,34 @@ dictate() { # dictate <label>: one hold of the JFK clip; prints what reached the
   tail -c +$((before + 1)) "$SINK" 2>/dev/null
 }
 
-text1=$(dictate first)
+# What the pill showed, in order: `pill_says <name> <mark> "Recording Writing Sent"`. Waits up to 5 s for the last one.
+pill_says() {
+  local got
+  got=$(python3 -I -c '
+import json, sys, time
+path, mark, want = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+def name(p):
+    if isinstance(p, str): return p
+    (k, v), = p.items()
+    if k == "Copied": return f"Copied:{v["press"]}" + (":failed" if v["failed"] else "")
+    if k == "NoText": return "NoText:" + ("kept" if v["kept"] else "lost")
+    if k == "Kept": return "Kept:" + v["why"]
+    return k
+end = time.time() + 5
+while True:
+    seen = []
+    for line in open(path).read().split("\n")[mark:-1]:
+        e = json.loads(line)
+        if e["event"] == "PillEvent" and (n := name(e["payload"]["pill"])) not in seen[-1:]: seen.append(n)
+    got = " ".join(seen)
+    if got == want or time.time() > end: break
+    time.sleep(0.1)
+print(got)' "$VF_AGENT_DATA/e2e/events.jsonl" "$2" "$3")
+  [ "$got" = "$3" ] && pred PASS "$1" "$got" || pred FAIL "$1" "want $3, got $got"
+}
+
+pm=$("$A" mark); text1=$(dictate first)
+pill_says pill.sent_then_gone "$pm" "Recording Writing Sent Hidden"
 printf '%s' "$text1" >"$RES/delivered1.txt"
 [ "$(printf '%s' "$text1" | norm)" = "$SENTENCE" ] && pred PASS step2.jfk_delivered "\"$text1\"" || pred FAIL step2.jfk_delivered "got \"$text1\""
 hist=$(call history_list '{"query":{"search":null,"offset":0,"limit":0}}')
@@ -155,7 +183,8 @@ hotkey_take hotkey.tap_tap 0.1 0.1
 hotkey_take hotkey.hold hold 0
 hotkey_take hotkey.slow_second_press 0.1 0.4
 # A desktop that has reported releases and then misses one: the key may still be down, so the text is only copied.
-hotkey_take hotkey.one_release_lost 0.1 0.4 true false copied
+pm=$("$A" mark); hotkey_take hotkey.one_release_lost 0.1 0.4 true false copied
+pill_says pill.not_pasted "$pm" "Recording Writing Copied:CtrlV:failed"
 # Binds that never report a release: known after the first missing one, so the paste stops waiting for it.
 hotkey_take hotkey.no_releases 0.1 0.4 false false
 
@@ -184,13 +213,123 @@ use_provider good; hotkey_take cleanup.applied hold 0
 use_provider bad; hotkey_take cleanup.failed_still_pastes hold 0
 kill "$LLM_PID"
 call set_settings "$(call get_settings | jq_py "s=d['ok']; s['text']['cleanup']['enabled']=False; print(json.dumps({'settings': s}))")" >/dev/null
-leaks=$(grep -rniE "fellow|ameri[ck]ans" "$VF_AGENT_DATA/logs" "$VF_AGENT_DATA/e2e/app.log" | cut -c1-200 | head -3)
-[ -s "$VF_AGENT_DATA/logs/voiceflow.log" ] && [ -z "$leaks" ] && pred PASS logs.no_dictated_text || pred FAIL logs.no_dictated_text "${leaks:-no log file}"
+# Nothing is lost: whatever happens to a take, history has it, with its audio.
+newest() { call history_list '{"query":{"search":null,"offset":0,"limit":0}}' | jq_py 'print(json.dumps(max(d["ok"]["items"],key=lambda x:x["id"])))'; }
+field() { python3 -I -c 'import json,sys; v=json.loads(sys.argv[1]).get(sys.argv[2]); print(v if isinstance(v,str) else json.dumps(v))' "$1" "$2"; }
+wav_ms() { python3 -I -c "import wave,sys; w=wave.open(sys.argv[1]); print(w.getnframes()*1000//w.getframerate())" "$1" 2>/dev/null || echo 0; }
+saved_ms() { wav_ms "$(call history_audio "{\"id\":$(field "$1" id)}" | jq_py 'print(d.get("ok") or "")')"; }
+sink_size() { stat -c %s "$SINK" 2>/dev/null || echo 0; }
+set_history() { call set_settings "$(call get_settings | jq_py "s=d['ok']; s['history'].update($1); print(json.dumps({'settings': s}))")" >/dev/null; }
+take() { # take <wav> <stop|cancel>: one whole take, then its row
+  local m; m=$("$A" mark)
+  "$A" ptt start --audio-file "$1" >/dev/null
+  "$A" wait AudioFileEnd --contains Dictation --since "$m" --timeout 30 >/dev/null
+  "$A" ptt "$2" >/dev/null
+  "$A" wait TakeEvent --since "$m" --timeout 60 >/dev/null || { echo '{}'; return; }
+  newest
+}
+row_is() { # row_is <name> <row> <outcome part> <least audio ms, or 0 for no audio> <sink size before>
+  local ms; ms=$(saved_ms "$2")
+  local got="outcome=$(field "$2" outcome) saved_ms=$ms text=\"$(field "$2" pasted)\""
+  if [[ $(field "$2" outcome) != *$3* ]]; then pred FAIL "$1" "want $3, got $got"
+  elif [ "$4" = 0 ] && [ "$ms" != 0 ]; then pred FAIL "$1" "audio was kept: $got"
+  elif [ "$ms" -lt "$4" ]; then pred FAIL "$1" "want $4 ms of audio, got $got"
+  elif [ -n "${5:-}" ] && [ "$(sink_size)" != "$5" ]; then pred FAIL "$1" "something was pasted: $got"
+  else pred PASS "$1" "$got"; fi
+}
+retry() { # retry <name> <row>: history_retranscribe gives the text and the row keeps it
+  local r after
+  r=$(call history_retranscribe "{\"id\":$(field "$2" id),\"model\":null}")
+  after=$(newest)
+  [[ $r == *'"ok"'*"fellow Ameri"[ck]ans* && $(field "$after" pasted) == *"fellow Ameri"[ck]ans* && $(field "$after" outcome) == *Retry* ]] &&
+    pred PASS "$1" "outcome=$(field "$after" outcome)" || pred FAIL "$1" "$r row=$after"
+}
+
+NOISE=$VF_AGENT_DATA/noise.wav
+python3 -I -c "
+import array,random,sys,wave
+random.seed(7); w=wave.open(sys.argv[1],'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+w.writeframes(array.array('h', (random.randint(-500,500) for _ in range(16000*9))).tobytes()); w.close()" "$NOISE"
+pm=$("$A" mark); n=$(sink_size); row_is takes.noise_leaves_a_row_with_audio "$(take "$NOISE" stop)" '"Empty"' 9000 "$n"
+pill_says pill.nothing_heard "$pm" "Recording Writing NothingHeard"
 
 SILENCE=$VF_AGENT_DATA/silence.wav
 python3 -I -c "
 import wave,sys; w=wave.open(sys.argv[1],'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
 w.writeframes(b'\0\0'*16000); w.close()" "$SILENCE"
+pm=$("$A" mark); row_is takes.dead_microphone "$(take "$SILENCE" stop)" DeadMic 1000 "$n"
+pill_says pill.silent_microphone "$pm" "Recording Writing Silent"
+pm=$("$A" mark); "$A" ptt start >/dev/null
+pill_says pill.no_microphone "$pm" "NoMic"
+
+call deafen '{"decodes":2}' >/dev/null
+pm=$("$A" mark); n=$(sink_size); missed=$(take "$CLIP" stop)
+pill_says pill.no_text "$pm" "Recording Writing NoText:kept"
+row_is takes.missed_speech_is_not_silence "$missed" MissedSpeech 3300 "$n"
+retry takes.retry_missed_speech "$missed"
+call deafen '{"decodes":1}' >/dev/null
+row_is takes.empty_decode_is_tried_again "$(take "$CLIP" stop)" Delivered 3300
+
+pm=$("$A" mark); n=$(sink_size); cancelled=$(take "$CLIP" cancel)
+pill_says pill.cancel_shows_nothing "$pm" "Recording Hidden"
+row_is takes.cancel_keeps_audio "$cancelled" Cancelled 3300 "$n"
+retry takes.retry_cancelled "$cancelled"
+
+set_history "keep_audio=False"
+row_is takes.switch_off_drops_delivered_audio "$(take "$CLIP" stop)" Delivered 0
+row_is takes.switch_off_keeps_cancelled_audio "$(take "$CLIP" cancel)" Cancelled 3300
+set_history "keep_audio=True"
+
+# The audio file cannot be made: the take fails at once, says so, and the next one works.
+chmod 500 "$VF_AGENT_DATA/takes"; m=$("$A" mark)
+"$A" ptt start --audio-file "$CLIP" >/dev/null
+"$A" wait TakeEvent --contains Failed --contains notice --since "$m" --timeout 10 >/dev/null
+chmod 700 "$VF_AGENT_DATA/takes"
+pill_says pill.nothing_was_kept "$m" "NoText:lost"
+row_is takes.no_audio_file_fails_at_once "$(newest)" Failed 0
+row_is takes.next_take_after_a_failure "$(take "$CLIP" stop)" Delivered 3300
+
+# The second press of take 1 is still down when its text is ready; take 2 starts with the other talk key.
+n=$(sink_size); m=$("$A" mark)
+key true "\"audio\":\"$CLIP\""; sleep 0.1; key false
+"$A" wait AudioFileEnd --contains Dictation --since "$m" --timeout 20 >/dev/null
+key true
+"$A" wait PhaseEvent --contains Delivering --since "$m" --timeout 30 >/dev/null
+m=$("$A" mark)
+call hotkey "{\"action\":\"hold-language\",\"down\":true,\"audio\":\"$CLIP\"}" | grep -q '"ok"' || say "INFO the language key was refused"
+key false
+"$A" wait AudioFileEnd --contains Dictation --since "$m" --timeout 20 >/dev/null || say "INFO the second take never recorded"
+during=$(($(sink_size) - n))
+call hotkey '{"action":"hold-language","down":false}' >/dev/null
+"$A" wait PhaseEvent --contains '"Idle"' --since "$m" --timeout 60 >/dev/null
+got=$(tail -c +$((n + 1)) "$SINK" | tr '\033' '^')
+both=$(grep -o "fellow Ameri[ck]ans" <<<"$got" | wc -l)
+[ "$both" = 2 ] && [ "$during" = 0 ] && [[ $got != *^* ]] && pred PASS takes.hold_during_a_paste "\"$got\"" ||
+  pred FAIL takes.hold_during_a_paste "$both texts, $during bytes pasted while the key was down: \"$got\""
+
+n=$(sink_size); m=$("$A" mark)
+"$A" ptt start --audio-file "$JFK" >/dev/null
+"$A" wait PhaseEvent --contains Recording --since "$m" --timeout 10 >/dev/null
+sleep 8
+# A page that loads now has missed every event of this take.
+now=$(call pill_state)
+echo "$now" | jq_py 'r=d["ok"]["pill"]["Recording"]; sys.exit(not 7500 <= r["elapsed_ms"] <= 10000)' 2>/dev/null &&
+  pred PASS pill.asked_mid_take "$now" || pred FAIL pill.asked_mid_take "$now"
+kill -9 "$(sed -n 's/^app=//p' "$VF_AGENT_DATA/e2e/pids")"
+"$A" stop >/dev/null 2>&1
+m=$("$A" mark)
+"$A" start "$VF_AGENT_DATA" >"$RES/restart.txt" 2>&1 || { pred FAIL takes.crash "no restart: $(tail -1 "$RES/restart.txt")"; exit 1; }
+"$A" wait TakeEvent --contains Restart --since "$m" --timeout 90 >/dev/null || say "INFO no TakeEvent after the restart"
+lost=$(newest)
+pill_says pill.recovered "$m" "Kept:Restart"
+[[ $(field "$lost" pasted) == *"fellow Ameri"[ck]ans* ]] && row_is takes.killed_after_8_s "$lost" Restart 7000 "$n" ||
+  pred FAIL takes.killed_after_8_s "$lost"
+running=$(call history_list '{"query":{"search":null,"offset":0,"limit":0}}' | jq_py 'print(sum(x.get("outcome") is None for x in d["ok"]["items"]))')
+[ "$running" = 0 ] && pred PASS takes.every_row_has_an_outcome || pred FAIL takes.every_row_has_an_outcome "$running rows without one"
+
+leaks=$(grep -rniE "fellow|ameri[ck]ans" "$VF_AGENT_DATA/logs" "$VF_AGENT_DATA/e2e/app.log" | cut -c1-200 | head -3)
+[ -s "$VF_AGENT_DATA/logs/voiceflow.log" ] && [ -z "$leaks" ] && pred PASS logs.no_dictated_text || pred FAIL logs.no_dictated_text "${leaks:-no log file}"
+
 m=$("$A" mark)
 r=$(call meeting_start "{\"mic\":\"file:$SILENCE\",\"loopback\":\"file:$JFK\"}")
 rid=$(echo "$r" | jq_py 'print(d.get("ok",""))' 2>/dev/null)

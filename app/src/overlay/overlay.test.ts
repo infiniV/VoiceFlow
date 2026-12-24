@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { events, mockCommands } from "@/lib/bindings";
-import type { Pill, PillEvent } from "@/lib/bindings";
+import type { Pill_Serialize as Pill, PillEvent_Serialize as PillEvent } from "@/lib/bindings";
 import { PILLS } from "@/mock/pill";
 import { connect } from "./connect";
 import { createOverlay } from "./view";

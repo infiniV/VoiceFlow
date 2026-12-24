@@ -383,17 +383,6 @@ impl Store {
         Ok(e)
     }
 
-    /// Words dictated on the user's own calendar day that contains `now`. Timestamps are stored in UTC.
-    pub fn words_on_local_day(&self, now: &str) -> Result<u64> {
-        let n: i64 = self.db().query_row(
-            "SELECT COALESCE(SUM(words), 0) FROM dictations \
-             WHERE date(created_at, 'localtime') = date(?1, 'localtime')",
-            [now],
-            |r| r.get(0),
-        )?;
-        Ok(n.max(0) as u64)
-    }
-
     /// Deletes the entry and the rules made from it.
     pub fn delete_entry(&self, id: EntryId) -> Result<()> {
         self.db().execute("DELETE FROM dictionary WHERE id = ?1", [id.0])?;
