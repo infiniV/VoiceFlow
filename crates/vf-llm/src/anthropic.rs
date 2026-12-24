@@ -6,7 +6,6 @@ use vf_core::{LlmRequest, Result, TextGenerator};
 /// `temperature`, `top_p` and `top_k`, so they are never sent.
 pub const ANTHROPIC_VERSION: &str = "2026-10-21";
 
-/// Messages API client (`POST {base_url}/messages`).
 pub struct Anthropic {
     client: reqwest::Client,
     base_url: String,
@@ -24,8 +23,6 @@ impl Anthropic {
         }
     }
 
-    /// The JSON body `complete` posts. Haiku 5+ runs with effort `low` and thinking disabled (research 07 §4);
-    /// every other model keeps its server defaults, which also keeps older models free of unsupported fields.
     pub fn request_body(&self, req: &LlmRequest) -> Value {
         let mut body = json!({
             "model": self.model,

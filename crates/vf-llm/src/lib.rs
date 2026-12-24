@@ -1,6 +1,3 @@
-//! `TextGenerator` for OpenAI-compatible and Anthropic providers, cleanup with a validator, summaries, titles,
-//! keyring secrets and the latency probe.
-
 mod anthropic;
 mod cleanup;
 mod http;
@@ -32,7 +29,6 @@ fn preset(id: &str, kind: ProviderKind, name: &str, base_url: &str, default_mode
     }
 }
 
-/// Groq, OpenRouter, OpenAI, Cerebras, Ollama, LM Studio, Anthropic (CONTRACTS §3.7).
 pub fn presets() -> Vec<Provider> {
     use ProviderKind::{Anthropic as A, OpenAiCompatible as O};
     vec![
@@ -53,7 +49,6 @@ pub enum Purpose {
     Summary,
 }
 
-/// The preset's suggested model for `purpose` (Anthropic: `claude-haiku-5-5` cleanup, `claude-sonnet-5-5` summaries).
 pub fn suggested_model(provider: &Provider, purpose: Purpose) -> Option<String> {
     match (provider.kind, purpose) {
         (ProviderKind::Anthropic, Purpose::Summary) if provider.id.0 == "anthropic" => Some("claude-sonnet-5-5".into()),
@@ -69,7 +64,6 @@ fn resolve_model(provider: &Provider, model: &str) -> Result<String> {
     provider.default_model.clone().ok_or_else(|| anyhow::anyhow!("no model chosen for {}", provider.name))
 }
 
-/// Keyless local servers (Ollama, LM Studio) must keep working when the keyring is locked or broken.
 fn stored_key(provider: &Provider) -> Result<Option<String>> {
     match (secrets::get(&provider.id), provider.kind) {
         (Ok(key), _) => Ok(key),
@@ -100,12 +94,10 @@ pub fn generator_with_key(provider: &Provider, model: &str, key: Option<String>)
     })
 }
 
-/// Live model list from the provider's models endpoint.
 pub async fn list_models(provider: &Provider) -> Result<Vec<String>> {
     list_models_with_key(provider, stored_key(provider)?).await
 }
 
-/// [`list_models`] with an explicit key.
 pub async fn list_models_with_key(provider: &Provider, key: Option<String>) -> Result<Vec<String>> {
     match provider.kind {
         ProviderKind::OpenAiCompatible => {
@@ -133,7 +125,6 @@ pub async fn cleanup(llm: &dyn TextGenerator, text: &str, ctx: &CleanupCtx) -> R
     cleanup::cleanup(llm, text, ctx).await
 }
 
-/// The validator `cleanup` applies.
 pub fn validate_cleanup(input: &str, output: &str) -> std::result::Result<(), String> {
     text::validate_cleanup_with(input, output, &[])
 }

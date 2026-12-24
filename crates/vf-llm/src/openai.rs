@@ -2,7 +2,6 @@ use crate::http::{self, LlmError};
 use serde_json::{Value, json};
 use vf_core::{LlmRequest, Result, TextGenerator};
 
-/// Chat Completions client for any OpenAI-compatible endpoint (Groq, OpenRouter, OpenAI, Cerebras, Ollama, LM Studio).
 pub struct OpenAiCompatible {
     client: reqwest::Client,
     base_url: String,
@@ -20,7 +19,6 @@ impl OpenAiCompatible {
         }
     }
 
-    /// The JSON body `complete` posts to `{base_url}/chat/completions`.
     pub fn request_body(&self, req: &LlmRequest) -> Value {
         let mut messages = Vec::with_capacity(2);
         if !req.system.is_empty() {

@@ -1,10 +1,3 @@
-//! Live checks outside the test suite.
-//!
-//! `cargo run -p vf-llm --example live -- cleanup <base_url> <model> <text>`: cleanup against a keyless
-//! OpenAI-compatible server (Ollama, LM Studio), printing the request latency and the result.
-//! `cargo run -p vf-llm --example live -- keyring`: set, read and delete a throwaway `provider:vf-llm-selftest` entry
-//! in the OS keyring.
-
 use std::time::Instant;
 use vf_core::ProviderId;
 use vf_llm::{CleanupCtx, OpenAiCompatible};
