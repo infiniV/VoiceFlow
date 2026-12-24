@@ -5,8 +5,10 @@
 
 Starts its own headless instance with scripts/vf-agent (build it first), so nothing shows or sounds. A take is the first
 3.3 s of the JFK clip. Its time is t_tail_ms + t_rules_ms + t_paste_ms of its row: from the release to the text. Memory is
-the PSS of the app and its workers, read in the middle of each take. VF_AGENT_JFK and vf-agent's variables apply. Runs on
-builds with one speech worker and on older ones with two. Prints one JSON object; exits 1 if the transcript ended first.
+the PSS of the app and its workers, read in the middle of each take. Idle and busy takes come in rounds of five in turn, so
+other work on the computer hits both, and the load average is part of the result. VF_AGENT_JFK and vf-agent's variables apply. Runs on
+builds with one speech worker and on older ones with two. Prints one JSON object; exits 1 if a transcript ended during
+its round.
 """
 import json
 import os
@@ -23,6 +25,7 @@ AGENT = str(ROOT / "scripts" / "vf-agent")
 JFK = os.environ.get("VF_AGENT_JFK", "/data/voiceflow-v2/spikes/models/jfk.wav")
 MODEL = "cohere-2-nano-q4"
 CLIP_SECONDS = 3.3
+ROUND = 5
 
 
 def agent(*args):
@@ -87,28 +90,34 @@ def main():
         app = json.loads((data / "e2e" / "instance.json").read_text())["pid"]
         clip, big = data / "clip.wav", data / "big.wav"
         cut(JFK, clip, seconds=CLIP_SECONDS)
-        # Two and a half hours, so the transcript outlasts the takes.
-        cut(JFK, big, times=800)
-        take(clip, app)
-        idle = [take(clip, app) for _ in range(takes)]
-
+        # 37 minutes, so the transcript outlasts a round.
+        cut(JFK, big, times=200)
         recording = call("recording_import", {"path": str(big)})["id"]
-        call("recording_transcribe", {"id": recording, "model": None})
 
         def running():
             """How far the transcript is, or None when it is not running."""
             state = call("recording_get", {"id": recording})["recording"]["transcript"]
             return state["Running"]["progress"] if isinstance(state, dict) and "Running" in state else None
 
-        # Until the file is read and the decoding has begun.
-        deadline = time.time() + 300
-        while not running():
-            if time.time() > deadline:
-                sys.exit("the transcript never got going")
-            time.sleep(0.5)
-        busy = [take(clip, app) for _ in range(takes)]
-        still = running() is not None
-        call("recording_cancel_job", {"id": recording})
+        def until(done, what):
+            deadline = time.time() + 120
+            while not done():
+                if time.time() > deadline:
+                    sys.exit(f"{what} never happened")
+                time.sleep(0.3)
+
+        take(clip, app)
+        idle, busy, load, still = [], [], [], True
+        while len(busy) < takes:
+            load.append(round(os.getloadavg()[0], 1))
+            idle += [take(clip, app) for _ in range(ROUND)]
+            call("recording_transcribe", {"id": recording, "model": None})
+            until(running, "the transcript")  # The file is read and the decoding has begun.
+            busy += [take(clip, app) for _ in range(ROUND)]
+            still = still and running() is not None
+            call("recording_cancel_job", {"id": recording})
+            until(lambda: running() is None, "the end of the transcript")
+            time.sleep(4)  # Its last chunk ends.
 
         def times(runs):
             ms = sorted(t for t, _ in runs)
@@ -117,7 +126,8 @@ def main():
         most = max((m for _, m in busy), key=sum)
         report = {
             "label": label,
-            "takes": takes,
+            "takes": len(busy),
+            "load": load,
             "idle_ms": times(idle),
             "busy_ms": times(busy),
             "busy_pss_mb": {"app": most[0], "workers": most[1:], "sum": sum(most)},
