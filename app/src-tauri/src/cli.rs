@@ -1,5 +1,3 @@
-//! The subcommands of CONTRACTS §1.
-
 use std::path::PathBuf;
 
 pub const USAGE: &str = "usage: voiceflow [ptt start|stop|toggle|cancel] [doctor [--json]]";

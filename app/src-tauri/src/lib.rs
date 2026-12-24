@@ -1,5 +1,3 @@
-//! The VoiceFlow app: Tauri builder, commands, events, tray, windows and CLI.
-
 pub mod cli;
 pub mod commands;
 pub mod core;
@@ -88,7 +86,6 @@ fn on_forwarded(app: &tauri::AppHandle, argv: Vec<String>) {
     }
 }
 
-/// A command line from this launch or forwarded from a second one.
 fn handle_cli(app: &tauri::AppHandle, cli: Cli) {
     use vf_core::Input;
     let Some(core) = app.try_state::<std::sync::Arc<core::Core>>().map(|s| s.inner().clone()) else {
@@ -126,7 +123,6 @@ pub fn run(cli: Cli) {
         .plugin(
             tauri_plugin_log::Builder::new()
                 .level(log::LevelFilter::Info)
-                // `VOICEFLOW_LOG=debug` turns on the app's own debug lines (commands, reducer inputs).
                 .level_for(
                     "voiceflow_lib",
                     std::env::var("VOICEFLOW_LOG").ok().and_then(|v| v.parse().ok()).unwrap_or(log::LevelFilter::Info),
@@ -147,7 +143,6 @@ pub fn run(cli: Cli) {
             specta.mount_events(app)?;
             let handle = app.handle().clone();
             core::start(&handle).map_err(|e| -> Box<dyn std::error::Error> { format!("{e:#}").into() })?;
-            // 6. tray
             tray::build(&handle)?;
             log::info!("tray-ready t_ms={} pid={}", core::since_start_ms(), std::process::id());
             if cli != Cli::Gui {

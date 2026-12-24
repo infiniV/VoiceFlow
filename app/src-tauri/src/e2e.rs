@@ -1,5 +1,3 @@
-//! `e2e` feature only: runs a command's handler from `voiceflow e2e call` and writes the JSON result to a file.
-
 use crate::commands::{self, AppError};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
