@@ -20,7 +20,7 @@ use std::sync::Arc;
 use vf_core::{AppId, Capabilities, Delivery, InjectMethod, PasteChord, Result};
 
 use pipeline::{ClipboardSink, Desktop, Injector, Pipeline};
-pub use pipeline::{HANDS_WAIT, ModifierProbe};
+pub use pipeline::{HANDS_WAIT, KeysNotice, ModifierProbe};
 
 /// A window text can be pasted into.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,7 +69,7 @@ impl Output {
     pub fn new(caps: &Capabilities, memory: Arc<dyn PasteMemory>) -> Output {
         let (clipboard, desktop, injectors) = platform_parts(caps, memory);
         Output {
-            inner: Pipeline { clipboard, desktop, injectors, probe: None },
+            inner: Pipeline { clipboard, desktop, injectors, probe: None, notice: None },
             #[cfg(feature = "file-sink")]
             desk: None,
         }
@@ -86,6 +86,7 @@ impl Output {
                 desktop: desk.clone(),
                 injectors: vec![desk.clone()],
                 probe: None,
+                notice: None,
             },
             desk: Some(desk),
         }
@@ -111,6 +112,12 @@ impl Output {
     /// Reports whether a hand may still be on the hotkey; a paste waits for it to let go.
     pub fn with_modifier_probe(mut self, probe: ModifierProbe) -> Output {
         self.inner.probe = Some(probe);
+        self
+    }
+
+    /// Tells whoever listens for the hotkey which keys are the app's own.
+    pub fn with_keys_notice(mut self, notice: KeysNotice) -> Output {
+        self.inner.notice = Some(notice);
         self
     }
 

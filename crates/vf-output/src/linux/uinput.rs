@@ -404,7 +404,8 @@ mod tests {
     }
 
     #[test]
-    fn the_kernel_takes_the_name() {
+    fn the_kernel_takes_the_name_and_handy_keys_skips_it() {
+        assert!(NAME.starts_with("handy-keys passthrough: "), "CLONE_NAME_PREFIX in handy-keys' linux listener");
         // evdev panics on 79 bytes or more.
         assert!(NAME.len() < 79);
     }

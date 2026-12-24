@@ -237,7 +237,10 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
     let hands = Arc::new(vf_input::Hands::default());
     let on_keys = hands.clone();
     let permission = Arc::new(PastePermission { store: store.clone(), app: app.clone() });
-    let output = output_for(&caps, permission).with_modifier_probe(Arc::new(move || on_keys.on_keys(Instant::now())));
+    let own_keys = hands.clone();
+    let output = output_for(&caps, permission)
+        .with_modifier_probe(Arc::new(move || on_keys.on_keys(Instant::now())))
+        .with_keys_notice(Arc::new(move |chord| own_keys.pasting(chord, Instant::now())));
 
     let (job_tx, job_rx) = mpsc::channel::<JobUpdate>(64);
     let jobs = JobQueue::new(meet_stt.clone() as Arc<dyn SpeechEngine>, None, job_tx);
@@ -341,7 +344,11 @@ fn output_for(caps: &Capabilities, permission: Arc<PastePermission>) -> vf_outpu
     if headless() {
         let sink = crate::e2e::E2eDir::current().sink();
         log::info!("headless: delivering to {}", sink.display());
-        let output = vf_output::Output::file_sink(&sink, Some(Arc::new(crate::e2e::keys::any_down)));
+        let fingers = || {
+            crate::e2e::keys::echo_paste();
+            crate::e2e::keys::any_down()
+        };
+        let output = vf_output::Output::file_sink(&sink, Some(Arc::new(fingers)));
         return if crate::e2e::pretended().is_some() { output.with_ladder(&caps.inject) } else { output };
     }
     vf_output::Output::new(caps, permission)
@@ -471,7 +478,13 @@ async fn start_hotkeys(core: Arc<Core>) {
 pub async fn handle_keys(core: Arc<Core>, mut rx: mpsc::Receiver<vf_input::KeyEdge>) {
     use vf_input::{Action, KeyEdge};
     while let Some(edge) = rx.recv().await {
-        core.hands.edge(&edge, Instant::now());
+        let action = match edge {
+            KeyEdge::Down(action) | KeyEdge::Up { action, .. } => action,
+        };
+        if !core.hands.edge(&edge, || trigger(&core, action), Instant::now()) {
+            log::debug!("hotkeys: {} was the app's own paste", action.id());
+            continue;
+        }
         match edge {
             KeyEdge::Down(Action::PasteLast) => {
                 // Its own task: the paste waits for the key to come up, which is a later edge on this channel.
@@ -490,6 +503,24 @@ pub async fn handle_keys(core: Arc<Core>, mut rx: mpsc::Receiver<vf_input::KeyEd
             }
         }
     }
+}
+
+/// The keys `action` is on: what the desktop says, which can differ from what was asked for, else the settings.
+fn trigger(core: &Core, action: vf_input::Action) -> String {
+    use vf_input::Action;
+    let given = core.hotkeys.try_lock().ok().and_then(|h| {
+        let given = h.as_ref()?.triggers().into_iter().find(|(a, t)| *a == action && !t.is_empty())?;
+        Some(given.1)
+    });
+    let hotkeys = core.settings().hotkeys;
+    let set = match action {
+        Action::Hold => hotkeys.hold,
+        Action::Toggle => hotkeys.toggle,
+        Action::FixLast => hotkeys.fix_last,
+        Action::PasteLast => hotkeys.paste_last,
+        Action::LanguageHold => hotkeys.language_hold,
+    };
+    given.or(set.map(|c| c.to_string())).unwrap_or_default()
 }
 
 /// What a key edge means to the take machine, if it is about dictation.
@@ -649,7 +680,7 @@ mod tests {
         for (at, ev) in heard {
             tokio::time::sleep_until((t0 + Duration::from_millis(*at)).into()).await;
             for edge in wd.event(*ev, t0.elapsed()) {
-                hands.edge(&edge, Instant::now());
+                assert!(hands.edge(&edge, || "Ctrl+Super".into(), Instant::now()));
                 let Some(event) = take_event(edge) else { continue };
                 let mut effects = machine.step(event, *at);
                 if let Some(Effect::OpenMic(s)) = effects.last().cloned() {

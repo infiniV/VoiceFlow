@@ -311,3 +311,20 @@ async fn a_new_chord_replaces_the_old_one_and_lets_go_of_it() {
     r.key(F9, 0, true);
     assert_eq!(r.next().await, PRESS);
 }
+
+/// The compositor counts the app's own keyboard as one more keyboard. It gives out no Ctrl+Shift, so only a hotkey with a
+/// key in it can be made of the paste keys here.
+#[tokio::test]
+async fn the_apps_own_paste_starts_nothing() {
+    const V: u32 = 0x76;
+    for offers in [V056, V057, XX_ONLY] {
+        let mut run = Run::start(offers, &[], "Ctrl+V").await;
+        for (sym, mods, down) in [(CTRL_L, 0, true), (V, CTRL, true), (V, CTRL, false), (CTRL_L, CTRL, false)] {
+            run.key(sym, mods, down);
+        }
+        let events = [run.next().await, run.next().await];
+        assert_eq!(events, [PRESS, RELEASE]);
+        run.silent().await;
+        assert_eq!(crate::hands::echo(&events, "Ctrl+V", vf_core::PasteChord::CtrlV, None), [(2, 0), (2, 2)]);
+    }
+}

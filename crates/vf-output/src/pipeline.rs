@@ -9,6 +9,9 @@ use crate::terminal::{is_terminal, parts};
 /// Returns true while a hand may still be on the hotkey.
 pub type ModifierProbe = Arc<dyn Fn() -> bool + Send + Sync>;
 
+/// Told the chord right before its keys go down, and `None` once they are up again.
+pub type KeysNotice = Arc<dyn Fn(Option<PasteChord>) + Send + Sync>;
+
 /// Past this the paste is given up: the text stays on the clipboard rather than mixing with held keys.
 pub const HANDS_WAIT: Duration = Duration::from_secs(2);
 /// A target that has not read the text by now did not take the paste.
@@ -131,6 +134,27 @@ pub(crate) struct Pipeline {
     pub desktop: Arc<dyn Desktop>,
     pub injectors: Vec<Arc<dyn Injector>>,
     pub probe: Option<ModifierProbe>,
+    pub notice: Option<KeysNotice>,
+}
+
+/// While it lives the paste keys may be down. A panic ends it too.
+struct Pressing<'a>(Option<&'a KeysNotice>);
+
+impl<'a> Pressing<'a> {
+    fn new(notice: Option<&'a KeysNotice>, chord: PasteChord) -> Pressing<'a> {
+        if let Some(tell) = notice {
+            tell(Some(chord));
+        }
+        Pressing(notice)
+    }
+}
+
+impl Drop for Pressing<'_> {
+    fn drop(&mut self) {
+        if let Some(tell) = self.0 {
+            tell(None);
+        }
+    }
 }
 
 /// The error is what the user reads.
@@ -239,6 +263,7 @@ impl Pipeline {
     }
 
     fn press(&self, target: Option<&Window>, chord: PasteChord) -> Attempt<InjectMethod> {
+        let _pressing = Pressing::new(self.notice.as_ref(), chord);
         if let Some(target) = target.filter(|_| self.desktop.reaches_any_window()) {
             match self.desktop.paste_into(target, chord) {
                 Ok(method) => return Ok(method),
@@ -348,7 +373,13 @@ mod tests {
     }
 
     fn pipeline(desk: &Arc<Desk>) -> Pipeline {
-        Pipeline { clipboard: desk.clone(), desktop: desk.clone(), injectors: vec![desk.clone()], probe: None }
+        Pipeline {
+            clipboard: desk.clone(),
+            desktop: desk.clone(),
+            injectors: vec![desk.clone()],
+            probe: None,
+            notice: None,
+        }
     }
 
     /// Delivers to the window that has the focus now.
@@ -769,5 +800,33 @@ mod tests {
         let append = vf_core::Output { append_space: true, ..Default::default() };
         assert_eq!(spaced("hi", &append), "hi ");
         assert_eq!(spaced("hi", &vf_core::Output::default()), "hi");
+    }
+
+    /// The hotkey listener must know which keys are the app's own, also after a paste that broke.
+    #[test]
+    fn the_app_is_told_when_its_own_keys_are_down() {
+        struct Presses(Arc<std::sync::Mutex<Vec<String>>>, bool);
+        impl Injector for Presses {
+            fn method(&self) -> InjectMethod {
+                SINK
+            }
+            fn paste(&self, chord: PasteChord) -> Result<()> {
+                self.0.lock().unwrap().push(format!("press {chord:?}"));
+                assert!(!self.1, "broken");
+                Ok(())
+            }
+        }
+        for breaks in [false, true] {
+            let (d, seen) = (desk(), Arc::new(std::sync::Mutex::new(Vec::new())));
+            let note = seen.clone();
+            let p = Pipeline {
+                injectors: vec![Arc::new(Presses(seen.clone(), breaks))],
+                notice: Some(Arc::new(move |c| note.lock().unwrap().push(format!("{c:?}")))),
+                ..pipeline(&d)
+            };
+            let press = std::panic::AssertUnwindSafe(|| p.press(None, PasteChord::CtrlV));
+            assert_eq!(std::panic::catch_unwind(press).is_err(), breaks);
+            assert_eq!(*seen.lock().unwrap(), ["Some(CtrlV)", "press CtrlV", "None"]);
+        }
     }
 }

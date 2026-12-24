@@ -765,6 +765,19 @@ for name in GNOME KDE; do
   fi
   end_setup
 done
+# The desktop reports the app's own Ctrl V as the talk key: no new take may start from it. A talk key the paste can't press
+# shows that the desktop really does report it.
+hears_itself() { # hears_itself <name> <talk key as JSON> <what the pill says>
+  call set_settings "$(call get_settings | jq_py "s=d['ok']; s['hotkeys']['hold']=$2; print(json.dumps({'settings': s}))")" >/dev/null
+  pm=$("$A" mark); take "$CLIP" stop >/dev/null
+  sleep 1
+  pill_says "$1" "$pm" "$3"
+}
+if VOICEFLOW_HEARS_ITSELF=1 on_desktop desktop.own_keys "{$facts,\"uinput_writable\":true,\"portal\":{\"running\":true}}"; then
+  hears_itself desktop.own_keys.start_nothing "['Ctrl', {'Char': 'v'}]" "Recording Writing Sent Hidden"
+  hears_itself desktop.own_keys.another_key_does "['Ctrl', 'Super']" "Recording Writing Sent Recording"
+fi
+end_setup
 if on_desktop desktop.no_way "{$facts,\"portal\":{\"running\":true}}"; then
   says_of_pasting desktop.no_way.check "Missing None Command"
   only_copies desktop.no_way.copies "could not press"
