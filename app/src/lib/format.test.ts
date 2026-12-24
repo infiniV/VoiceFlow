@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { plural } from "@/lib/format";
+import { engineLabel, plural } from "@/lib/format";
 
 describe("plural", () => {
   it("uses the singular for exactly one", () => {
@@ -29,3 +29,12 @@ describe("no hand-pluralised counts in the UI", () => {
   });
 });
 
+describe("engineLabel", () => {
+  const info = (backend: string) => ({ model: "m", backend, load_ms: 1 });
+  it("names the processor or the graphics card in plain words", () => {
+    expect(engineLabel(info("cpu"))).toBe("Running on the processor");
+    expect(engineLabel(info("vulkan:NVIDIA GeForce RTX 3060 Laptop GPU"))).toBe("Running on your graphics card (NVIDIA GeForce RTX 3060 Laptop GPU)");
+    expect(engineLabel(info("vulkan"))).toBe("Running on your graphics card");
+    expect(engineLabel(null)).toMatch(/No model loaded/);
+  });
+});

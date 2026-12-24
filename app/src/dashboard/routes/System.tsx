@@ -3,6 +3,7 @@ import { useNavigate } from "react-router";
 import { commands, events } from "@/lib/bindings";
 import type { CheckRow_Serialize, CheckState, Fix, Session_Serialize } from "@/lib/bindings";
 import { copyText, errorMessage } from "@/lib/platform";
+import { engineLabel } from "@/lib/format";
 import { Badge, Button, IconButton, PageHeader, Panel, useToast } from "@/dashboard/components/ui";
 import { useEvent, useLoad } from "@/dashboard/hooks";
 
@@ -33,6 +34,7 @@ function useCopy() {
 export function SystemPage() {
   const report = useLoad(() => commands.getCapabilities());
   const paths = useLoad(() => commands.getPaths());
+  const engine = useLoad(() => commands.engineInfo());
   useEvent(events.capabilitiesEvent, (r) => report.setData(r));
   const copy = useCopy();
   const data = report.data;
@@ -56,6 +58,9 @@ export function SystemPage() {
             <Fact label="Tray" value={data.caps.tray ? "available" : "none"} />
             <Fact label="System audio" value={data.caps.loopback ? "available" : "none"} />
             <Fact label="Paste via" value={data.caps.inject[0] ?? "clipboard only"} />
+            <div className="col-span-2 md:col-span-4">
+              <Fact label="Speech model" value={engineLabel(engine.data)} />
+            </div>
           </div>
           <Panel className="divide-y divide-line">
             {data.rows.map((row) => (

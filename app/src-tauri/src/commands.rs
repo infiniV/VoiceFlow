@@ -7,8 +7,8 @@ use tauri::AppHandle;
 use tauri_specta::Event;
 use vf_core::{
     CapabilityReport, CaptureSource, CorrectionEvent, DeviceInfo, DeviceKey, DeviceKind, DictationId, DictationRecord,
-    DictionaryEntry, EntryId, EntryKind, EntrySource, EntryStatus, ExportFormat, HistoryQuery, Input, JobKind,
-    JobState, LearningMetrics, MatchMode, ModelId, ModelRow, ModelStatus, Page, Paths, Provider, ProviderId,
+    DictionaryEntry, EngineInfo, EntryId, EntryKind, EntrySource, EntryStatus, ExportFormat, HistoryQuery, Input,
+    JobKind, JobState, LearningMetrics, MatchMode, ModelId, ModelRow, ModelStatus, Page, Paths, Provider, ProviderId,
     ProviderRow, Recording, RecordingDetail, RecordingId, RecordingState, ReplacementRule, RulePhase, Settings, Stage,
     Stats, SttOptions,
 };
@@ -85,6 +85,13 @@ pub async fn set_settings(app: AppHandle, settings: Settings) -> Res<Settings> {
 #[tauri::command]
 pub async fn get_capabilities(app: AppHandle) -> Res<CapabilityReport> {
     Ok(core::get(&app).report())
+}
+
+/// The dictation engine as loaded right now: model and backend ("cpu", "vulkan:<GPU name>", "metal"). None when
+/// no model is loaded (not selected yet, or unloaded while idle).
+#[tauri::command]
+pub async fn engine_info(app: AppHandle) -> Res<Option<EngineInfo>> {
+    Ok(core::get(&app).stt.info())
 }
 
 #[tauri::command]

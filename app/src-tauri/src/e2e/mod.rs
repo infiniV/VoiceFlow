@@ -70,6 +70,7 @@ pub async fn dispatch(app: AppHandle, command: &str, args: &Value) -> Result<Val
         "get_settings" => ok(commands::get_settings(a).await),
         "set_settings" => ok(commands::set_settings(a, arg(args, "settings")?).await),
         "get_capabilities" => ok(commands::get_capabilities(a).await),
+        "engine_info" => ok(commands::engine_info(a).await),
         "get_paths" => ok(commands::get_paths(a).await),
         "reset_all" => ok(commands::reset_all(a, arg(args, "confirm")?).await),
         "dictation_start" => ok(commands::dictation_start(a).await),

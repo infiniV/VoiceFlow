@@ -16,4 +16,9 @@ describe("System check", () => {
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining("windowrule = nofocus"));
     expect(await screen.findByText("Copied")).toBeInTheDocument();
   });
+
+  it("shows what the speech model runs on", async () => {
+    renderRoute("/system");
+    expect(await screen.findByText("Running on your graphics card (NVIDIA GeForce RTX 3060 Laptop GPU)")).toBeInTheDocument();
+  });
 });

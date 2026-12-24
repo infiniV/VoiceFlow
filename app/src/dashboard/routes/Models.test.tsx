@@ -4,6 +4,17 @@ import { events } from "@/lib/bindings";
 import { callsOf, renderRoute } from "@/test/render";
 
 describe("Models", () => {
+  it("says what the loaded model runs on", async () => {
+    renderRoute("/models");
+    expect(await screen.findByText(/Running on your graphics card \(NVIDIA GeForce RTX 3060 Laptop GPU\)/)).toBeInTheDocument();
+    expect(screen.getByTestId("engine-backend")).toHaveTextContent("Parakeet TDT 0.6B v3: Running on your graphics card");
+  });
+
+  it("says the processor when the engine runs on the CPU", async () => {
+    renderRoute("/models", { override: { engineInfo: () => ({ model: "parakeet-tdt-0.6b-v3", backend: "cpu", load_ms: 1 }) } });
+    expect(await screen.findByText(/Running on the processor/)).toBeInTheDocument();
+  });
+
   it("renders the catalog with statuses", async () => {
     renderRoute("/models");
     expect(await screen.findByText("Parakeet TDT 0.6B v3")).toBeInTheDocument();
