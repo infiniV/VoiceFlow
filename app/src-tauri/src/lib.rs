@@ -1,3 +1,7 @@
+// A panic in app runtime code takes the whole tray app down: handle the error, or `#[allow(clippy::unwrap_used, reason = "...")]`
+// a proven invariant. Tests are exempt (clippy.toml).
+#![deny(clippy::unwrap_used, clippy::expect_used)]
+
 pub mod cli;
 mod command;
 pub mod commands;

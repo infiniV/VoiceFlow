@@ -28,3 +28,6 @@ keyring = { version = "3", features = ["windows-native"] }
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "io-util"] }
 tempfile = "3"
+
+[lints]
+workspace = true

@@ -16,3 +16,6 @@ symphonia = { version = "0.5", default-features = false, features = ["mp3", "aac
 [dev-dependencies]
 hound = "3.5.1"
 tempfile = "3.27.0"
+
+[lints]
+workspace = true
