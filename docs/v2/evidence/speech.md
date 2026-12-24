@@ -80,11 +80,14 @@ Pause that ends a segment / shortest segment. "Whole" means a take is not cut un
 | 1000 / 4 | 5.95 | 12.0 | 10.3 | 7.3 | 25.3 | 50.5 |
 | 1000 / 8 | 5.84 | 11.4 | 10.8 | 7.7 | 25.3 | 45.8 |
 | Whole, 700 / 4 | 6.15 | 12.1 | 10.0 | 7.0 | 25.4 | 50.5 |
-| **Whole, 700 / 8 (shipped)** | 6.05 | 11.6 | 10.3 | 7.3 | 25.4 | 50.5 |
+| **Whole, 700 / 8 (shipped)** | 6.05 | 11.6 | 10.4 | 7.3 | 25.4 | 50.5 |
 | Whole, 700 / 12 | 5.90 | 10.8 | 10.9 | 8.0 | 25.4 | 50.5 |
 
 The old row is audio after the last cut, from its cut times; the others are counted at the decoder. Over 28 s means the audio
 was decoded twice, once with silence after it, because the gate heard nobody in it. The new worker decodes 1.04 times the audio in total.
+
+The rows without "whole" were run before the no-voice rule had its last change (6 s in total, not 3). The three "whole" rows
+have the final rule. The shipped one was run both ways and its scores are the same.
 
 Why this one:
 
@@ -92,7 +95,7 @@ Why this one:
   -3.7 [-7.0, -0.8]; against 700 / 8 it is -7.4 [-12.7, -2.7]. WER does not separate. The price is work after release: 19.3 s
   of audio on average against 12.4 for 700 / 8 and 2.1 for the old worker.
 - **Longer takes: 8 s.** 4 s is worse (WER +0.13 [+0.04, +0.24] on the 85 long clips). 12 s is not measurably better (WER -0.19
-  [-0.52, +0.06], false ends -1.0 [-2.2, +0.3]) and leaves more to decode, 11.6 s against 10.3. So the cheaper one.
+  [-0.52, +0.06], false ends -1.0 [-2.2, +0.3]) and leaves more to decode, 11.6 s against 10.4. So the cheaper one.
 - The model itself, given a whole take of 10 to 28 s, still ends 8.9 false sentences per 1,000 words. No cut setting goes below that.
 - Three settings without "whole" score as well over all 189 clips and do less after release. If the laptop is too slow,
   `whole: false` with 700 / 12 is the one to take.
