@@ -31,11 +31,6 @@ pub fn headless() -> bool {
     cfg!(feature = "e2e") && HEADLESS.load(Ordering::Relaxed)
 }
 
-/// The focused app for per-app overrides; `None` headless, where the operator's focus is none of our business.
-pub fn focused_app() -> Option<vf_core::AppId> {
-    if headless() { None } else { vf_output::focused_app() }
-}
-
 /// Marks process start; `main` calls it first so `tray-ready` can report cold start.
 pub fn mark_start() {
     STARTED.get_or_init(Instant::now);
@@ -708,7 +703,7 @@ mod tests {
     #[tokio::test]
     async fn a_key_that_never_comes_up_copies_and_never_types_an_escape_code() {
         let r = play(&[(0, PRESS), (120, RELEASE), (1000, PRESS)], &[(0, 130), (1000, 60_000)]).await;
-        assert!(matches!(r.delivery, Some(Delivery::Copied { .. })), "{:?}", r.delivery);
+        assert!(matches!(r.delivery, Some(Delivery::NotPasted { .. })), "{:?}", r.delivery);
         assert_eq!(r.landed, "");
     }
 }

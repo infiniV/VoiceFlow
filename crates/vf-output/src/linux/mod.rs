@@ -1,4 +1,6 @@
 mod clip;
+#[cfg(test)]
+mod compositor;
 mod hypr;
 mod keys;
 mod toplevel;

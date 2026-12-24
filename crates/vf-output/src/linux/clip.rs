@@ -42,7 +42,7 @@ const SETTLE_QUIET: Duration = Duration::from_millis(5);
 pub(crate) struct DataControlClipboard {
     handle: Mutex<Option<Handle>>,
     watch: Arc<Watch>,
-    connect: fn() -> Result<Connection>,
+    connect: Box<dyn Fn() -> Result<Connection> + Send + Sync>,
 }
 
 /// What happened to the text of the last `offer`.
@@ -103,7 +103,7 @@ impl DataControlClipboard {
         DataControlClipboard {
             handle: Mutex::new(None),
             watch: Arc::default(),
-            connect: || Connection::connect_to_env().context("no Wayland display"),
+            connect: Box::new(|| Connection::connect_to_env().context("no Wayland display")),
         }
     }
 
@@ -369,7 +369,10 @@ impl Server {
         let mut readers = Vec::new();
         let mut writers = Vec::new();
         for mime in mimes.iter().filter(|m| !SKIP_MIMES.contains(&m.as_str())).take(32) {
-            let (r, w) = pipe_with(PipeFlags::CLOEXEC | PipeFlags::NONBLOCK)?;
+            // Only our end may not block: a program that just writes would stop at the first full pipe, and what comes
+            // back later would be the first 64 KiB of an image.
+            let (r, w) = pipe_with(PipeFlags::CLOEXEC)?;
+            rustix::fs::fcntl_setfl(&r, rustix::fs::OFlags::NONBLOCK)?;
             offer.receive(mime.clone(), w.as_fd());
             readers.push((mime.clone(), r, Vec::new(), false));
             writers.push(w);
@@ -577,4 +580,134 @@ fn write_async(data: Data, mime: String, fd: OwnedFd) {
         let mut file = std::fs::File::from(fd);
         let _ = file.write_all(bytes);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::compositor::{Compositor, Selection};
+    use super::*;
+
+    const TEXT: &str = TEXT_MIMES[0];
+
+    fn with(before: Selection) -> (Compositor, DataControlClipboard) {
+        let c = Compositor::start(before);
+        let socket = c.connect();
+        let clip = DataControlClipboard {
+            handle: Mutex::new(None),
+            watch: Arc::default(),
+            connect: Box::new(move || Ok(Connection::from_socket(socket.try_clone()?)?)),
+        };
+        (c, clip)
+    }
+
+    fn selection(entries: &[(&str, &[u8])]) -> Selection {
+        entries.iter().map(|(m, b)| (m.to_string(), b.to_vec())).collect()
+    }
+
+    fn text(s: &str) -> Selection {
+        selection(&[(TEXT, s.as_bytes())])
+    }
+
+    #[track_caller]
+    fn comes_back(c: &Compositor, want: &Selection) {
+        let end = Instant::now() + Duration::from_secs(5);
+        while c.contents() != *want {
+            let sizes: Vec<_> = c.contents().into_iter().map(|(mime, bytes)| (mime, bytes.len())).collect();
+            assert!(Instant::now() < end, "the clipboard has {sizes:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn a_read_after_the_keys_counts_and_an_image_comes_back_after_it() {
+        let image = selection(&[("image/png", &[7; 300_000]), ("text/html", b"<img>")]);
+        let (c, clip) = with(image.clone());
+        clip.offer("hello").unwrap();
+        assert_eq!(clip.confirm(), Hold::Ours);
+        assert!(c.mimes().contains(&SENSITIVE_MIME.to_string()));
+        let keys = Instant::now();
+        assert_eq!(c.paste(TEXT), b"hello");
+        assert_eq!(clip.wait_read(keys, Duration::from_secs(5)), TargetRead::Seen { by: None });
+        clip.finish(After::Before);
+        comes_back(&c, &image);
+    }
+
+    #[test]
+    fn a_manager_that_reads_before_the_keys_does_not_count() {
+        let (c, clip) = with(text("before"));
+        clip.offer("hello").unwrap();
+        assert_eq!(c.paste(TEXT), b"hello");
+        assert_eq!(clip.confirm(), Hold::Ours);
+        std::thread::sleep(Duration::from_millis(5));
+        assert_eq!(clip.wait_read(Instant::now(), Duration::from_millis(100)), TargetRead::Never);
+        clip.copy("hello").unwrap();
+        std::thread::sleep(crate::restore::RESTORE_CAP + READ_SLACK);
+        assert_eq!(c.paste(TEXT), b"hello", "nothing is restored over a text that did not land");
+        assert!(!c.mimes().contains(&SENSITIVE_MIME.to_string()));
+    }
+
+    const READ_SLACK: Duration = Duration::from_millis(200);
+
+    #[test]
+    fn another_app_that_copies_is_noticed_and_keeps_its_text() {
+        let (c, clip) = with(text("before"));
+        clip.offer("hello").unwrap();
+        c.other_app_copies(text("newer"));
+        assert_eq!(clip.confirm(), Hold::Lost);
+
+        clip.copy("hello").unwrap();
+        clip.offer("again").unwrap();
+        assert_eq!(clip.confirm(), Hold::Ours);
+        let keys = Instant::now();
+        c.other_app_copies(text("newer"));
+        assert_eq!(clip.wait_read(keys, Duration::from_secs(5)), TargetRead::Lost);
+        clip.finish(After::Before);
+        std::thread::sleep(READ_SLACK);
+        assert_eq!(c.contents(), text("newer"));
+    }
+
+    #[test]
+    fn a_manager_that_takes_over_the_same_text_leaves_us_blind() {
+        let (c, clip) = with(text("before"));
+        clip.offer("hello").unwrap();
+        c.other_app_copies(text("hello"));
+        assert_eq!(clip.confirm(), Hold::Blind);
+    }
+
+    #[test]
+    fn parts_of_one_text_remember_what_was_there_before_the_first() {
+        let (c, clip) = with(text("before"));
+        for part in ["one ", "two ", "three"] {
+            clip.offer(part).unwrap();
+            assert_eq!(clip.confirm(), Hold::Ours);
+            let keys = Instant::now();
+            assert_eq!(c.paste(TEXT), part.as_bytes());
+            assert_eq!(clip.wait_read(keys, Duration::from_secs(5)), TargetRead::Seen { by: None });
+        }
+        clip.finish(After::Before);
+        // The next dictation starts before the restore.
+        clip.offer("next").unwrap();
+        assert_eq!(c.paste(TEXT), b"next");
+        clip.finish(After::Before);
+        comes_back(&c, &text("before"));
+    }
+
+    #[test]
+    fn a_password_that_was_there_stays_marked_as_one() {
+        let secret = selection(&[(TEXT, b"hunter2"), (SENSITIVE_MIME, SECRET)]);
+        let (c, clip) = with(secret.clone());
+        clip.offer("hello").unwrap();
+        c.paste(TEXT);
+        clip.finish(After::Before);
+        comes_back(&c, &secret);
+    }
+
+    #[test]
+    fn an_empty_clipboard_is_empty_again() {
+        let (c, clip) = with(Selection::new());
+        clip.offer("hello").unwrap();
+        c.paste(TEXT);
+        clip.finish(After::Before);
+        comes_back(&c, &Selection::new());
+    }
 }

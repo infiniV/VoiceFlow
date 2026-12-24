@@ -10,7 +10,7 @@ use crate::terminal::{is_terminal, parts};
 pub type ModifierProbe = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// Past this the paste is given up: the text stays on the clipboard rather than mixing with held keys.
-const HANDS_WAIT_CAP: Duration = Duration::from_secs(2);
+pub const HANDS_WAIT: Duration = Duration::from_secs(2);
 /// A target that has not read the text by now did not take the paste.
 const READ_CAP: Duration = Duration::from_millis(1500);
 /// Between two parts of a long text. A terminal drops a paste that comes while it still hands over the last one, and an
@@ -144,8 +144,12 @@ impl Pipeline {
         Ok(if by_target { Delivery::Pasted { method } } else { Delivery::Sent { method } })
     }
 
+    pub fn keys_held(&self, text: &str, target: Option<&Window>, settings: &vf_core::Output) -> Result<Delivery> {
+        self.leave(&spaced(text, settings), false, KEYS_HELD, target, settings)
+    }
+
     /// Leaves `text` on the clipboard for a paste by hand. `rest`: what came before it is in the target already.
-    pub fn leave(
+    fn leave(
         &self,
         text: &str,
         rest: bool,
@@ -235,7 +239,7 @@ impl Pipeline {
     fn hands_off(&self) -> Attempt<()> {
         let start = Instant::now();
         while self.on_keys() {
-            if start.elapsed() >= HANDS_WAIT_CAP {
+            if start.elapsed() >= HANDS_WAIT {
                 return Err(KEYS_HELD.into());
             }
             std::thread::sleep(Duration::from_millis(5));

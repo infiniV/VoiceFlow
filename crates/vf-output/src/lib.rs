@@ -19,8 +19,8 @@ use std::sync::Arc;
 
 use vf_core::{AppId, Capabilities, Delivery, PasteChord, Result};
 
-pub use pipeline::ModifierProbe;
 use pipeline::{ClipboardSink, Desktop, Injector, Pipeline};
+pub use pipeline::{HANDS_WAIT, ModifierProbe};
 
 /// A window text can be pasted into.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,16 +93,10 @@ impl Output {
         tokio::task::spawn_blocking(move || inner.deliver(&text, target.as_ref(), &settings)).await?
     }
 
-    /// Gives up on a paste before it began: the text goes on the clipboard, and `why` into the delivery.
-    pub async fn leave(
-        &self,
-        text: &str,
-        why: &'static str,
-        target: Option<&Window>,
-        settings: &vf_core::Output,
-    ) -> Result<Delivery> {
+    /// For a caller that waited [`HANDS_WAIT`] itself: the text goes on the clipboard instead.
+    pub async fn keys_held(&self, text: &str, target: Option<&Window>, settings: &vf_core::Output) -> Result<Delivery> {
         let (inner, text, target, settings) = (self.inner.clone(), text.to_owned(), target.cloned(), settings.clone());
-        tokio::task::spawn_blocking(move || inner.leave(&text, false, why, target.as_ref(), &settings)).await?
+        tokio::task::spawn_blocking(move || inner.keys_held(&text, target.as_ref(), &settings)).await?
     }
 
     /// Puts `text` on the clipboard only.

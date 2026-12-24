@@ -59,7 +59,11 @@ fn main() -> anyhow::Result<()> {
     let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
     let caps = Capabilities {
         os: vf_core::Os::Linux,
-        session: if wayland { Session::Wayland { compositor: Compositor::Hyprland } } else { Session::X11 { wm: None } },
+        session: if wayland {
+            Session::Wayland { compositor: Compositor::Hyprland }
+        } else {
+            Session::X11 { wm: None }
+        },
         flatpak: false,
         hotkey: vec![],
         inject,

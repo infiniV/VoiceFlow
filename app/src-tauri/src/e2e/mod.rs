@@ -5,6 +5,7 @@
 //! `instance.json`.
 
 pub mod control;
+pub mod desktop;
 pub mod events;
 pub mod faults;
 pub mod keys;
@@ -126,6 +127,10 @@ pub async fn dispatch(app: AppHandle, command: &str, args: &Value) -> Result<Val
             arg::<Option<bool>>(args, "heard")?.unwrap_or(true),
             arg(args, "audio")?,
         )),
+        "desktop" => {
+            let change = serde_json::from_value(args.clone()).map_err(|e| AppError::new("bad_args", e.to_string()))?;
+            desktop::change(&app, change)
+        }
         "deafen" => {
             faults::deafen(arg(args, "decodes")?);
             Ok(Value::Null)
