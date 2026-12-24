@@ -245,6 +245,23 @@ async fn deleting_the_lines_is_all_it_takes_and_adding_them_gives_the_key_back()
     r.silent().await;
 }
 
+/// The refusal was about the old file, and no other reading of it will come.
+#[tokio::test]
+async fn a_refusal_from_before_the_file_was_read_again_is_asked_once_more() {
+    let hypr = Sockets::new();
+    let taken = [(SUPER_L, CTRL), (CTRL_L, SUPER)];
+    let r = Run::start_at(V056, &taken, "Ctrl+Super", Some(hypr.dir.path().into())).await;
+    // At the start, and again once it follows the readings.
+    while r.with(Fake::asked).len() < 4 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    r.with(|d| d.lines_late(&[], Duration::from_millis(300)));
+    hypr.reloaded().await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    hypr.reloaded().await;
+    r.until(Route::Direct).await;
+}
+
 #[tokio::test]
 async fn a_key_pressed_while_the_screen_is_locked_is_ignored() {
     let hypr = Sockets::new();
