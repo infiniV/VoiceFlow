@@ -545,12 +545,16 @@ export type History_Serialize = {
 export type HotkeyMethod = HotkeyMethod_Serialize | HotkeyMethod_Deserialize;
 
 export type HotkeyMethod_Deserialize = 
+/**  The compositor gives the key out itself (`vicinae_hotkey_v1`, `xx_hotkey_v1`). Hyprland 0.56 and newer. */
+"WaylandHotkey" | 
 /**  Documents from before 2.0 may name a protocol backend that never existed. */
 "Portal" | 
 /**  Documents from before 2.0 may name a protocol backend that never existed. */
 "XxHotkey" | "Evdev" | "X11" | "MacEventTap" | "WinHook" | "CompositorBind";
 
 export type HotkeyMethod_Serialize = 
+/**  The compositor gives the key out itself (`vicinae_hotkey_v1`, `xx_hotkey_v1`). Hyprland 0.56 and newer. */
+"WaylandHotkey" | 
 /**  Documents from before 2.0 may name a protocol backend that never existed. */
 "Portal" | "Evdev" | "X11" | "MacEventTap" | "WinHook" | "CompositorBind";
 
