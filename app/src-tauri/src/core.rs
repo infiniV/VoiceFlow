@@ -150,7 +150,7 @@ impl Core {
         // user added the portal hold bind, which no portal call reports.
         let hyprland = vf_core::Session::Wayland { compositor: vf_core::Compositor::Hyprland };
         let binds = (self.caps.session == hyprland).then(vf_platform::hypr_binds::query).flatten();
-        // Busy only while the keys are being changed, and that ends with a report of its own.
+        // Busy only for the moment the keys are being changed.
         let reach = self.hotkeys.try_lock().ok().and_then(|h| h.as_ref().map(|h| h.reach())).unwrap_or_default();
         let mut report = vf_platform::report_live(&self.caps, &settings, &vf_platform::Live { binds, reach });
         if let Some(why) = lock(&self.hotkey_error).clone() {
