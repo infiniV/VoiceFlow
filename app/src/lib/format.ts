@@ -87,6 +87,13 @@ export function levelToAmp(rms: number | null): number {
   return Math.min(1, Math.sqrt(rms) * 1.6);
 }
 
+/** "148 of 528 MB", or "900 MB of 1.4 GB". */
+export function amount(done: number, total: number): string {
+  const all = bytes(total);
+  const [n, unit] = bytes(done).split(" ");
+  return `${all.endsWith(` ${unit}`) ? n : `${n} ${unit}`} of ${all}`;
+}
+
 export function percent(done: number, total: number): number {
   return total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
 }

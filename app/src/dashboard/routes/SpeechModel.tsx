@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 import { commands, events } from "@/lib/bindings";
 import type { ModelRole, ModelRow_Serialize, ModelStatus } from "@/lib/bindings";
-import { bytes, engineLabel, eta, percent, plural } from "@/lib/format";
+import { amount, bytes, engineLabel, eta, percent, plural } from "@/lib/format";
 import { errorMessage, pickFile } from "@/lib/platform";
 import { Action, Button, Progress, useToast } from "@/dashboard/components/ui";
 import { useEvent, useLoad } from "@/dashboard/hooks";
@@ -38,7 +38,11 @@ function about({ row: { spec }, title }: Listed): string {
   return [title !== spec.name && `${spec.name}.`, HINT[spec.role], known, spec.gpu_recommended && "Slow without a graphics card.", spec.vocabulary && "Listens for your own words.", `${bytes(spec.bytes)}.`].filter(Boolean).join(" ");
 }
 
+/** Where the app sends a user who is set up but has no speech model it can use, as after an upgrade. */
+export const NEEDS_MODEL = { needed: true };
+
 export function SpeechModelPage() {
+  const needed = (useLocation().state as Partial<typeof NEEDS_MODEL> | null)?.needed;
   const toast = useToast();
   const { data, error, setData } = useLoad(() => commands.listModels());
   const engine = useLoad(() => commands.engineInfo());
@@ -82,6 +86,7 @@ export function SpeechModelPage() {
   };
 
   const { first, rest } = split(data ?? []);
+  const ready = data?.some((r) => r.selected && r.status === "Ready");
   return (
     <>
       <p className="small">
@@ -89,6 +94,11 @@ export function SpeechModelPage() {
       </p>
       <h1 className="mt-2 mb-2">Speech model</h1>
       <p className="soft">Models run on this computer. Your voice is never uploaded.</p>
+      {needed && data && !ready && (
+        <div role="status" className="note mt-5">
+          <p>VoiceFlow needs a speech model before it can write. Download one here. Your settings and dictations are as you left them.</p>
+        </div>
+      )}
       {error && <p role="alert" className="alert mt-4">{error}</p>}
       {data && (
         <>
@@ -124,12 +134,7 @@ function Model({ listed, on, engine }: { listed: Listed; on: Actions; engine?: s
   const [sure, setSure] = useState(false);
   const downloading = typeof status === "object" ? status.Downloading : undefined;
   const failed = typeof status === "object" ? status.Failed : undefined;
-  const MB = (n: number) => bytes(n).split(" ");
-  const progress = downloading && (() => {
-    const [done, unit] = MB(downloading.done);
-    const total = bytes(downloading.total);
-    return `${total.endsWith(unit) ? done : `${done} ${unit}`} of ${total}`;
-  })();
+  const progress = downloading && amount(downloading.done, downloading.total);
 
   return (
     <li data-testid={`model-${spec.id}`}>
