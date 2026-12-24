@@ -1,0 +1,25 @@
+{
+  "productName": "voiceflow",
+  "bundle": {
+    "publisher": "VoiceFlow contributors",
+    "homepage": "https://github.com/infiniV/VoiceFlow",
+    "license": "MIT",
+    "category": "Utility",
+    "shortDescription": "Hold a key, speak, and the text lands at your cursor",
+    "longDescription": "Local dictation and meeting transcription. Speech is recognised on this computer; no account and no cloud.",
+    "linux": {
+      "deb": {
+        "depends": [
+          "libasound2 | libasound2t64",
+          "libgtk-layer-shell0",
+          "libpipewire-0.3-0 | libpipewire-0.3-0t64"
+        ],
+        "recommends": ["libvulkan1", "pipewire-pulse | pulseaudio"]
+      },
+      "rpm": {
+        "depends": ["alsa-lib", "gtk-layer-shell", "pipewire-libs"],
+        "recommends": ["vulkan-loader"]
+      }
+    }
+  }
+}

@@ -1,0 +1,353 @@
+name: Release
+
+# Tag vX.Y.Z      build, sign, test and stage a draft; a person approves `publish` in the `release` environment.
+# Weekly / manual  the same build and install tests with no signing secrets and no publishing.
+# Users get an update only when the Promote workflow says so.
+on:
+  push:
+    tags: ["v*"]
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  VOICEFLOW_CHANNEL: release
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+      publish: ${{ steps.v.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: v
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          scripts/release/preflight.sh "$TAG" | tee -a "$GITHUB_OUTPUT"
+          echo "publish=$([ -n "$TAG" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+  linux:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    container: debian:12
+    timeout-minutes: 90
+    env:
+      CARGO_HOME: /opt/cargo
+      RUSTUP_HOME: /opt/rustup
+      CI: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: bash scripts/release/linux-deps.sh
+      - run: |
+          echo /opt/cargo/bin >> "$GITHUB_PATH"
+          npm install -g "$(node -p "require('./app/package.json').packageManager")"
+      - run: pnpm -C app install --frozen-lockfile
+      - run: bash scripts/release/build-linux.sh
+      - run: bash scripts/release/verify-linux.sh dist-release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pkg-linux
+          path: dist-release/*
+          if-no-files-found: error
+
+  macos:
+    needs: preflight
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: aarch64, target: aarch64-apple-darwin }
+          - { arch: x86_64, target: x86_64-apple-darwin }
+    runs-on: macos-15
+    timeout-minutes: 90
+    # Signing secrets live in the `signing` environment, which only accepts v* tags.
+    environment: ${{ needs.preflight.outputs.publish == 'true' && 'signing' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: app/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: pnpm -C app install --frozen-lockfile
+      - name: Signing identity
+        env:
+          CERT: ${{ secrets.APPLE_CERTIFICATE }}
+          CERT_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          API_KEY: ${{ secrets.APPLE_API_KEY }}
+          API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          if [ -z "$CERT" ]; then
+            echo "::warning::No Developer ID certificate: this build is ad-hoc signed and Gatekeeper will refuse it."
+            echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          umask 077
+          printf '%s' "$API_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+          {
+            echo "APPLE_CERTIFICATE=$CERT"
+            echo "APPLE_CERTIFICATE_PASSWORD=$CERT_PASSWORD"
+            echo "APPLE_SIGNING_IDENTITY=$IDENTITY"
+            echo "APPLE_API_ISSUER=$API_ISSUER"
+            echo "APPLE_API_KEY=$API_KEY"
+            echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/AuthKey.p8"
+            echo "NOTARIZED=1"
+          } >> "$GITHUB_ENV"
+      - run: pnpm -C app exec tauri build --target ${{ matrix.target }} --bundles app,dmg
+      - name: Check and collect
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+          BUNDLE: target/${{ matrix.target }}/release/bundle
+        run: |
+          app="$BUNDLE/macos/VoiceFlow.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          # Without these two strings macOS kills the app the first time it opens the microphone or a system-audio tap.
+          plutil -extract NSMicrophoneUsageDescription raw "$app/Contents/Info.plist"
+          plutil -extract NSAudioCaptureUsageDescription raw "$app/Contents/Info.plist"
+          codesign -d --entitlements - "$app" 2>&1 | grep -q com.apple.security.device.audio-input
+          if [ "${NOTARIZED:-}" = 1 ]; then
+            spctl --assess --type execute --verbose=2 "$app"
+            xcrun stapler validate "$app"
+          fi
+          mkdir out
+          cp "$BUNDLE"/dmg/*.dmg "out/VoiceFlow_${VERSION}_${ARCH}.dmg"
+          tar -C "$BUNDLE/macos" -czf "out/VoiceFlow_${VERSION}_${ARCH}.app.tar.gz" VoiceFlow.app
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pkg-macos-${{ matrix.arch }}
+          path: out/*
+          if-no-files-found: error
+
+  windows:
+    needs: preflight
+    runs-on: windows-2025
+    timeout-minutes: 90
+    environment: ${{ needs.preflight.outputs.publish == 'true' && 'signing' || '' }}
+    permissions:
+      contents: read
+      actions: read # SignPath reads the artifact and checks which workflow built it
+    env:
+      SIGNPATH: ${{ needs.preflight.outputs.publish == 'true' && vars.SIGNPATH_ORGANIZATION_ID != '' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - uses: humbletim/install-vulkan-sdk@30ba978f977e81b72d091fc8888feb1fb26f9aff # v1.2
+        with:
+          version: 1.4.309.0
+          cache: true
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: app/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: pnpm -C app install --frozen-lockfile
+      - run: pnpm -C app exec tauri build --no-bundle --features vulkan --config src-tauri/tauri.vulkan.conf.json
+      - name: Collect the files to sign
+        run: |
+          # The updater reads the installer type from this marker. The bundler would write it after signing and break the
+          # signature, so write it now and bundle with --no-binary-patching.
+          python - <<'P'
+          import pathlib
+          exe = pathlib.Path("target/release/voiceflow.exe")
+          data = exe.read_bytes()
+          assert data.count(b"__TAURI_BUNDLE_TYPE_VAR_UNK") == 1, "bundle type marker not found once"
+          exe.write_bytes(data.replace(b"__TAURI_BUNDLE_TYPE_VAR_UNK", b"__TAURI_BUNDLE_TYPE_VAR_NSS"))
+          P
+          mkdir -p unsigned
+          cp target/release/voiceflow.exe app/src-tauri/transcribe-libs/*.dll unsigned/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.SIGNPATH == 'true'
+        id: unsigned
+        with:
+          name: windows-unsigned
+          path: unsigned/*
+      - uses: SignPath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2
+        if: env.SIGNPATH == 'true'
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: voiceflow
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: binaries
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed
+      - if: env.SIGNPATH == 'true'
+        run: |
+          cp signed/voiceflow.exe target/release/voiceflow.exe
+          cp signed/*.dll app/src-tauri/transcribe-libs/
+      - run: pnpm -C app exec tauri bundle --bundles nsis --no-binary-patching --features vulkan --config src-tauri/tauri.vulkan.conf.json
+      - env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          mkdir -p out
+          cp target/release/bundle/nsis/*-setup.exe "out/VoiceFlow_${VERSION}_x64-setup.exe"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.SIGNPATH == 'true'
+        id: installer
+        with:
+          name: windows-installer-unsigned
+          path: out/*
+      - uses: SignPath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2
+        if: env.SIGNPATH == 'true'
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: voiceflow
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: installer
+          github-artifact-id: ${{ steps.installer.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: out
+      - name: Install, run, uninstall
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem out/*-setup.exe).FullName
+          if ($env:SIGNPATH -eq 'true') {
+            $sig = Get-AuthenticodeSignature $setup
+            if ($sig.Status -ne 'Valid') { throw "installer signature: $($sig.Status)" }
+          }
+          Start-Process $setup -ArgumentList '/S' -Wait
+          $dir = "$env:LOCALAPPDATA\VoiceFlow"
+          $p = Start-Process "$dir\voiceflow.exe" -ArgumentList 'doctor' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "voiceflow doctor exited with $($p.ExitCode)" }
+          Start-Process "$dir\uninstall.exe" -ArgumentList '/S' -Wait
+          Start-Sleep 5
+          if (Test-Path "$dir\voiceflow.exe") { throw 'the uninstaller left voiceflow.exe behind' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pkg-windows
+          path: out/*
+          if-no-files-found: error
+
+  # The package has to install and start on the distributions people run, with nothing preinstalled.
+  install-linux:
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: "debian:12", pkg: deb }
+          - { image: "debian:13", pkg: deb }
+          - { image: "ubuntu:24.04", pkg: deb }
+          - { image: "ubuntu:26.04", pkg: deb }
+          - { image: "fedora:latest", pkg: rpm }
+          - { image: "archlinux:latest", pkg: AppImage }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pkg-linux
+          path: pkg
+      - run: docker run --rm -v "$PWD:/w:ro" "$IMAGE" sh /w/scripts/release/install-test.sh "$PKG" /w/pkg
+        env:
+          IMAGE: ${{ matrix.image }}
+          PKG: ${{ matrix.pkg }}
+
+  # The updater key is used here only, after every compiler and third-party build script has finished.
+  sign:
+    needs: [preflight, macos, windows, install-linux]
+    if: needs.preflight.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    environment: signing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pkg-*
+          merge-multiple: true
+          path: dist
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: app/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: pnpm -C app install --frozen-lockfile --ignore-scripts
+      - name: GPG-sign the rpm
+        env:
+          RPM_GPG_KEY: ${{ secrets.RPM_GPG_KEY }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends rpm
+          printf '%s' "$RPM_GPG_KEY" | gpg --batch --import
+          id=$(gpg --batch --list-secret-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')
+          rpmsign --define "_gpg_name $id" --addsign dist/*.rpm
+          gpg --armor --export "$id" > dist/voiceflow-rpm-key.asc
+      - name: Updater signatures
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          for f in dist/*.AppImage dist/*.deb dist/*.rpm dist/*-setup.exe dist/*.app.tar.gz; do
+            pnpm -C app exec tauri signer sign "$PWD/$f"
+          done
+      - name: Manifest and checksums
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+          BASE: ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ github.ref_name }}
+        run: |
+          scripts/release/notes.sh "$VERSION" > notes.md
+          node scripts/release/updater-manifest.mjs build dist "$VERSION" notes.md "$BASE" > dist/updater.json
+          (cd dist && sha256sum -- * > SHA256SUMS)
+          cat dist/SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets
+          path: |
+            dist/*
+            notes.md
+
+  publish:
+    needs: [preflight, sign]
+    if: needs.preflight.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    environment: release # required reviewer: look at the draft's files before approving
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: assets
+      - run: cd assets/dist && sha256sum -c SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: assets/dist/SHA256SUMS
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # Every release starts as a prerelease; Promote clears the flag once stable reaches 100 percent.
+          gh release create "$TAG" --draft --prerelease --verify-tag --title "VoiceFlow ${TAG#v}" --notes-file assets/notes.md
+          gh release upload "$TAG" assets/dist/*
+          gh release edit "$TAG" --draft=false

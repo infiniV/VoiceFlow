@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Build dependencies for the Linux release, on Debian 12 (glibc 2.36, WebKitGTK 4.1). Run as root in the container that
+# release.yml uses. Debian 12 is the floor: anything newer raises the glibc the packages demand from users.
+set -euo pipefail
+. /etc/os-release
+[ "$ID $VERSION_ID" = "debian 12" ] || { echo "linux-deps: expected Debian 12, got $PRETTY_NAME" >&2; exit 1; }
+
+export DEBIAN_FRONTEND=noninteractive
+# APT_MIRROR=http://host/debian: a nearer mirror for local runs.
+if [ -n "${APT_MIRROR:-}" ]; then sed -i "s#http://deb.debian.org/debian\$#$APT_MIRROR#" /etc/apt/sources.list.d/debian.sources; fi
+apt-get update -qq
+apt-get install -y --no-install-recommends \
+  build-essential ca-certificates clang cmake curl desktop-file-utils file git libclang-dev ninja-build patchelf \
+  pkg-config rpm xdg-utils xz-utils zstd \
+  libasound2-dev libayatana-appindicator3-dev libdbus-1-dev libgtk-layer-shell-dev libpipewire-0.3-dev librsvg2-dev \
+  libssl-dev libudev-dev libwayland-dev libwebkit2gtk-4.1-dev libx11-dev libxi-dev libxkbcommon-dev libxtst-dev \
+  glslc libvulkan-dev spirv-headers
+
+NODE=${NODE_VERSION:-24.14.0}
+if ! command -v node >/dev/null; then
+  curl -fsSL "https://nodejs.org/dist/v$NODE/node-v$NODE-linux-x64.tar.xz" | tar xJ -C /usr/local --strip-components=1
+fi
+if ! command -v cargo >/dev/null; then
+  curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "${RUST_VERSION:-1.99.1}"
+fi

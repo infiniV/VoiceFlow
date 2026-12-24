@@ -1,56 +1,119 @@
 name: CI
 
+# A pull request is checked once: `push` runs only on main, so a branch with an open PR no longer builds twice.
 on:
   push:
-    branches: [main, v2]
+    branches: [main]
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  check:
-    name: check (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15, windows-2025]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
+  linux:
+    name: check (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Linux system libraries
-        if: runner.os == 'Linux'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: System libraries
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libgtk-layer-shell-dev libgtk-3-bin \
             libasound2-dev libdbus-1-dev libssl-dev libxdo-dev libudev-dev \
             libpipewire-0.3-dev libx11-dev libxi-dev libxtst-dev libxkbcommon-dev \
-            libwayland-dev clang cmake ninja-build
-
-      - uses: dtolnay/rust-toolchain@stable
+            libwayland-dev clang cmake ninja-build dbus
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: stable
           components: clippy, rustfmt
-
-      - uses: Swatinem/rust-cache@v2
-
-      - uses: pnpm/action-setup@v4
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: app/package.json
-
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
           cache-dependency-path: app/pnpm-lock.yaml
-
       - run: pnpm -C app install --frozen-lockfile
+      - run: bash scripts/check.sh
 
+      # The headless loop: dictate a file, learn, dictate again, record and transcribe a meeting.
+      - uses: actions/cache@3edfce9056124e459a23f683a21433670d47daca # v6
+        with:
+          path: ~/vf-models
+          key: vf-models-cohere-nano-q4-silero-6.2
+      - name: Test models and clip
+        run: bash scripts/ci/fetch-test-models.sh ~/vf-models
+      - name: Headless end to end
+        env:
+          VF_AGENT_SPEECH_MODEL: /home/runner/vf-models/cohere-transcribe-2.0-nano-Q4_K_M.gguf
+          VF_AGENT_VAD_MODEL: /home/runner/vf-models/silero-vad-v6.2-F32.gguf
+          VF_AGENT_JFK: /home/runner/vf-models/jfk.wav
+          VF_AGENT_RESULTS: ${{ runner.temp }}/e2e
+          XDG_RUNTIME_DIR: ${{ runner.temp }}
+        run: bash scripts/agent-e2e.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: e2e-logs
+          path: ${{ runner.temp }}/e2e
+          if-no-files-found: ignore
+
+  # What users run is built with `layer-shell,vulkan`; nothing else here compiles those features.
+  shipped-features:
+    runs-on: ubuntu-24.04
+    container: debian:12
+    timeout-minutes: 40
+    env:
+      CARGO_HOME: /opt/cargo
+      RUSTUP_HOME: /opt/rustup
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: bash scripts/release/linux-deps.sh
+      - run: echo /opt/cargo/bin >> "$GITHUB_PATH"
+      - run: rustup component add clippy
+      - run: mkdir -p app/dist && cargo clippy -p voiceflow --features layer-shell,vulkan -- -D warnings
+
+  # Slow or scarce runners start only once Linux is green. macOS jobs that wait 15 minutes for a runner are cancelled by
+  # GitHub, and that was 5 of the first 11 runs of this repository's v2 branch.
+  desktop:
+    name: check (${{ matrix.os }})
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: app/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+      - run: pnpm -C app install --frozen-lockfile
       - run: bash scripts/check.sh
