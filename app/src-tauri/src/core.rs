@@ -311,12 +311,19 @@ fn recover_recordings(core: &Core) {
     }
 }
 
-pub fn reopen_mic(core: &Core) {
+/// Reopens the mic on the configured device. A running mic test moves to the new device.
+pub fn reopen_mic(core: &Arc<Core>) {
     let key = core.settings().audio.input;
+    let testing = *lock(&core.mic_test);
     let mut slot = lock(&core.mic);
     *slot = None;
     match vf_audio::MicSource::open(key.as_ref()) {
-        Ok(m) => *slot = Some(m),
+        Ok(mut m) => {
+            if testing && let Err(e) = crate::commands::start_level_meter(core, &mut m) {
+                log::error!("mic test on the new device: {e:#}");
+            }
+            *slot = Some(m);
+        }
         Err(e) => log::error!("mic unavailable: {e:#}"),
     }
 }

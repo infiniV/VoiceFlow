@@ -161,21 +161,27 @@ pub async fn mic_test(app: AppHandle, on: bool) -> Res<()> {
     let mut mic = lock(&core.mic);
     let mic = mic.as_mut().ok_or_else(|| AppError::new("no_mic", "no microphone is open"))?;
     if on {
-        let (tx, mut rx) = tokio::sync::mpsc::channel::<vf_core::PcmChunk>(64);
-        mic.start(tx)?;
-        let c = core.clone();
-        tauri::async_runtime::spawn(async move {
-            let mut meter = vf_audio::LevelMeter::new(30);
-            while let Some(chunk) = rx.recv().await {
-                if let Some(rms) = meter.feed(&chunk.samples, std::time::Instant::now()) {
-                    LevelEvent { rms }.emit(&c.app).ok();
-                }
-            }
-        });
+        start_level_meter(&core, mic)?;
     } else {
         mic.stop()?;
     }
     *testing = on;
+    Ok(())
+}
+
+/// Starts `mic` and forwards its level to the UI until the mic is stopped or replaced.
+pub(crate) fn start_level_meter(core: &std::sync::Arc<Core>, mic: &mut vf_audio::MicSource) -> vf_core::Result<()> {
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<vf_core::PcmChunk>(64);
+    mic.start(tx)?;
+    let c = core.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut meter = vf_audio::LevelMeter::new(30);
+        while let Some(chunk) = rx.recv().await {
+            if let Some(rms) = meter.feed(&chunk.samples, std::time::Instant::now()) {
+                LevelEvent { rms }.emit(&c.app).ok();
+            }
+        }
+    });
     Ok(())
 }
 
