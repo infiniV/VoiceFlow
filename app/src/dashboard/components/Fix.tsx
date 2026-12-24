@@ -1,7 +1,11 @@
+import { useState } from "react";
+import { commands } from "@/lib/bindings";
 import type { Fix as How } from "@/lib/bindings";
 import { Snippet } from "@/dashboard/components/Snippet";
+import { Button } from "@/dashboard/components/ui";
+import { errorMessage } from "@/lib/platform";
 
-/** What to do about something this desktop lacks: lines or a command to copy, a page to read, or where to look. */
+/** What to do about something this desktop lacks: lines or a command to copy, a page to read, or a page of the system's settings. */
 export function Fix({ fix }: { fix: How }) {
   const text = fix.Snippet?.text ?? fix.Command?.cmd;
   if (text) {
@@ -23,6 +27,23 @@ export function Fix({ fix }: { fix: How }) {
       </a>
     );
   }
-  // The app cannot open the system's own settings, so it says where to look.
-  return <p className="small">{fix.OpenSettings?.label}</p>;
+  if (fix.OpenSettings) return <OpenSettings {...fix.OpenSettings} />;
+  return null;
+}
+
+/** The words say where to look as well: macOS moves these pages, and then the button opens System Settings at its start. */
+function OpenSettings({ label, pane }: { label: string; pane: string }) {
+  const [failed, setFailed] = useState("");
+  const open = () => commands.openSystemSettings(pane).then(() => setFailed(""), (e) => setFailed(errorMessage(e)));
+  return (
+    <div className="grid justify-items-start gap-2">
+      <p className="small">{label}</p>
+      <Button onClick={() => void open()}>Open System Settings</Button>
+      {failed && (
+        <p role="alert" className="small alert">
+          {failed}
+        </p>
+      )}
+    </div>
+  );
 }

@@ -1,0 +1,69 @@
+{
+  "caps": {
+    "os": "MacOs",
+    "session": "MacOs",
+    "flatpak": false,
+    "hotkey": [],
+    "inject": [],
+    "clipboard": [
+      "MacPasteboard"
+    ],
+    "overlay": "MacPanel",
+    "tray": true,
+    "loopback": true
+  },
+  "rows": [
+    {
+      "capability": "hotkey",
+      "method": null,
+      "state": "Missing",
+      "why": "macOS doesn't let VoiceFlow hear your key yet. The key works as soon as you allow it, without a restart.",
+      "fix": {
+        "OpenSettings": {
+          "label": "In Privacy & Security, open Accessibility and turn VoiceFlow on. From macOS 27.3 the page is called System & App Protection Override.",
+          "pane": "Privacy_Accessibility"
+        }
+      }
+    },
+    {
+      "capability": "paste",
+      "method": null,
+      "state": "Missing",
+      "why": "VoiceFlow can't press the paste keys here, so it copies the text and you paste it.",
+      "fix": {
+        "OpenSettings": {
+          "label": "In Privacy & Security, open Accessibility and turn VoiceFlow on. From macOS 27.3 the page is called System & App Protection Override.",
+          "pane": "Privacy_Accessibility"
+        }
+      }
+    },
+    {
+      "capability": "clipboard",
+      "method": "MacPasteboard",
+      "state": "Ok",
+      "why": "Works.",
+      "fix": null
+    },
+    {
+      "capability": "overlay",
+      "method": "MacPanel",
+      "state": "Ok",
+      "why": "Works. It never takes clicks or typing from other apps.",
+      "fix": null
+    },
+    {
+      "capability": "tray",
+      "method": "MenuBar",
+      "state": "Ok",
+      "why": "Works.",
+      "fix": null
+    },
+    {
+      "capability": "loopback",
+      "method": null,
+      "state": "Ok",
+      "why": "Works. Meetings can record what the computer plays.",
+      "fix": null
+    }
+  ]
+}

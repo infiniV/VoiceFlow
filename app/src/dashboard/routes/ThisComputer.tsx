@@ -22,7 +22,7 @@ const TITLES: Record<string, string> = {
 };
 
 function desktopOf(s: Session_Serialize): string {
-  if (typeof s === "string") return s === "MacOs" ? "macOS" : s;
+  if (typeof s === "string") return s === "MacOs" ? "macOS (beta)" : s;
   if (s.Wayland) return typeof s.Wayland.compositor === "string" ? s.Wayland.compositor : s.Wayland.compositor.Other || "Wayland";
   return s.X11?.wm ?? "X11";
 }

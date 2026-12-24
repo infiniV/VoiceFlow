@@ -343,7 +343,7 @@ The shapes named here but not in §3 (`Paths`, `ModelRow`, `HistoryQuery`, `Page
 | Group | Commands |
 |---|---|
 | settings | `get_settings`, `set_settings(Settings) -> Settings` (validated, normalized) |
-| system | `get_capabilities -> CapabilityReport`, `get_paths -> Paths`, `reset_all(confirm: String)` |
+| system | `get_capabilities -> CapabilityReport`, `open_system_settings(pane: String)` (macOS), `get_paths -> Paths`, `reset_all(confirm: String)` |
 | dictation | `dictation_start`, `dictation_stop`, `dictation_cancel`, `pill_state -> PillEvent`, `paste_last` |
 | audio | `list_devices -> Vec<DeviceInfo>`, `mic_test(on: bool)` |
 | models | `list_models -> Vec<ModelRow>`, `download_model(id)`, `cancel_download(id)`, `delete_model(id)`, `select_model(id)`, `import_model_file(path)` |
