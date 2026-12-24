@@ -4,6 +4,7 @@ pub mod core;
 #[cfg(feature = "e2e")]
 mod e2e;
 pub mod events;
+mod media;
 mod runtime;
 mod tray;
 mod windows;

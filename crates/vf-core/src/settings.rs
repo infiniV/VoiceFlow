@@ -52,6 +52,7 @@ pub enum MethodPref<T> {
 pub struct Audio {
     pub input: Option<DeviceKey>,
     pub cues: bool,
+    pub pause_media: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
@@ -242,7 +243,7 @@ impl Default for Hotkeys {
 
 impl Default for Audio {
     fn default() -> Self {
-        Audio { input: None, cues: true }
+        Audio { input: None, cues: true, pause_media: false }
     }
 }
 
@@ -353,7 +354,7 @@ mod tests {
                 paste_last: Some("Super+V".parse().unwrap()),
                 method: MethodPref::Force(HotkeyMethod::Portal),
             },
-            audio: Audio { input: Some(DeviceKey("usb-mic".into())), cues: false },
+            audio: Audio { input: Some(DeviceKey("usb-mic".into())), cues: false, pause_media: true },
             stt: Stt {
                 model: ModelId("parakeet-v3-q8".into()),
                 language: Language::Code("de".into()),

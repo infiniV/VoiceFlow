@@ -107,6 +107,7 @@ impl Actor {
                         p.abort();
                     }
                 }
+                crate::media::on_end(&core);
                 tauri::async_runtime::spawn(async move { core.stt.cancel(s).await });
             }
             Effect::Cleanup { s, text } => {
@@ -150,6 +151,7 @@ impl Actor {
                 });
             }
             Effect::Persist { s } => {
+                crate::media::on_end(&core);
                 let Some(sess) = self.session.take().filter(|x| x.s == s) else { return };
                 let draft = lock(&sess.draft).clone();
                 let hits = lock(&sess.rule_hits).clone();
@@ -174,6 +176,9 @@ impl Actor {
             }
             Effect::Emit(phase) => {
                 log::info!("phase {phase:?}");
+                if matches!(phase, Phase::Idle) {
+                    crate::media::on_end(&core); // also covers an empty or too-short dictation
+                }
                 crate::tray::set_phase(&core.app, &phase);
                 crate::windows::on_phase(&core, &phase);
                 PhaseEvent(phase).emit(&core.app).ok();
@@ -184,6 +189,7 @@ impl Actor {
                 }
             }
             Effect::ClearErrorAfter { ms } => {
+                crate::media::on_end(&core);
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(Duration::from_millis(ms)).await;
                     core.send(Input::ClearError);
@@ -195,6 +201,7 @@ impl Actor {
     fn begin(&mut self, s: SessionId) {
         let core = self.core.clone();
         let settings = core.settings();
+        crate::media::on_begin(&core);
         let app = vf_output::focused_app();
         let vocabulary = match core.model(&settings.stt.model) {
             Some(spec) if spec.vocabulary => {

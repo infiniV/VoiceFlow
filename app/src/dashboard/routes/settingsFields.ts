@@ -52,6 +52,7 @@ export const fields: Field[] = [
 
   { path: "audio.input", section: "audio", label: "Microphone", kind: { type: "device", kind: "Mic" } },
   { path: "audio.cues", section: "audio", label: "Sound cues", help: "A soft click when recording starts and stops.", kind: bool },
+  { path: "audio.pause_media", section: "audio", label: "Pause media while dictating", help: "Pauses players that support MPRIS (most Linux media apps and browsers)", kind: bool },
 
   { path: "stt.model", section: "stt", label: "Model", help: "Only downloaded models are listed. Manage them in Models.", kind: { type: "model" } },
   { path: "stt.language", section: "stt", label: "Language", kind: { type: "language" } },

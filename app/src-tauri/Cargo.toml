@@ -48,3 +48,7 @@ tauri-plugin-dialog = "2.9.0"
 tauri-plugin-log = "2.10.2"
 dirs = "6"
 time = { version = "0.3", features = ["formatting", "macros"] }
+
+# Pause media while dictating (MPRIS); same zbus as ashpd already pulls.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "6.8.0", default-features = false, features = ["tokio"] }
