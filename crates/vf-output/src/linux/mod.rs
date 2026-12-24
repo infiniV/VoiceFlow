@@ -1,6 +1,7 @@
 mod clip;
 mod keys;
 mod toplevel;
+pub(crate) mod typing;
 mod uinput;
 mod vkbd;
 mod wtype;

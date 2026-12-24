@@ -10,12 +10,12 @@ use windows_sys::Win32::System::Threading::{
     QueryFullProcessImageNameW,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY,
-    VK_CONTROL, VK_INSERT, VK_SHIFT,
+    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, SendInput,
+    VIRTUAL_KEY, VK_CONTROL, VK_INSERT, VK_RETURN, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
-use crate::pipeline::Injector;
+use crate::pipeline::{Injector, Typer};
 
 const VK_V: VIRTUAL_KEY = 0x56;
 
@@ -52,6 +52,40 @@ impl Injector for SendInputInjector {
             bail!("SendInput sent {sent} of {} events", inputs.len());
         }
         Ok(())
+    }
+}
+
+/// Types text with `SendInput` + `KEYEVENTF_UNICODE` (one UTF-16 unit per event); a newline is `VK_RETURN`.
+pub(crate) struct SendInputTyper;
+
+fn unicode(unit: u16, up: bool) -> INPUT {
+    let flags = KEYEVENTF_UNICODE | if up { KEYEVENTF_KEYUP } else { 0 };
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: 0, wScan: unit, dwFlags: flags, time: 0, dwExtraInfo: 0 } },
+    }
+}
+
+impl Typer for SendInputTyper {
+    fn type_text(&self, text: &str) -> Result<InjectMethod> {
+        for c in text.chars() {
+            let inputs: Vec<INPUT> = if c == '\n' {
+                vec![key(VK_RETURN, false), key(VK_RETURN, true)]
+            } else if c.is_control() {
+                continue;
+            } else {
+                let mut buf = [0u16; 2];
+                let units = c.encode_utf16(&mut buf);
+                units.iter().map(|&u| unicode(u, false)).chain(units.iter().map(|&u| unicode(u, true))).collect()
+            };
+            // SAFETY: `inputs` is a valid array of INPUT structs of the stated size.
+            let sent = unsafe { SendInput(inputs.len() as u32, inputs.as_ptr(), size_of::<INPUT>() as i32) };
+            if sent as usize != inputs.len() {
+                bail!("SendInput sent {sent} of {} events", inputs.len());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        Ok(InjectMethod::WinSendInput)
     }
 }
 
