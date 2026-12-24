@@ -158,6 +158,7 @@ Each row is a mistake this project already made, with the check that catches it.
 | **A dictation made before the speech model was there stayed unwritten.** | agent-e2e `setup.kept_while_the_model_is_missing` and `setup.written_when_the_model_arrives`. |
 | **A page test failed only on a busy machine**: it sent an event before the page's listener was in place, and the event was lost. | In `Onboarding.test.tsx` `tryIt` waits for a listener of its own first. Run a test that sends events 5 at a time, 15 times or more, before you trust it. |
 | **A failed microphone test never ended**: the test kept its own sender, so the page waited 5 s to say that there is no microphone, and the unit test that found it hung for good. | `cargo test -p vf-audio a_microphone_connected_late`. Waits in those tests give up after 5 s. Run tests under `timeout`. |
+| **`step5.full_disk` failed with 1.0 s on a quiet machine**: new steps made the logs longer, the limit follows the largest file, and the loop that waits for it gave up before the recording got there, so the clock started early. | The loop now waits as long as the limit needs and prints an INFO line if it runs out. |
 | **A delete could follow a stored path anywhere.** | `cargo test -p vf-store files_outside_the_data_folder_are_never_deleted` (absolute path, `..`, symlink). |
 
 ## Maintenance

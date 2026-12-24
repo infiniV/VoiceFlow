@@ -604,7 +604,10 @@ wav=$(field "$(recording "$full")" audio_path)
 # Room for the database and the logs, so the recording is what hits the limit.
 limit=$(($(find "$VF_AGENT_DATA" -name models -prune -o -type f ! -name '*.wav' -printf '%s\n' | sort -n | tail -1) + 200000))
 prlimit --pid "$(app_pid)" --fsize="$limit:"
-for _ in $(seq 1500); do [ "$(stat -c %s "$wav" 2>/dev/null || echo 0)" -ge $((limit - 6400)) ] && break; sleep 0.02; done
+# The limit grows with the logs of the steps before, 64 bytes for every ms of recording.
+near=0; end=$(($(now_ms) + limit / 64 + 15000))
+while [ "$(now_ms)" -lt "$end" ]; do [ "$(stat -c %s "$wav" 2>/dev/null || echo 0)" -ge $((limit - 6400)) ] && near=1 && break; sleep 0.02; done
+[ "$near" = 1 ] || say "INFO step5.full_disk never came near the limit, so its time is wrong"
 t=$(now_ms)
 "$A" wait MeetingEvent --contains OutOfSpace --since "$m" --timeout 10 >/dev/null
 t=$(($(now_ms) - t))

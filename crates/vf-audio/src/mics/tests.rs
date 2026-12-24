@@ -452,7 +452,7 @@ fn a_device_that_hangs_while_it_opens_does_not_hold_up_a_take() {
             mics.quiet_for(c.id);
             mics.refresh();
             mics.tick(Instant::now());
-            (mics.name(), mics.error(), mics.is_open(), mics.untold());
+            let _ = (mics.name(), mics.error(), mics.is_open(), mics.untold());
             mics.lost(c.id);
             mics.stop(c.id);
         }
