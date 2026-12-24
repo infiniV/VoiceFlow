@@ -125,6 +125,28 @@ fn parse_key(token: &str) -> Result<Key, ChordError> {
     Ok(key)
 }
 
+fn split_plus_tokens(s: &str) -> Vec<&str> {
+    let mut tokens: Vec<&str> = Vec::new();
+    let mut rest = s;
+    while !rest.is_empty() {
+        match rest.find('+') {
+            Some(0) => {
+                tokens.push("+");
+                rest = rest[1..].strip_prefix('+').unwrap_or(&rest[1..]);
+            }
+            Some(i) => {
+                tokens.push(&rest[..i]);
+                rest = &rest[i + 1..];
+            }
+            None => {
+                tokens.push(rest);
+                rest = "";
+            }
+        }
+    }
+    tokens
+}
+
 impl FromStr for Chord {
     type Err = ChordError;
 
@@ -133,26 +155,7 @@ impl FromStr for Chord {
         if s.is_empty() {
             return Err(ChordError::Empty);
         }
-        // "+" on its own or as the last token is the plus key ("Ctrl++").
-        let mut tokens: Vec<&str> = Vec::new();
-        let mut rest = s;
-        while !rest.is_empty() {
-            match rest.find('+') {
-                Some(0) => {
-                    tokens.push("+");
-                    rest = rest[1..].strip_prefix('+').unwrap_or(&rest[1..]);
-                }
-                Some(i) => {
-                    tokens.push(&rest[..i]);
-                    rest = &rest[i + 1..];
-                }
-                None => {
-                    tokens.push(rest);
-                    rest = "";
-                }
-            }
-        }
-        let keys = tokens
+        let keys = split_plus_tokens(s)
             .into_iter()
             .map(|t| t.trim())
             .filter(|t| !t.is_empty())

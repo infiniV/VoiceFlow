@@ -56,7 +56,6 @@ pub enum RulePhase {
 }
 
 impl RulePhase {
-    /// Whether a rule tagged `self` runs in pass `pass` (`PostStt` or `PostLlm`).
     pub fn runs_in(self, pass: RulePhase) -> bool {
         self == RulePhase::Both || self == pass
     }

@@ -159,7 +159,6 @@ pub fn step(p: &Phase, i: Input, pol: &Policy, next_session: SessionId, now_ms: 
         return stay(p);
     }
     match (p, i) {
-        // Failed accepts a new start too, so a press during the error flash is not lost.
         (Phase::Idle | Phase::Failed { .. }, Input::HoldDown) => start(Mode::Hold, next_session, now_ms),
         (Phase::Idle | Phase::Failed { .. }, Input::TogglePress | Input::CliToggle | Input::CliStart) => {
             start(Mode::Toggle, next_session, now_ms)
@@ -168,7 +167,6 @@ pub fn step(p: &Phase, i: Input, pol: &Policy, next_session: SessionId, now_ms: 
 
         (Phase::Recording { s, mode: Mode::Hold, .. }, Input::HoldUp) => stop(*s),
         (Phase::Recording { s, mode: Mode::Toggle, .. }, Input::TogglePress) => stop(*s),
-        // CLI stop/toggle is explicit intent, so it ends either mode.
         (Phase::Recording { s, .. }, Input::CliStop | Input::CliToggle) => stop(*s),
         (Phase::Recording { s, .. }, Input::Cancel) => abort(*s),
 
@@ -188,7 +186,6 @@ pub fn step(p: &Phase, i: Input, pol: &Policy, next_session: SessionId, now_ms: 
         (Phase::Cleaning { s, .. }, Input::CleanupDone { text, .. }) => {
             to(Phase::Delivering { s: *s }, vec![Effect::Deliver { s: *s, text }])
         }
-        // Cleanup never loses a dictation: deliver the after-rules text.
         (Phase::Cleaning { s, text }, Input::CleanupFailed { .. }) => {
             to(Phase::Delivering { s: *s }, vec![Effect::Deliver { s: *s, text: text.clone() }])
         }
@@ -395,7 +392,6 @@ mod tests {
     fn a_press_during_the_error_flash_starts_recording() {
         let (p, _) = run(Phase::Failed { message: "x".into() }, Input::HoldDown);
         assert_eq!(p, Phase::Recording { s: S, mode: Mode::Hold, since_ms: NOW });
-        // The pending ClearError then lands on Recording and does nothing.
         assert_eq!(run(p.clone(), Input::ClearError), (p, vec![]));
     }
 

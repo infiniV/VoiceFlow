@@ -403,7 +403,6 @@ mod tests {
         let s = every_field_changed();
         let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(back, s);
-        // Every top-level section differs from its default, so a dropped field would show up above.
         let d = Settings::default();
         assert_ne!(s.general, d.general);
         assert_ne!(s.hotkeys, d.hotkeys);

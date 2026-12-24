@@ -2,8 +2,6 @@ use crate::{ComputePref, DeviceKey, Language, ModelId, ProviderId, Result, Sessi
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-// ---- Models (CONTRACTS §3.4) ----
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 pub struct ModelSpec {
     pub id: ModelId,
@@ -48,8 +46,6 @@ pub enum ModelStatus {
     Ready,
     Failed { error: String },
 }
-
-// ---- Speech engine (CONTRACTS §3.5) ----
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, specta::Type)]
 pub struct SttOptions {
@@ -115,8 +111,6 @@ pub trait SpeechEngine: Send + Sync {
     fn partials(&self) -> tokio::sync::broadcast::Receiver<(SessionId, String)>;
 }
 
-// ---- Audio (CONTRACTS §3.6) ----
-
 /// 16 kHz mono f32.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PcmChunk {
@@ -145,8 +139,6 @@ pub trait CaptureSource: Send {
     fn start(&mut self, tx: tokio::sync::mpsc::Sender<PcmChunk>) -> Result<()>;
     fn stop(&mut self) -> Result<()>;
 }
-
-// ---- Text generation (CONTRACTS §3.7) ----
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 pub struct LlmRequest {
