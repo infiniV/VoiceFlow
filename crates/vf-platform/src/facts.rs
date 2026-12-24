@@ -44,7 +44,6 @@ pub struct PortalFacts {
     pub running: bool,
     pub global_shortcuts: Option<u32>,
     pub remote_desktop: Option<u32>,
-    /// `AvailableDeviceTypes & 1`.
     pub remote_desktop_keyboard: bool,
     pub clipboard: Option<u32>,
     pub background: Option<u32>,

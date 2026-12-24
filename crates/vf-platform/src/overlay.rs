@@ -81,8 +81,11 @@ pub fn style_macos(ns_window: *mut std::ffi::c_void) -> Result<()> {
 
         const NON_ACTIVATING_PANEL: usize = 1 << 7;
         const SCREEN_SAVER_LEVEL: isize = 1000;
-        // CanJoinAllSpaces | Stationary | IgnoresCycle | FullScreenAuxiliary
-        const BEHAVIOR: usize = (1 << 0) | (1 << 4) | (1 << 6) | (1 << 8);
+        const CAN_JOIN_ALL_SPACES: usize = 1 << 0;
+        const STATIONARY: usize = 1 << 4;
+        const IGNORES_CYCLE: usize = 1 << 6;
+        const FULL_SCREEN_AUXILIARY: usize = 1 << 8;
+        const BEHAVIOR: usize = CAN_JOIN_ALL_SPACES | STATIONARY | IGNORES_CYCLE | FULL_SCREEN_AUXILIARY;
 
         anyhow::ensure!(!ns_window.is_null(), "null NSWindow");
         let panel = AnyClass::get(c"NSPanel").ok_or_else(|| anyhow::anyhow!("NSPanel class missing"))?;
