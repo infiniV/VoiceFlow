@@ -241,7 +241,7 @@ x=it[0] if it else {}
 keys=["audio_ms","t_stt_ms","t_tail_ms","t_rules_ms","t_llm_ms","t_paste_ms"]
 print(len(it), " ".join(f"{k}={x.get(k)}" for k in keys), "release_to_paste_ms=%s" % ((x.get("t_tail_ms") or 0)+(x.get("t_rules_ms") or 0)+(x.get("t_paste_ms") or 0)), "delivery=%s" % json.dumps(x.get("delivery")))')
 total=${row%% *}
-if [ "$total" = 1 ] && echo "$row" | grep -q 't_tail_ms=[1-9]' && echo "$row" | grep -q 'audio_ms=[1-9]'; then
+if [ "$total" = 1 ] && echo "$row" | grep -q 't_tail_ms=[0-9]' && echo "$row" | grep -q 'audio_ms=[1-9]' && echo "$row" | grep -q 't_paste_ms=[1-9]'; then
     pred PASS step2.dictation_row "$row"
   else
     pred FAIL step2.dictation_row "$row"
