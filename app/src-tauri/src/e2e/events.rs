@@ -2,6 +2,7 @@
 //! agent waits on state (`voiceflow e2e wait`) instead of sleeping. `LevelEvent` (30 Hz meter) is left out.
 //! Test-mode markers ([`note`]): `AudioFileEnd {path, kind}` when a `--audio-file` or `file:` source has played its
 //! last sample.
+#![allow(clippy::print_stdout, clippy::print_stderr, reason = "the e2e CLI client answers on stdout/stderr")]
 
 use crate::events::*;
 use serde_json::{Value, json};

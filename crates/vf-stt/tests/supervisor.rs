@@ -1,3 +1,4 @@
+#![allow(clippy::print_stdout, reason = "harness = false test binary prints its own results")]
 use std::path::Path;
 use std::time::Duration;
 use vf_core::{

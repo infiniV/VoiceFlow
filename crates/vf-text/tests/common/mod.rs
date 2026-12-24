@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, reason = "shared by several test binaries; each uses a subset")]
 
 use vf_core::{
     AppId, DictionaryEntry, EntryId, EntryKind, EntrySource, EntryStatus, MatchMode, ReplacementRule, RulePhase,

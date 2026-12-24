@@ -129,7 +129,7 @@ pub fn focused_app() -> Option<AppId> {
     return macos::focused_app();
     #[cfg(target_os = "windows")]
     return windows::focused_app();
-    #[allow(unreachable_code)]
+    #[allow(unreachable_code, reason = "fallback for targets without a cfg branch above")]
     None
 }
 
@@ -169,7 +169,7 @@ fn platform_typer(caps: &Capabilities) -> Option<Arc<dyn Typer>> {
     return Some(Arc::new(macos::CgEventTyper));
     #[cfg(target_os = "windows")]
     return Some(Arc::new(windows::SendInputTyper));
-    #[allow(unreachable_code)]
+    #[allow(unreachable_code, reason = "fallback for targets without a cfg branch above")]
     None
 }
 
@@ -177,7 +177,7 @@ fn platform_typer(caps: &Capabilities) -> Option<Arc<dyn Typer>> {
 fn platform_block() -> fn() -> Option<String> {
     #[cfg(target_os = "windows")]
     return windows::foreground_blocked;
-    #[allow(unreachable_code)]
+    #[allow(unreachable_code, reason = "fallback for targets without a cfg branch above")]
     || None
 }
 

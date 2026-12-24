@@ -4,6 +4,7 @@
 //!
 //! The model defaults to `$VF_STT_MODEL`. The Silero VAD model must sit in the model's directory. Linux only
 //! for the memory numbers (`/proc/<pid>/status`).
+#![allow(clippy::print_stdout, clippy::print_stderr, reason = "command-line example: output is the point")]
 use std::time::Instant;
 use vf_core::{ComputePref, ModelFamily, ModelId, ModelRole, ModelSpec, SpeechEngine};
 use vf_stt::Supervisor;

@@ -1,7 +1,7 @@
 //! Pause media while dictating (F6): MPRIS players that were playing pause when a dictation
 //! begins and resume when it ends (pasted, cancelled or failed). Players that were already
 //! paused are left alone. Linux only; macOS and Windows compile `on_begin`/`on_end` to no-ops.
-#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#![cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "media pause is implemented on Linux only"))]
 
 use crate::core::Core;
 use std::sync::Mutex;

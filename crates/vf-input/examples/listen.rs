@@ -2,6 +2,7 @@
 //!
 //! Registers Hold = Ctrl+Super and Toggle = Super+F9 on one backend, prints what the backend
 //! bound, the Hyprland lines that route keys to it, and every event until the timeout.
+#![allow(clippy::print_stdout, clippy::print_stderr, reason = "command-line example: output is the point")]
 
 use std::path::Path;
 use std::time::Duration;

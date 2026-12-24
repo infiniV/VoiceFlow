@@ -4,6 +4,7 @@
 //!     cargo run -p vf-stt --example dictate -- <audio.wav> --file [--channel left|right]
 //!
 //! The model defaults to `$VF_STT_MODEL`. The Silero VAD model must sit in the model's directory.
+#![allow(clippy::print_stdout, clippy::print_stderr, reason = "command-line example: output is the point")]
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use vf_core::{Channel, ComputePref, ModelFamily, ModelId, ModelRole, ModelSpec, SessionId, SpeechEngine, SttOptions};

@@ -143,6 +143,7 @@ fn single_instance() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 pub fn run(cli: Cli) {
     let specta = specta_builder();
     let logs = core::data_dir().join("logs");
+    #[allow(clippy::expect_used, reason = "nothing runs without the Tauri app; failing to build it is fatal")]
     let app = tauri::Builder::default()
         .plugin(single_instance())
         .plugin(

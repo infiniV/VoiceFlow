@@ -1,5 +1,6 @@
 //! `cargo run -p vf-audio --example audio-perf -- [cycles] [idle_secs] [device-key]`: start-to-first-chunk latency over
 //! start/stop cycles on one open mic, then process CPU while the mic stays open and idle.
+#![allow(clippy::print_stdout, clippy::print_stderr, reason = "command-line example: output is the point")]
 
 use std::time::{Duration, Instant};
 use vf_audio::MicSource;

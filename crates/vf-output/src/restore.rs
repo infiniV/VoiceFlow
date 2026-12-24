@@ -6,7 +6,7 @@ use crate::RESTORE_CAP;
 pub(crate) const READ_QUIET: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "used only by the Linux clipboard path"))]
 pub(crate) enum Role {
     Clipboard,
     Primary,
@@ -26,7 +26,7 @@ pub(crate) struct Pending<T> {
     last_read: Option<Instant>,
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "used only by the Linux clipboard path"))]
 impl<T> Pending<T> {
     pub fn new(clipboard: T, primary: T) -> Pending<T> {
         Pending { saved: [Some(clipboard), Some(primary)], armed: None, last_read: None }
