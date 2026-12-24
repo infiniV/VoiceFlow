@@ -10,7 +10,7 @@ describe("FixLast", () => {
     const { calls } = renderRoute("/fix");
     const box = (await screen.findByLabelText("Fix last dictation")) as HTMLTextAreaElement;
     expect(box.value).toBe(LAST);
-    expect(document.activeElement).toBe(box);
+    await waitFor(() => expect(document.activeElement).toBe(box));
     expect(callsOf(calls, "historyList")[0].args).toEqual({ query: { search: null, offset: 0, limit: 1 } });
     fireEvent.change(box, { target: { value: FIXED } });
     fireEvent.keyDown(box, { key: "Enter" });
