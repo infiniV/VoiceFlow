@@ -5,8 +5,10 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-# GPU decode on Linux/Windows. Needs the Vulkan headers and glslc at build time.
-vulkan = ["transcribe-cpp/vulkan"]
+# GPU decode on Linux/Windows through runtime-loaded ggml backends, so one build falls back to the CPU module where
+# no Vulkan driver exists. Needs Vulkan headers, SPIRV-Headers and glslc at build time; the app ships the libraries.
+# CI builds without it (CPU-only, static).
+vulkan = ["transcribe-cpp/vulkan", "transcribe-cpp/dynamic-backends"]
 
 [dependencies]
 vf-core.workspace = true

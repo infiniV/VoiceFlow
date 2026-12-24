@@ -13,3 +13,4 @@ app/dist/
 .DS_Store
 .idea/
 .vscode/
+app/src-tauri/transcribe-libs/

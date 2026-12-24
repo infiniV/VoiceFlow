@@ -5921,6 +5921,7 @@ dependencies = [
  "tauri-specta",
  "time",
  "tokio",
+ "transcribe-cpp",
  "vf-audio",
  "vf-core",
  "vf-input",

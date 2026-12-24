@@ -8,6 +8,7 @@
 #   VF_E2E_STEPS       steps to run, default "1 2 3 4"
 #   VF_E2E_KEEP        1 = keep the temp data dir
 #   VF_E2E_RESULTS     results root, default /tmp/vf-e2e-results
+#   VF_E2E_COMPUTE     cpu (default) or gpu: gpu builds with `vulkan` and sets stt.compute = Gpu before the model loads
 # Exit 0 only when every required predicate passes. NOT VERIFIED predicates do not fail the run.
 #
 # `e2e-linux.sh dashboard`: the daily-driver check instead. Builds without `e2e` (profile from VF_E2E_PROFILE,
@@ -64,6 +65,8 @@ cleanup() {
 }
 
 FEATURES=e2e,custom-protocol
+COMPUTE=${VF_E2E_COMPUTE:-cpu}
+[ "$COMPUTE" = gpu ] && FEATURES=$FEATURES,vulkan
 [ "$MODE" = dashboard ] && FEATURES=custom-protocol
 LAYER_LIB=0
 pkg-config --modversion gtk-layer-shell-0 >/dev/null 2>&1 && { LAYER_LIB=1; FEATURES=$FEATURES,layer-shell; }
@@ -153,14 +156,17 @@ else
   pred FAIL launch "no tray-ready line (see $RES/app.log)"; exit 1
 fi
 
+# The v1 import here carries show_popup=false; the overlay predicate needs the overlay on. Compute is set before the
+# model loads so the first load already uses the requested backend.
+CP=$([ "$COMPUTE" = gpu ] && echo Gpu || echo Cpu)
+cur=$(call get_settings '{}')
+new=$(echo "$cur" | jq_py "s=d['ok']; s['ui']['overlay']=True; s['stt']['compute']='$CP'; print(json.dumps({'settings': s}))")
+r=$(call set_settings "$new" 60)
+echo "$r" | grep -q '"ok"' && say "INFO settings: ui.overlay=true stt.compute=$CP" || say "INFO set_settings failed: $r"
+
 r=$(call select_model "{\"id\":\"$MODEL_ID\"}" 60)
 echo "$r" | grep -q '"ok"' && pred PASS select_model "$MODEL_ID loaded" || { pred FAIL select_model "$r"; exit 1; }
-
-# The v1 import here carries show_popup=false; the overlay predicate needs the overlay on.
-cur=$(call get_settings '{}')
-new=$(echo "$cur" | jq_py 's=d["ok"]; s["ui"]["overlay"]=True; print(json.dumps({"settings": s}))')
-r=$(call set_settings "$new")
-echo "$r" | grep -q '"ok"' && say "INFO settings: ui.overlay=true" || say "INFO set_settings failed: $r"
+say "INFO backend: $(grep -o 'stt model loaded: .*' "$RES/app.log" | tail -1)"
 
 overlay_probe() { hyprctl layers -j | python3 -I -c "
 import json,sys; pid=$APP_PID; d=json.load(sys.stdin)
