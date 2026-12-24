@@ -10,9 +10,9 @@ import { DictionaryPage } from "@/dashboard/routes/Dictionary";
 import { MeetingsListPage } from "@/dashboard/routes/meetings/MeetingsList";
 import { MeetingRecorderPage } from "@/dashboard/routes/meetings/MeetingRecorder";
 import { MeetingDetailPage } from "@/dashboard/routes/meetings/MeetingDetail";
-import { ModelsPage } from "@/dashboard/routes/Models";
 import { SettingsPage } from "@/dashboard/routes/Settings";
-import { SystemPage } from "@/dashboard/routes/System";
+import { SpeechModelPage } from "@/dashboard/routes/SpeechModel";
+import { ThisComputerPage } from "@/dashboard/routes/ThisComputer";
 import { OnboardingPage } from "@/dashboard/routes/Onboarding";
 import { Light } from "@/dashboard/components/Light";
 
@@ -90,8 +90,8 @@ export function AppRoutes() {
         <Route path="meetings/record" element={<MeetingRecorderPage />} />
         <Route path="meetings/:id" element={<MeetingDetailPage />} />
         <Route path="settings" element={<SettingsPage />} />
-        <Route path="settings/model" element={<ModelsPage />} />
-        <Route path="settings/computer" element={<SystemPage />} />
+        <Route path="settings/model" element={<SpeechModelPage />} />
+        <Route path="settings/computer" element={<ThisComputerPage />} />
         {Object.entries(moved).map(([from, to]) => (
           <Route key={from} path={from} element={<Navigate to={to} replace />} />
         ))}

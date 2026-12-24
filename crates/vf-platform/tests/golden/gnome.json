@@ -24,17 +24,17 @@
       "capability": "hotkey",
       "method": "Portal",
       "state": "Degraded",
-      "why": "Hold-to-talk unavailable on GNOME with Ctrl+Super; using tap to start/stop (use a single key like F9 for hold)",
+      "why": "GNOME doesn't say when Ctrl+Super is let go, so tap it to start and tap it again to finish. A single key like F9 can also be held.",
       "fix": null
     },
     {
       "capability": "paste",
       "method": null,
       "state": "Missing",
-      "why": "No way to send the paste keystroke",
+      "why": "VoiceFlow can't press the paste keys here, so it copies the text and you paste it.",
       "fix": {
         "Command": {
-          "label": "Allow VoiceFlow to send the paste keystroke through /dev/uinput",
+          "label": "Let VoiceFlow press keys for you",
           "cmd": "echo 'KERNEL==\"uinput\", SUBSYSTEM==\"misc\", TAG+=\"uaccess\", OPTIONS+=\"static_node=uinput\"' | sudo tee /etc/udev/rules.d/70-voiceflow-uinput.rules && sudo udevadm control --reload && sudo udevadm trigger --name-match=uinput",
           "needs_root": true
         }
@@ -44,17 +44,17 @@
       "capability": "clipboard",
       "method": "X11",
       "state": "Degraded",
-      "why": "X11 clipboard through XWayland",
+      "why": "Works, by an older route that a few apps may miss.",
       "fix": null
     },
     {
       "capability": "overlay",
       "method": "None",
       "state": "Missing",
-      "why": "No always-on-top surface that never takes focus",
+      "why": "This desktop can't show the pill on top of other windows. Dictation works without it.",
       "fix": {
         "Link": {
-          "label": "GNOME Shell has no layer-shell; recording state shows in the tray",
+          "label": "About this limit in GNOME",
           "url": "https://wayland.app/protocols/wlr-layer-shell-unstable-v1"
         }
       }
@@ -63,10 +63,10 @@
       "capability": "tray",
       "method": null,
       "state": "Missing",
-      "why": "No StatusNotifierItem host is running",
+      "why": "This desktop has no tray, so there is no VoiceFlow icon.",
       "fix": {
         "Link": {
-          "label": "Install the AppIndicator extension",
+          "label": "Add a tray to GNOME (AppIndicator extension)",
           "url": "https://extensions.gnome.org/extension/615/appindicator-support/"
         }
       }
@@ -75,7 +75,7 @@
       "capability": "loopback",
       "method": null,
       "state": "Ok",
-      "why": "System audio can be recorded for meetings",
+      "why": "Works. Meetings can record what the computer plays.",
       "fix": null
     }
   ]

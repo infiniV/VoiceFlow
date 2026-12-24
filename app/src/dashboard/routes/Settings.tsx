@@ -1,376 +1,324 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { Link, useLocation } from "react-router";
 import { commands } from "@/lib/bindings";
-import type { AppOverride_Serialize, Chord, DeviceInfo, Language, ModelRow_Serialize, ProviderKind, ProviderRow_Serialize, Retention, Settings_Serialize } from "@/lib/bindings";
-import { plural } from "@/lib/format";
-import { ChordInput } from "@/dashboard/components/ChordInput";
+import type { Chord, EngineInfo, OverlayPosition, Retention, Settings_Deserialize, Settings_Serialize, Theme } from "@/lib/bindings";
+import { bytes, chordLabel, plural } from "@/lib/format";
 import { getPath, setPath } from "@/lib/merge";
 import { errorMessage } from "@/lib/platform";
-import { Action, Button, Input, Option, Select, Switch, TextArea, useToast } from "@/dashboard/components/ui";
+import { ChordInput } from "@/dashboard/components/ChordInput";
+import { Action, Button, Input, Keys, Option, Select, Switch, useToast } from "@/dashboard/components/ui";
 import { useLoad } from "@/dashboard/hooks";
 import { useSettings } from "@/dashboard/settings";
-import { fields, languages, sections } from "@/dashboard/routes/settingsFields";
-import type { Field } from "@/dashboard/routes/settingsFields";
+import { fields, groups, matches, rows } from "@/dashboard/routes/settingsFields";
+import type { Row, RowId } from "@/dashboard/routes/settingsFields";
+import { Apps } from "@/dashboard/routes/settings/Apps";
+import { Erase } from "@/dashboard/routes/settings/Erase";
+import { Languages } from "@/dashboard/routes/settings/Languages";
+import { MicTest } from "@/dashboard/routes/settings/MicTest";
+import { Rewrite } from "@/dashboard/routes/settings/Rewrite";
 
-type Lookups = { devices: DeviceInfo[]; models: ModelRow_Serialize[]; providers: ProviderRow_Serialize[] };
+type KeyField = "hold" | "toggle" | "fix_last" | "paste_last" | "language_hold";
+const KEYS: Record<KeyField, string> = { hold: "“Talk”", toggle: "“Talk”", fix_last: "“Fix the last one”", paste_last: "“Paste the last one again”", language_hold: "your second language" };
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-function TextField({ value, onCommit, placeholder, multiline, label }: { value: string; onCommit: (v: string) => void; placeholder?: string; multiline?: boolean; label: string }) {
-  const [draft, setDraft] = useState(value);
-  const [prev, setPrev] = useState(value);
-  if (prev !== value) {
-    setPrev(value);
-    setDraft(value);
-  }
-  const commit = () => draft !== value && onCommit(draft);
-  return multiline ? (
-    <TextArea
-      aria-label={label}
-      value={draft}
-      placeholder={placeholder}
-      rows={3}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={commit}
-    />
-  ) : (
-    <Input aria-label={label} value={draft} placeholder={placeholder} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && commit()} className="max-w-64" />
-  );
+const RETENTION: [Retention, string, number][] = [
+  ["Days7", "7 days", 7],
+  ["Days30", "30 days", 30],
+  ["Days90", "90 days", 90],
+  ["Forever", "Always", Infinity],
+];
+const daysOf = (r: Retention) => RETENTION.find(([v]) => v === r)![2];
+
+/** Stored choices the app still follows although it now has its own answer. */
+const olderChoices = (s: Settings_Serialize) => fields.flatMap((f) => (f.as === "automatic" && f.kept && !same(getPath(s, f.path), f.kept.auto) ? [{ path: f.path, says: f.kept.says, auto: f.kept.auto }] : []));
+
+function whereItRuns(engine: EngineInfo | null | undefined): string {
+  if (!engine) return "";
+  return engine.backend.startsWith("cpu") ? ", on the processor" : ", on your graphics card";
 }
 
-function PerAppEditor({ value, onChange }: { value: AppOverride_Serialize[]; onChange: (v: AppOverride_Serialize[]) => void }) {
-  const update = (i: number, patch: Partial<AppOverride_Serialize>) => onChange(value.map((row, j) => (j === i ? { ...row, ...patch } : row)));
+function Choice<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: (readonly [T, string, ...unknown[]])[]; onChange: (v: T) => void }) {
   return (
-    <div className="grid justify-items-start gap-4">
-      {value.map((row, i) => (
-        <div key={i} className="acts">
-          <TextField label="App id" value={row.app} placeholder="app id, e.g. kitty" onCommit={(app) => update(i, { app })} />
-          <Select aria-label="Paste shortcut" value={row.chord ?? ""} onChange={(e) => update(i, { chord: (e.target.value || null) as AppOverride_Serialize["chord"] })}>
-            <option value="">Default paste</option>
-            <option value="CtrlV">Ctrl+V</option>
-            <option value="CtrlShiftV">Ctrl+Shift+V</option>
-            <option value="ShiftInsert">Shift+Insert</option>
-            <option value="CmdV">Cmd+V</option>
-          </Select>
-          <Select aria-label="Cleanup" value={row.cleanup == null ? "" : String(row.cleanup)} onChange={(e) => update(i, { cleanup: e.target.value === "" ? null : e.target.value === "true" })}>
-            <option value="">Default cleanup</option>
-            <option value="true">Cleanup on</option>
-            <option value="false">Cleanup off</option>
-          </Select>
-          <Select aria-label="Style" value={row.style ?? ""} onChange={(e) => update(i, { style: (e.target.value || null) as AppOverride_Serialize["style"] })}>
-            <option value="">Default style</option>
-            {["Natural", "Formal", "Casual", "Code"].map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </Select>
-          <Action aria-label={`Remove ${row.app || "this app"}`} onClick={() => onChange(value.filter((_, j) => j !== i))}>
-            Remove
-          </Action>
-        </div>
+    <Select aria-label={label} value={value} onChange={(e) => onChange(e.target.value as T)}>
+      {options.map(([v, name]) => (
+        <option key={v} value={v}>
+          {name}
+        </option>
       ))}
-      <Button onClick={() => onChange([...value, { app: "", chord: null, cleanup: null, style: null }])}>Add an app</Button>
-    </div>
+    </Select>
   );
 }
-
-function Control({ field, settings, lookups, onChange }: { field: Field; settings: Settings_Serialize; lookups: Lookups; onChange: (v: unknown) => void }) {
-  const value = getPath(settings, field.path);
-  const k = field.kind;
-  switch (k.type) {
-    case "bool":
-      return <Switch label={field.label} checked={Boolean(value)} onChange={onChange} />;
-    case "enum":
-      return (
-        <Select aria-label={field.label} value={String(value)} onChange={(e) => onChange(e.target.value)}>
-          {k.options.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </Select>
-      );
-    case "text":
-      return (
-        <TextField
-          label={field.label}
-          value={(value as string | null) ?? ""}
-          placeholder={k.placeholder}
-          multiline={k.multiline}
-          onCommit={(v) => onChange(k.nullable && v.trim() === "" ? null : v)}
-        />
-      );
-    case "chord":
-      return <ChordInput label={field.label} value={value as Chord | null} onChange={onChange} />;
-    case "method": {
-      const v = value as Settings_Serialize["hotkeys"]["method"];
-      return (
-        <Select aria-label={field.label} value={v === "Auto" ? "Auto" : v.Force} onChange={(e) => onChange(e.target.value === "Auto" ? "Auto" : { Force: e.target.value })}>
-          <option value="Auto">Auto</option>
-          {k.options.map((m) => (
-            <option key={m} value={m}>
-              {m}
-            </option>
-          ))}
-        </Select>
-      );
-    }
-    case "device": {
-      const list = lookups.devices.filter((d) => d.kind === k.kind);
-      return (
-        <Select aria-label={field.label} value={(value as string | null) ?? ""} onChange={(e) => onChange(e.target.value || null)}>
-          <option value="">{k.kind === "Mic" ? "System default" : "Default monitor"}</option>
-          {list.map((d) => (
-            <option key={d.key} value={d.key}>
-              {d.name}
-            </option>
-          ))}
-        </Select>
-      );
-    }
-    case "model": {
-      const ready = lookups.models.filter((m) => m.status === "Ready" && m.spec.family !== "Vad" && m.spec.family !== "Diarization");
-      const known = ready.some((m) => m.spec.id === value);
-      return (
-        <Select aria-label={field.label} value={String(value)} onChange={(e) => onChange(e.target.value)}>
-          {!known && <option value={String(value)}>{String(value)}</option>}
-          {ready.map((m) => (
-            <option key={m.spec.id} value={m.spec.id}>
-              {m.spec.name}
-            </option>
-          ))}
-        </Select>
-      );
-    }
-    case "language": {
-      const v = value as Language;
-      return (
-        <Select aria-label={field.label} value={v === "Auto" ? "Auto" : v.Code} onChange={(e) => onChange(e.target.value === "Auto" ? "Auto" : { Code: e.target.value })}>
-          <option value="Auto">Detect automatically</option>
-          {languages.map((c) => (
-            <option key={c} value={c}>
-              {new Intl.DisplayNames(["en"], { type: "language" }).of(c) ?? c}
-            </option>
-          ))}
-        </Select>
-      );
-    }
-    case "provider":
-      return (
-        <Select aria-label={field.label} value={(value as string | null) ?? ""} onChange={(e) => onChange(e.target.value || null)}>
-          <option value="">None</option>
-          {lookups.providers.map((p) => (
-            <option key={p.provider.id} value={p.provider.id}>
-              {p.provider.name}
-            </option>
-          ))}
-        </Select>
-      );
-    case "perApp":
-      return <PerAppEditor value={value as AppOverride_Serialize[]} onChange={onChange} />;
-  }
-}
-
-function Providers({ providers, reload }: { providers: ProviderRow_Serialize[]; reload: () => void }) {
-  const toast = useToast();
-  const [draft, setDraft] = useState({ name: "", kind: "OpenAiCompatible" as ProviderKind, base_url: "", key: "", model: "" });
-  const run = async (p: Promise<unknown>, ok?: string) => {
-    try {
-      await p;
-      if (ok) toast.push(ok);
-      reload();
-    } catch (e) {
-      toast.push(errorMessage(e), { tone: "error" });
-    }
-  };
-  const add = () => {
-    const id = draft.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-    if (!id || !draft.base_url) return;
-    void run(commands.providerUpsert({ id, kind: draft.kind, name: draft.name, base_url: draft.base_url, default_model: draft.model || null }, draft.key || null), `Added ${draft.name}`);
-    setDraft({ name: "", kind: "OpenAiCompatible", base_url: "", key: "", model: "" });
-  };
-  return (
-    <section id="providers" className="mt-10 scroll-mt-6">
-      <h2>AI services</h2>
-      <p className="small soft mb-2">For AI cleanup and meeting summaries. Keys go to the system keyring, never the settings file.</p>
-      <ul className="rows">
-        {providers.map((p) => (
-          <li key={p.provider.id}>
-            <div className="min-w-0">
-              <p>{p.provider.name}</p>
-              <p className="small soft wrap-anywhere">
-                {p.provider.base_url}
-                {p.has_key && ", key saved"}
-              </p>
-            </div>
-            <div className="acts justify-end">
-              <KeyInput name={p.provider.name} onSave={(key) => run(commands.providerUpsert(p.provider, key), `Saved the key for ${p.provider.name}`)} />
-              <Button onClick={() => run(commands.providerTest(p.provider.id).then((ms) => toast.push(`${p.provider.name} answered in ${ms} ms`)))}>Test</Button>
-              {!p.preset && (
-                <Action aria-label={`Delete ${p.provider.name}`} onClick={() => run(commands.providerDelete(p.provider.id))}>
-                  Delete
-                </Action>
-              )}
-            </div>
-          </li>
-        ))}
-      </ul>
-      <div className="mt-5 grid gap-3 sm:grid-cols-2">
-        <Input aria-label="Service name" placeholder="Name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
-        <Select aria-label="Service kind" value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value as ProviderKind })} className="w-full">
-          <option value="OpenAiCompatible">OpenAI-compatible</option>
-          <option value="Anthropic">Anthropic</option>
-        </Select>
-        <Input aria-label="Base URL" placeholder="https://…/v1" value={draft.base_url} onChange={(e) => setDraft({ ...draft, base_url: e.target.value })} />
-        <Input aria-label="Default model" placeholder="Model" value={draft.model} onChange={(e) => setDraft({ ...draft, model: e.target.value })} />
-        <Input aria-label="API key" type="password" placeholder="API key" value={draft.key} onChange={(e) => setDraft({ ...draft, key: e.target.value })} />
-        <Button onClick={add} disabled={!draft.name || !draft.base_url} className="justify-self-start">
-          Add a service
-        </Button>
-      </div>
-    </section>
-  );
-}
-
-function KeyInput({ name, onSave }: { name: string; onSave: (key: string) => void }) {
-  const [key, setKey] = useState("");
-  return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (key) onSave(key);
-        setKey("");
-      }}
-    >
-      <Input aria-label={`New API key for ${name}`} type="password" placeholder="Paste a key" value={key} onChange={(e) => setKey(e.target.value)} className="max-w-36" />
-    </form>
-  );
-}
-
-const RETENTION_DAYS: Record<Retention, number> = { Days7: 7, Days30: 30, Days90: 90, Forever: Infinity };
-
-function RetentionConfirm({ count, onConfirm, onCancel }: { count: number; onConfirm: () => void; onCancel: () => void }) {
-  return (
-    <div role="alert" className="note bad">
-      <p>This will delete {plural(count, "dictation")} now. Starred ones are kept.</p>
-      <div className="acts">
-        <Button variant="danger" onClick={onConfirm}>
-          Delete {count}
-        </Button>
-        <Button onClick={onCancel}>Cancel</Button>
-      </div>
-    </div>
-  );
-}
-
-function DangerZone() {
-  const toast = useToast();
-  const [confirm, setConfirm] = useState("");
-  return (
-    <section className="mt-10">
-      <h2>Erase everything</h2>
-      <p className="small soft mb-3">Deletes dictations, words, meetings and settings. Speech models stay. Type RESET to confirm.</p>
-      <div className="acts">
-        <Input aria-label="Type RESET" value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="RESET" className="max-w-32" />
-        <Button
-          variant="danger"
-          disabled={confirm !== "RESET"}
-          onClick={() =>
-            commands.resetAll(confirm).then(
-              () => location.reload(),
-              (e) => toast.push(errorMessage(e), { tone: "error" }),
-            )
-          }
-        >
-          Erase
-        </Button>
-      </div>
-    </section>
-  );
-}
-
-const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
 
 export function SettingsPage() {
   const { settings, save } = useSettings();
-  const location = useLocation();
-  const devices = useLoad(async () => [...(await commands.listDevices()), ...(await commands.meetingSources().catch(() => [] as DeviceInfo[]))]);
-  const models = useLoad(() => commands.listModels());
-  const providers = useLoad(() => commands.providersList());
+  if (!settings) return <p role="status" className="soft">Opening your settings…</p>;
+  return <Page settings={settings} save={save} />;
+}
+
+function Page({ settings: s, save }: { settings: Settings_Serialize; save: (p: Settings_Deserialize) => Promise<Settings_Serialize | null> }) {
   const toast = useToast();
-  const [pendingRetention, setPendingRetention] = useState<{ value: Retention; count: number } | null>(null);
-  const lookups: Lookups = {
-    devices: (devices.data ?? []).filter((d, i, all) => all.findIndex((x) => x.key === d.key) === i),
-    models: models.data ?? [],
-    providers: providers.data ?? [],
-  };
+  const from = useLocation().state as { rare?: boolean } | null;
+  const [query, setQuery] = useState("");
+  const [rare, setRare] = useState(from?.rare ?? false);
+  const [testing, setTesting] = useState(false);
+  const [shorter, setShorter] = useState<{ value: Retention; count: number } | null>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const devices = useLoad(() => commands.listDevices());
+  const models = useLoad(() => commands.listModels());
+  const engine = useLoad(() => commands.engineInfo());
+  const report = useLoad(() => commands.getCapabilities());
 
   useEffect(() => {
-    if (!settings || !location.hash) return;
-    document.getElementById(location.hash.slice(1))?.scrollIntoView({ block: "start" });
-  }, [settings, location.hash]);
+    const onKey = (e: KeyboardEvent) => {
+      const typing = e.target instanceof HTMLElement && e.target.matches("input:not([type=checkbox]), textarea, select");
+      const asked = (e.key === "/" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) || (e.key === "f" && (e.ctrlKey || e.metaKey));
+      if (!asked || e.defaultPrevented) return;
+      e.preventDefault();
+      search.current?.focus();
+      search.current?.select();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
-  if (!settings) return <p role="status" className="soft">Opening your settings…</p>;
+  const searching = query.trim() !== "";
+  const older = olderChoices(s);
+  const shown = (r: Row) => (r.id !== "older" || older.length > 0) && (!searching || matches(r.id, query));
 
-  const commit = (path: string, v: unknown) => void save(setPath(settings, path, v));
-  const change = (path: string, v: unknown) => {
-    setPendingRetention(null);
-    if (path !== "history.retention" || RETENTION_DAYS[v as Retention] >= RETENTION_DAYS[settings.history.retention]) return commit(path, v);
-    commands.historyRetentionPreview(v as Retention).then(
-      (count) => (count > 0 ? setPendingRetention({ value: v as Retention, count }) : commit(path, v)),
-      (e) => toast.push(`Couldn't count your dictations: ${errorMessage(e)}`, { tone: "error" }),
-    );
+  /** Saves a key, unless another row has it. The hands-free key gives way to the talk key: they do the same. */
+  const setKey = async (field: KeyField, chord: Chord | null, also: Settings_Deserialize["hotkeys"] = {}) => {
+    const holder = chord && (Object.keys(KEYS) as KeyField[]).find((k) => k !== field && !(k in also) && same(s.hotkeys[k], chord));
+    if (holder) return toast.push(`${chordLabel(chord)} is already the key for ${KEYS[holder]}.`, { tone: "error" });
+    if (await save({ hotkeys: { ...also, [field]: chord } })) void report.reload();
+  };
+  const { hold, toggle } = s.hotkeys;
+  const setTalk = (chord: Chord | null) => void setKey("hold", chord, !hold || same(chord, toggle) ? { toggle: null } : {});
+  const step = report.data?.rows.find((r) => r.capability === "hotkey" && r.state !== "Ok" && r.fix);
+
+  const setRetention = async (value: Retention) => {
+    setShorter(null);
+    if (daysOf(value) < daysOf(s.history.retention)) {
+      try {
+        const count = await commands.historyRetentionPreview(value);
+        if (count > 0) return setShorter({ value, count });
+      } catch (e) {
+        return toast.push(`Couldn't count your dictations: ${errorMessage(e)}`, { tone: "error" });
+      }
+    }
+    void save({ history: { retention: value } });
+  };
+
+  const dropOlder = async () => {
+    const patch = (value: (o: (typeof older)[number]) => unknown) => older.reduce<Settings_Deserialize>((p, o) => setPath(p, o.path, value(o)), {});
+    const back = patch((o) => getPath(s, o.path));
+    if (await save(patch((o) => o.auto))) toast.push("VoiceFlow decides these now.", { action: { label: "Undo", run: () => void save(back) } });
+  };
+
+  const model = models.data?.find((m) => m.spec.id === s.stt.model);
+  const usual = devices.data?.find((d) => d.is_default);
+  const gone = s.audio.input && devices.data && !devices.data.some((d) => d.key === s.audio.input);
+
+  const row = (id: RowId) => {
+    const def = rows.find((r) => r.id === id)!;
+    return { label: def.label, help: def.help, hidden: !shown(def) };
+  };
+  const plain = (id: RowId, control: ReactNode, more: { help?: ReactNode; below?: ReactNode } = {}) => (
+    <Option key={id} data-row={id} {...row(id)} {...more} help={more.help ?? row(id).help}>
+      {control}
+    </Option>
+  );
+  const toggleRow = (id: RowId, checked: boolean, patch: (v: boolean) => Settings_Deserialize) => plain(id, <Switch label={row(id).label} checked={checked} onChange={(v) => void save(patch(v))} />);
+  const keyRow = (id: RowId, field: KeyField) => plain(id, <ChordInput label={row(id).label} value={s.hotkeys[field]} onChange={(c) => void setKey(field, c)} />);
+
+  const draw: Record<RowId, () => ReactNode> = {
+    talk: () =>
+      plain("talk", <ChordInput required label="Talk" value={hold ?? toggle} onChange={setTalk} />, {
+        help: !hold && toggle ? "Tap it to start and tap it again to finish." : undefined,
+        below: (step || (hold && toggle)) && (
+          <div className="grid gap-2">
+            {step && (
+              <p className="small">
+                Your desktop needs one change for this key. <Link to="/settings/computer">See how</Link>
+              </p>
+            )}
+            {hold && toggle && (
+              <div className="acts small">
+                <span className="inline-flex flex-wrap items-center gap-2">
+                  <Keys chord={toggle} /> also works, tapped to start and again to finish.
+                </span>
+                <Action aria-label={`Stop using ${chordLabel(toggle)}`} onClick={() => void setKey("toggle", null)}>
+                  Remove
+                </Action>
+              </div>
+            )}
+          </div>
+        ),
+      }),
+    fix: () => keyRow("fix", "fix_last"),
+
+    microphone: () =>
+      plain(
+        "microphone",
+        <>
+          <Select aria-label="Microphone" value={s.audio.input ?? ""} onChange={(e) => void save({ audio: { input: e.target.value || null } })}>
+            <option value="">Same as the system{usual && ` (${usual.name})`}</option>
+            {gone && <option value={s.audio.input!}>Not connected</option>}
+            {devices.data?.map((d) => (
+              <option key={d.key} value={d.key}>
+                {d.name}
+              </option>
+            ))}
+          </Select>
+          <Button aria-pressed={testing} onClick={() => setTesting(!testing)}>
+            {testing ? "Stop" : "Test"}
+          </Button>
+        </>,
+        { help: gone ? <span className="alert">The one you picked isn't connected.</span> : undefined, below: testing && <MicTest onFail={() => setTesting(false)} /> },
+      ),
+    languages: () => <Languages key="languages" {...row("languages")} settings={s} model={model} save={(p) => void save(p)} onKey={(c) => void setKey("language_hold", c)} />,
+    model: () =>
+      plain(
+        "model",
+        <Link to="/settings/model" className="btn" aria-label="Change the speech model">
+          Change
+        </Link>,
+        { help: model && (model.status === "Ready" ? `${model.spec.name}, ${bytes(model.spec.bytes)}${engine.data?.model === model.spec.id ? whereItRuns(engine.data) : ""}.` : <span className="alert">{model.spec.name} isn't downloaded yet.</span>) },
+      ),
+
+    fillers: () => toggleRow("fillers", s.text.fillers, (fillers) => ({ text: { fillers } })),
+    commands: () => toggleRow("commands", s.text.spoken_punctuation || s.text.scratch_that, (v) => ({ text: { spoken_punctuation: v, scratch_that: v } })),
+    rewrite: () => <Rewrite key="rewrite" {...row("rewrite")} settings={s} save={save} />,
+
+    sounds: () => toggleRow("sounds", s.audio.cues, (cues) => ({ audio: { cues } })),
+    login: () => toggleRow("login", s.general.launch_at_login, (launch_at_login) => ({ general: { launch_at_login } })),
+    look: () =>
+      plain(
+        "look",
+        <Choice<Theme>
+          label="Look"
+          value={s.ui.theme}
+          options={[
+            ["System", "Same as the system"],
+            ["Light", "Light"],
+            ["Dark", "Dark"],
+          ]}
+          onChange={(theme) => void save({ ui: { theme } })}
+        />,
+      ),
+    retention: () =>
+      plain("retention", <Choice<Retention> label="Keep dictations for" value={shorter?.value ?? s.history.retention} options={RETENTION} onChange={(v) => void setRetention(v)} />, {
+        below: shorter && (
+          <div role="alert" className="note bad">
+            <p>This will delete {plural(shorter.count, "dictation")} now. Starred ones stay.</p>
+            <div className="acts">
+              <Button
+                variant="danger"
+                onClick={() => {
+                  setShorter(null);
+                  void save({ history: { retention: shorter.value } });
+                }}
+              >
+                Delete {shorter.count}
+              </Button>
+              <Button onClick={() => setShorter(null)}>Cancel</Button>
+            </div>
+          </div>
+        ),
+      }),
+    recordings: () => toggleRow("recordings", s.history.keep_audio, (keep_audio) => ({ history: { keep_audio } })),
+
+    paste: () => keyRow("paste", "paste_last"),
+    pill: () =>
+      plain(
+        "pill",
+        <Choice<OverlayPosition | "Never">
+          label="Show the pill"
+          value={s.ui.overlay ? s.ui.overlay_position : "Never"}
+          options={[
+            ["Bottom", "Bottom of the screen"],
+            ["Top", "Top of the screen"],
+            ["Never", "Never"],
+          ]}
+          onChange={(v) => void save({ ui: v === "Never" ? { overlay: false } : { overlay: true, overlay_position: v } })}
+        />,
+      ),
+    space: () => toggleRow("space", s.output.append_space, (append_space) => ({ output: { append_space } })),
+    apps: () =>
+      plain("apps", <Button onClick={() => void save({ output: { per_app: [...s.output.per_app, { app: "", chord: null, cleanup: null, style: null }] } })}>Add an app</Button>, {
+        below: s.output.per_app.length > 0 && <Apps value={s.output.per_app} onChange={(per_app) => void save({ output: { per_app } })} />,
+      }),
+    older: () =>
+      plain("older", <Button onClick={() => void dropOlder()}>Let VoiceFlow decide</Button>, {
+        help: "VoiceFlow works these out by itself now, but it still does what you chose:",
+        below: (
+          <ul className="small">
+            {older.map((o) => (
+              <li key={o.path}>{o.says}</li>
+            ))}
+          </ul>
+        ),
+      }),
+    computer: () =>
+      plain(
+        "computer",
+        <Link to="/settings/computer" className="btn" aria-label="Open This computer">
+          Open
+        </Link>,
+      ),
+    setup: () =>
+      plain(
+        "setup",
+        <Link to="/onboarding" className="btn" aria-label="Start setup again">
+          Start
+        </Link>,
+      ),
+    erase: () => <Erase key="erase" {...row("erase")} />,
   };
 
   return (
     <>
       <h1 className="sr-only">Settings</h1>
-      <nav aria-label="Sections" className="acts">
-        {[...sections, { id: "providers", title: "AI services" }].map((s) => (
-          <Action key={s.id} onClick={() => jump(s.id)}>
-            {s.title}
-          </Action>
-        ))}
-      </nav>
-      {sections.map((s) => (
-        <section key={s.id} id={s.id} className="mt-10 scroll-mt-6">
-          <h2>{s.title}</h2>
-          <p className="small soft mb-2">{s.lead}</p>
-          {fields
-            .filter((f) => f.section === s.id)
-            .map((f) => (
-              <Option key={f.path} data-field={f.path} label={f.label} help={f.help} wide={f.kind.type === "perApp" || (f.kind.type === "text" && f.kind.multiline)}>
-                <Control field={f} settings={settings} lookups={lookups} onChange={(v) => change(f.path, v)} />
-                {f.path === "history.retention" && pendingRetention && (
-                  <RetentionConfirm
-                    count={pendingRetention.count}
-                    onConfirm={() => {
-                      commit(f.path, pendingRetention.value);
-                      setPendingRetention(null);
-                    }}
-                    onCancel={() => setPendingRetention(null)}
-                  />
-                )}
-              </Option>
-            ))}
-          {s.id === "stt" && (
-            <Option label="All speech models" help="Download another one, or use a file you already have.">
-              <Link to="/settings/model" className="btn">
-                Change
-              </Link>
-            </Option>
-          )}
-        </section>
-      ))}
-      <Providers providers={lookups.providers} reload={() => void providers.reload()} />
-      <section className="mt-10">
-        <h2 className="mb-2">Help</h2>
-        <Option label="This computer" help="What works here, and how to fix what doesn't.">
-          <Link to="/settings/computer" className="btn">
-            Open
-          </Link>
-        </Option>
-      </section>
-      <DangerZone />
+      <Input
+        ref={search}
+        type="search"
+        aria-label="Find a setting"
+        placeholder="Find a setting"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") setQuery("");
+        }}
+      />
+      {searching && !rows.some(shown) && (
+        <p role="status" className="soft mt-8">
+          No setting matches “{query.trim()}”.
+        </p>
+      )}
+      {groups.map(({ id, title }) => {
+        const mine = rows.filter((r) => r.group === id && (r.id !== "older" || older.length > 0));
+        const hidden = !mine.some(shown);
+        const list = mine.map((r) => draw[r.id]());
+        return id !== "rare" ? (
+          <section key={id} hidden={hidden} className="group" aria-label={title}>
+            <h2>{title}</h2>
+            {list}
+          </section>
+        ) : (
+          <details key={id} hidden={hidden} className="folded" open={rare || searching}>
+            <summary
+              onClick={(e) => {
+                e.preventDefault();
+                // A search holds it open.
+                if (!searching) setRare(!rare);
+              }}
+            >
+              {title}
+            </summary>
+            {list}
+          </details>
+        );
+      })}
     </>
   );
 }
