@@ -1,4 +1,4 @@
-//! `cargo run -p vf-audio --example perf -- [cycles] [idle_secs] [device-key]`: start-to-first-chunk latency over
+//! `cargo run -p vf-audio --example audio-perf -- [cycles] [idle_secs] [device-key]`: start-to-first-chunk latency over
 //! start/stop cycles on one open mic, then process CPU while the mic stays open and idle.
 
 use std::time::{Duration, Instant};
