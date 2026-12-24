@@ -2,6 +2,7 @@
 //! [--bench N] [--hold MS] [--type] [--dry-run] TEXT`. Prints the delivery, both selections before and 2 s after,
 //! and timings. `--type` delivers in "Type it out" mode; `--dry-run` only prints the typing keymaps and key codes,
 //! sending nothing.
+#![allow(clippy::print_stdout, clippy::print_stderr, reason = "command-line example: output is the point")]
 
 use std::process::Command;
 use std::time::{Duration, Instant};

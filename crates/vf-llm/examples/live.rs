@@ -1,3 +1,4 @@
+#![allow(clippy::print_stdout, clippy::print_stderr, reason = "command-line example: output is the point")]
 use std::time::Instant;
 use vf_core::ProviderId;
 use vf_llm::{CleanupCtx, OpenAiCompatible};

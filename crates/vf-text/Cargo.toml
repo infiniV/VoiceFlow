@@ -6,3 +6,6 @@ license.workspace = true
 
 [dependencies]
 vf-core.workspace = true
+
+[lints]
+workspace = true

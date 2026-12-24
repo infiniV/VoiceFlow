@@ -1,4 +1,5 @@
 //! `cargo run -p vf-audio --example record -- <secs> [out.wav] [device-key]`: records a mic (default input when no key).
+#![allow(clippy::print_stdout, clippy::print_stderr, reason = "command-line example: output is the point")]
 
 use std::time::Instant;
 use vf_audio::{MicSource, WavWriter};

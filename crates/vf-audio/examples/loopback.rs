@@ -1,5 +1,6 @@
 //! `cargo run -p vf-audio --example loopback -- <secs> [out.wav] [reference.wav]`: records system audio
 //! from the default output and, given a reference, prints the best normalized cross-correlation.
+#![allow(clippy::print_stdout, clippy::print_stderr, reason = "command-line example: output is the point")]
 
 use std::time::{Duration, Instant};
 use vf_audio::{LoopbackSource, Resampler, WavWriter};

@@ -1,6 +1,7 @@
 //! Regenerates `catalog.json` from the Hugging Face API: sizes, sha256 and commit-pinned URLs.
 //!
 //!     cargo run -p vf-stt --example gen-catalog
+#![allow(clippy::print_stdout, clippy::print_stderr, reason = "command-line example: output is the point")]
 use anyhow::{Context, bail};
 use serde_json::Value;
 use vf_core::{ModelFamily, ModelId, ModelRole, ModelSpec};

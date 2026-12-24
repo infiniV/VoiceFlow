@@ -13,6 +13,23 @@ export default tseslint.config(
     rules: {
       ...reactHooks.configs.recommended.rules,
       "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
+      // Shipped code reports through the UI or console.warn/error, never leftover debug logging.
+      "no-console": ["error", { allow: ["warn", "error"] }],
+      "no-debugger": "error",
+      // Backend calls go through the generated bindings (src/lib/bindings.ts) and src/lib/platform.ts.
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        { patterns: [{ group: ["@tauri-apps/api", "@tauri-apps/api/*"], allowTypeImports: true, message: "Call the backend through @/lib/bindings or @/lib/platform." }] },
+      ],
+      "no-restricted-syntax": [
+        "error",
+        { selector: "ImportExpression[source.value=/^@tauri-apps\\/api/]", message: "Call the backend through @/lib/bindings or @/lib/platform." },
+      ],
     },
+  },
+  {
+    // The IPC layer, the browser mock of it, and test setup may use the Tauri API directly.
+    files: ["src/lib/**", "src/mock/**", "src/test/**", "**/*.test.{ts,tsx}"],
+    rules: { "@typescript-eslint/no-restricted-imports": "off", "no-restricted-syntax": "off" },
   },
 );

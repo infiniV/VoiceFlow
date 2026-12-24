@@ -1,3 +1,4 @@
+#![allow(clippy::print_stdout, clippy::print_stderr, reason = "command-line example: output is the point")]
 use std::path::PathBuf;
 use vf_core::{HistoryQuery, Paths};
 use vf_store::Store;

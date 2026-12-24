@@ -1,6 +1,7 @@
 //! The control socket `$VOICEFLOW_DATA_DIR/e2e/control.sock`: one JSON line in (`{"argv": [...]}`, the CLI argv
 //! minus the executable), one JSON line out (`{"ok": ..}` or `{"err": ..}`). A client needs no display, no D-Bus and
 //! no Tauri, so `voiceflow e2e call` and `voiceflow ptt` reach exactly the instance that owns the data dir.
+#![allow(clippy::print_stdout, clippy::print_stderr, reason = "the e2e CLI client answers on stdout/stderr")]
 
 use serde_json::{Value, json};
 use std::path::Path;

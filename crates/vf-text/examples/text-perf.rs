@@ -1,5 +1,6 @@
 //! Perf probe: `rules::apply` plus `replace::apply` on 1,000 words with 500 active rules.
 //! Run with `cargo run --release -p vf-text --example text-perf [iterations]`.
+#![allow(clippy::print_stdout, clippy::print_stderr, reason = "command-line example: output is the point")]
 
 use std::time::Instant;
 use vf_core::{EntryStatus, MatchMode, ReplacementRule, RulePhase};

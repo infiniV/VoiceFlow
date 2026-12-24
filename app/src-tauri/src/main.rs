@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![allow(clippy::print_stdout, clippy::print_stderr, reason = "CLI entry point")]
 
 use voiceflow_lib::cli::{self, Cli};
 

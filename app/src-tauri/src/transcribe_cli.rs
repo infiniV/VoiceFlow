@@ -1,5 +1,6 @@
 //! `voiceflow transcribe <file>`: headless decode + transcribe + export. Touches no Tauri, tray or single-instance
 //! lock; reads the settings database read-only.
+#![allow(clippy::print_stderr, reason = "headless CLI reports progress and errors on stderr")]
 
 use crate::core::{data_dir, now_iso};
 use anyhow::Context;

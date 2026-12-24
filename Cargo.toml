@@ -18,6 +18,20 @@ specta = { version = "=2.0.0-rc.29", features = ["derive"] }
 tokio = { version = "1.55.0", features = ["sync"] }
 log = "0.4"
 
+# Every member opts in with `[lints] workspace = true`; scripts/lint-repo.sh fails if one doesn't.
+[workspace.lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+# `#[allow(...)]` must say why: `#[allow(dead_code, reason = "...")]`.
+allow_attributes_without_reason = "deny"
+# Library and app code logs through `log`; binaries and examples that print opt out at the top of the file.
+print_stdout = "deny"
+print_stderr = "deny"
+
+# The two-hour recorder simulation (vf-meetings/tests/recorder.rs) takes 9 s unoptimized, 4 s at opt-level 1.
+[profile.test.package.vf-meetings]
+opt-level = 1
+
 [profile.release]
 lto = true
 codegen-units = 1

@@ -19,3 +19,6 @@ x11rb = { version = "0.13", features = ["xinput"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+
+[lints]
+workspace = true

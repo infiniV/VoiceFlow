@@ -1,4 +1,5 @@
 //! `cargo run -p vf-audio --example devices -- [watch_secs]`: lists devices, then prints hotplug changes.
+#![allow(clippy::print_stdout, clippy::print_stderr, reason = "command-line example: output is the point")]
 
 use std::time::Duration;
 

@@ -25,6 +25,7 @@ struct FilePrompt {
     template: String,
 }
 
+#[allow(clippy::expect_used, reason = "a struct of strings and an integer always serializes")]
 pub fn serialize(prompts: &[CleanupPrompt]) -> String {
     let file = PromptFile {
         voiceflow_prompts: FORMAT_VERSION,
@@ -79,7 +80,9 @@ pub fn merge(existing: &[CleanupPrompt], imported: Vec<CleanupPrompt>) -> Vec<Cl
         }
         if out.iter().any(|q| q.id == p.id) {
             let base = p.id.clone();
-            p.id = (2..).map(|n| format!("{base}-{n}")).find(|id| !out.iter().any(|q| &q.id == id)).unwrap();
+            #[allow(clippy::unwrap_used, reason = "the range is unbounded, so find always returns an id")]
+            let free = (2..).map(|n| format!("{base}-{n}")).find(|id| !out.iter().any(|q| &q.id == id)).unwrap();
+            p.id = free;
         }
         out.push(p);
     }
