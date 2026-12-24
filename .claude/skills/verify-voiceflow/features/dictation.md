@@ -14,7 +14,7 @@ The user holds the hotkey (or runs `voiceflow ptt start` from a compositor bind)
 
 - Hold the hold chord (default from settings, e.g. a key chord bound via the compositor).
 - Run `voiceflow ptt start` / `voiceflow ptt stop` (or `toggle`) from a compositor bind.
-- The dashboard's Home page shows the result in History. (Not reachable headless.)
+- The Dictation page shows the result at the top. (Not reachable headless.)
 
 ## Driving it with vf-agent
 

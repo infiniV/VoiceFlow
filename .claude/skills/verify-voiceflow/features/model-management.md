@@ -1,6 +1,6 @@
 # Model management
 
-The Models page lists the built-in speech-model catalog with each model's status (Missing, Downloading, Ready), lets the user select one (loading it, or downloading it first), import a local GGUF/whisper.cpp file as a `custom:` model, and delete downloaded or imported models.
+The Speech model page (Settings, `/settings/model`) lists the built-in speech-model catalog with each model's status (Missing, Downloading, Ready), lets the user select one (loading it, or downloading it first), import a local GGUF/whisper.cpp file as a `custom:` model, and delete downloaded or imported models.
 
 ## Sub-features
 
