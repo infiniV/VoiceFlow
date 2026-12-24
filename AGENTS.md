@@ -1,8 +1,25 @@
 # Agents working on VoiceFlow v2
 
-- **Gates:** `scripts/check.sh` runs everything CI runs (fmt, clippy, tests, bindings drift, frontend) plus, on Linux, clippy and tests of the `e2e` feature. Run it before you hand work back.
+- **Gates:** `scripts/check.sh` is what CI runs on all three OSes; run it before you hand work back. `scripts/check.sh --fast` is the inner loop (about 7-15 s warm): fmt, repo rules, clippy, tests of the crates you changed (against `origin/v2`, or `CHECK_BASE`), bindings export if Rust changed, frontend typecheck + ESLint + vitest. Full adds every test, the `e2e` feature (Linux), and `vite build`.
 - **Live proof, headless:** `scripts/agent-e2e.sh` builds the `e2e` binary, runs dictation → learning → dictation → meeting → transcribe on a throwaway data dir, prints PASS/FAIL lines and exits 0 only on pass. Nothing appears on screen or plays through the speakers.
 - **Driving one feature:** read `.claude/skills/verify-voiceflow/SKILL.md` (Launch, Doctor, Drive, Evidence, Cleanup, Known failure modes) and the recipe in `.claude/skills/verify-voiceflow/features/`. The harness is `scripts/vf-agent`.
 - **Hard rules:** no visible window, tray icon, focus or cursor change, keystrokes into real windows, `pw-play` or reads of the operator's clipboard. Never run `scripts/e2e-linux.sh` without the operator's explicit go. Kill only PIDs you started, never by name. Never touch `~/.VoiceFlow`, the real keyring or the default data dir.
 - **Every bug or mistake you hit adds a check** to `scripts/agent-e2e.sh`, `scripts/vf-agent doctor`, or the skill's Known failure modes, in the same change.
 - Decisions and evidence: `docs/v2/LOG.md`; shapes: `docs/v2/CONTRACTS.md`; bindings `app/src/lib/bindings.ts` are generated (`cargo test -p voiceflow export_bindings`), never hand-edited.
+
+## Checks
+
+Each gate exists because an agent made the mistake once.
+
+| Gate | Catches | Lives in |
+|---|---|---|
+| `[workspace.lints]` | `dbg!`, `todo!()`, `println!`/`eprintln!` outside tests (binaries and examples opt out at the top of the file with a reason), `#[allow(...)]` without `reason = "..."` | `Cargo.toml`, `clippy.toml` |
+| unwrap/expect deny | `unwrap()`/`expect()` in app runtime code; a proven invariant gets `#[allow(clippy::unwrap_used, reason = "...")]` | `app/src-tauri/src/lib.rs` |
+| repo rules | a crate without `[lints] workspace = true`, two examples/bins with one name, a golden file no test names, filler data (`lorem`, `John Doe`, ...) in `app/src`, `TODO`/`FIXME` markers | `scripts/lint-repo.mjs` |
+| ESLint | `console.log`, `debugger`, `@tauri-apps/api` imports outside `src/lib`, `src/mock`, tests | `app/eslint.config.js` |
+| bindings drift | hand-edited or stale `bindings.ts`, including commands the `e2e` feature would add | `scripts/check.sh` |
+| settings round trip | a new `Settings` field left at its default in `every_field_changed()` | `crates/vf-core/src/settings.rs` |
+
+Local runs only see Linux `cfg` branches. Code under `#[cfg(target_os = "windows" | "macos")]` or `cfg_attr(not(target_os = "linux"), ...)` is first compiled by CI; keep those branches tiny, use every binding on every OS, and give their `allow`s a reason.
+
+**Every new mistake gets a check** here (a lint, a repo rule, a test) or in `.claude/skills/verify-voiceflow/SKILL.md`, in the same change.
