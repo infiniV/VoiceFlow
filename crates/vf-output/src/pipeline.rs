@@ -338,6 +338,15 @@ mod tests {
     }
 
     #[test]
+    fn a_window_nobody_can_name_leaves_the_text_on_the_clipboard_too() {
+        let d = desk();
+        d.with(|s| (s.blind, s.focus) = (true, Some(Window { id: MAIN.into(), app: None })));
+        let p = pipeline(&d);
+        assert_eq!(p.deliver("hello", None, &Default::default()).unwrap(), Delivery::Sent { method: SINK });
+        assert_eq!((d.got(MAIN).as_str(), d.clipboard()), ("hello", text("hello")));
+    }
+
+    #[test]
     fn not_landed_when_the_keys_cannot_be_sent() {
         let d = desk();
         let p = Pipeline { injectors: vec![], ..pipeline(&d) };

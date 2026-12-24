@@ -268,6 +268,6 @@ mod tests {
         assert_eq!(caps.session, Session::X11 { wm: Some("i3".into()) });
         assert_eq!(caps.hotkey, [HotkeyMethod::X11, HotkeyMethod::CompositorBind]);
         assert_eq!(caps.inject, [InjectMethod::XTest]);
-        assert_eq!(caps.overlay, OverlayMethod::X11OverrideRedirect);
+        assert_eq!(caps.overlay, OverlayMethod::None, "nothing builds a pill for X11");
     }
 }
