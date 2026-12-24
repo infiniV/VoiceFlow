@@ -244,6 +244,16 @@ describe("a file from an old version with every field changed", () => {
     await waitFor(() => expect(stored()).toEqual({ ...before, audio: { ...before.audio, cues: true } }));
   });
 
+  it("has no control for meetings, and leaves what was stored for them alone", async () => {
+    const { row, stored } = await open(OLD);
+    expect(fields.filter((f) => f.path.startsWith("meetings.")).map((f) => f.as)).toEqual(Array(8).fill("automatic"));
+    expect(screen.queryByRole("group", { name: /meeting/i })).not.toBeInTheDocument();
+    for (const role of ["switch", "combobox", "textbox"]) expect(screen.queryByRole(role, { name: /meeting|summar|transcri|title/i })).not.toBeInTheDocument();
+    fireEvent.click(row("fillers").getByRole("switch"));
+    await waitFor(() => expect(stored().text.fillers).toBe(true));
+    expect(stored().meetings).toEqual(OLD.meetings);
+  });
+
   it("names the old choices that still apply, and drops them on request, with a way back", async () => {
     const { row, search, visible, stored } = await open(OLD);
     const before = stored();
