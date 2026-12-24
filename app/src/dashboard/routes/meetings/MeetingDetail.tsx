@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useNavigate, useParams } from "react-router";
-import { ArrowLeft, Download, FileText, Sparkles, Trash2, X } from "lucide-react";
+import { ArrowLeft, Download, FileText, Trash2, X } from "lucide-react";
 import { commands, events } from "@/lib/bindings";
 import type { ExportFormat, JobState, MeetingSegment } from "@/lib/bindings";
 import { clock, dayLabel, jobLabel, timeOfDay } from "@/lib/format";
@@ -58,8 +58,8 @@ function busyJob(s: JobState): boolean {
 }
 
 function SpeakerLabel({ speaker }: { speaker: MeetingSegment["speaker"] }) {
-  const cls = speaker === "Me" ? "text-accent" : speaker === "Them" ? "text-fg" : "text-muted";
-  return <span className={`font-mono text-[11px] tracking-[0.2em] uppercase ${cls}`}>{speaker === "Unknown" ? "?" : speaker}</span>;
+  const cls = speaker === "Me" ? "font-semibold text-fg" : "text-muted";
+  return <span className={`pt-0.5 text-xs ${cls}`}>{speaker === "Unknown" ? "?" : speaker}</span>;
 }
 
 export function MeetingDetailPage() {
@@ -135,7 +135,7 @@ export function MeetingDetailPage() {
             if (e.key === "Enter") e.currentTarget.blur();
             if (e.key === "Escape") setTitleDraft(null);
           }}
-          className="w-full bg-transparent font-display text-4xl leading-[1.05] font-medium tracking-tight outline-none placeholder:text-muted md:text-5xl"
+          className="w-full bg-transparent font-display text-4xl leading-[1.05] font-medium outline-none placeholder:text-muted md:text-5xl"
         />
         <div className="mt-4 flex flex-wrap items-center gap-2">
           {rec.imported_from_v1 && <Badge tone="muted">v1</Badge>}
@@ -196,10 +196,10 @@ export function MeetingDetailPage() {
             <div className="mb-4 flex items-center justify-between gap-3">
               <h2 className="eyebrow">Summary</h2>
               <Button size="sm" onClick={() => act(() => commands.recordingSummarize(id))} disabled={summarizing || segments.length === 0}>
-                <Sparkles size={13} /> {rec.summary_text ? "Redo" : "Summarize"}
+                {rec.summary_text ? "Redo" : "Summarize"}
               </Button>
             </div>
-            {summarizing && <div className="shimmer mb-3 h-16 rounded-md" />}
+            {summarizing && <p role="status" className="mb-3 text-sm text-muted">Summarizing the transcript with your LLM provider…</p>}
             {rec.summary_text ? <Markdown text={rec.summary_text} /> : !summarizing && <p className="text-sm text-muted">Summaries use the LLM provider set in Settings.</p>}
           </Panel>
 

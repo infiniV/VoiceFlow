@@ -121,12 +121,12 @@ export function MeetingRecorderPage() {
       <button type="button" onClick={() => navigate("/meetings")} className="mb-8 inline-flex items-center gap-2 text-sm text-muted hover:text-fg">
         <ArrowLeft size={15} /> Meetings
       </button>
-      <Panel className="bg-dots px-8 py-10">
+      <Panel className="px-8 py-10">
         <div className="flex items-center gap-3">
-          <span className={`h-2.5 w-2.5 rounded-full ${recording ? (paused ? "bg-warn" : "pulse bg-rec") : "bg-fg/20"}`} />
+          <span className={`h-2.5 w-2.5 rounded-full ${recording ? (paused ? "bg-warn" : "bg-rec") : "bg-fg/20"}`} />
           <span className="eyebrow">{recording ? (paused ? "Paused" : "Recording") : "Ready"}</span>
         </div>
-        <p aria-label="Elapsed time" className="mt-6 font-display text-7xl leading-none font-medium tracking-tight tabular-nums md:text-[7rem]">
+        <p aria-label="Elapsed time" className="mt-6 text-7xl leading-none font-medium tracking-tight tabular-nums md:text-[7rem]">
           {clock(elapsed, true)}
         </p>
         <div className="mt-10 grid gap-6 md:grid-cols-2">

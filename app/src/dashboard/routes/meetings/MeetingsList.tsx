@@ -8,7 +8,7 @@ import { Badge, Button, Empty, PageHeader, useToast } from "@/dashboard/componen
 import { useLoad } from "@/dashboard/hooks";
 
 export function jobTone(s: JobState): "accent" | "muted" | "warn" | "danger" {
-  if (s === "Done") return "accent";
+  if (s === "Done") return "muted";
   if (s === "Idle") return "muted";
   if (typeof s === "object" && s.Failed) return "danger";
   return "warn";
@@ -38,7 +38,6 @@ export function MeetingsListPage() {
   return (
     <div className="enter">
       <PageHeader
-        eyebrow="Meeting mode"
         title="Meetings"
         lead="Long recordings of your mic and system audio, transcribed on this machine and summarized on request."
         actions={
@@ -66,7 +65,7 @@ export function MeetingsListPage() {
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className={`truncate font-medium ${r.title ? "" : "text-muted"}`}>{recordingTitle(r)}</p>
-                  <p className="mt-1 font-mono text-xs text-muted">
+                  <p className="mt-1 text-xs text-muted">
                     {dayLabel(r.created_at)} · {timeOfDay(r.created_at)} · {r.sources.map((s) => (s === "Mic" ? "mic" : "system")).join(" + ")}
                   </p>
                 </div>
@@ -75,7 +74,7 @@ export function MeetingsListPage() {
                   <Badge tone={jobTone(r.transcript)}>transcript {jobLabel(r.transcript)}</Badge>
                   <Badge tone={jobTone(r.summary)}>summary {jobLabel(r.summary)}</Badge>
                 </div>
-                <span className="w-16 text-right font-mono text-sm tabular-nums">{clock(r.duration_ms)}</span>
+                <span className="w-16 text-right text-sm tabular-nums">{clock(r.duration_ms)}</span>
               </Link>
             </li>
           ))}

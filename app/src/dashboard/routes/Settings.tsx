@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useLocation } from "react-router";
-import { Plus, Trash2, Zap } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { commands } from "@/lib/bindings";
 import type { AppOverride_Serialize, Chord, CleanupPrompt, DeviceInfo, Key, Language, ModelRow_Serialize, ProviderKind, ProviderRow_Serialize, Retention, Settings_Serialize } from "@/lib/bindings";
 import { chordLabel } from "@/lib/format";
@@ -80,7 +80,7 @@ function ChordInput({ value, onChange, label }: { value: Chord | null; onChange:
         type="button"
         aria-label={label}
         onClick={() => setCapturing(true)}
-        className={`h-9 min-w-36 rounded-md border px-3 font-mono text-sm transition-colors ${capturing ? "border-accent text-accent" : "border-line bg-surface hover:border-fg/20"}`}
+        className={`h-9 min-w-36 rounded-md border px-3 font-mono text-sm transition-colors ${capturing ? "border-accent text-accent-ink" : "border-line bg-surface hover:border-fg/20"}`}
       >
         {capturing ? (held.length ? chordLabel(normalizeChord(held)) : "Press keys…") : chordLabel(value)}
       </button>
@@ -293,7 +293,7 @@ function Providers({ providers, reload }: { providers: ProviderRow_Serialize[]; 
             {p.has_key ? <Badge>key saved</Badge> : <Badge tone="muted">no key</Badge>}
             <KeyInput onSave={(key) => run(commands.providerUpsert(p.provider, key), `Saved key for ${p.provider.name}`)} />
             <Button size="sm" onClick={() => run(commands.providerTest(p.provider.id).then((ms) => toast.push(`${p.provider.name} answered in ${ms} ms`)))}>
-              <Zap size={13} /> Test
+              Test
             </Button>
             {!p.preset && (
               <IconButton label={`Delete ${p.provider.name}`} onClick={() => run(commands.providerDelete(p.provider.id))}>
@@ -413,10 +413,10 @@ export function SettingsPage() {
 
   return (
     <>
-      <PageHeader eyebrow="Preferences" title="Settings" lead="Changes save as you make them." />
+      <PageHeader title="Settings" lead="Changes save as you make them." />
       <nav aria-label="Sections" className="mb-8 flex flex-wrap gap-1.5">
         {[...sections, { id: "providers", title: "Providers" }].map((s) => (
-          <a key={s.id} href={`#/settings#${s.id}`} onClick={(e) => (e.preventDefault(), document.getElementById(s.id)?.scrollIntoView({ behavior: "smooth" }))} className="rounded-full border border-line px-3 py-1 text-xs text-muted hover:text-fg">
+          <a key={s.id} href={`#/settings#${s.id}`} onClick={(e) => (e.preventDefault(), document.getElementById(s.id)?.scrollIntoView({ behavior: "smooth" }))} className="rounded-md px-2.5 py-1 text-[13px] text-muted hover:bg-secondary hover:text-fg focus-visible:outline-2 focus-visible:outline-accent-ink">
             {s.title}
           </a>
         ))}
