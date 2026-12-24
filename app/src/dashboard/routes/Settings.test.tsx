@@ -45,7 +45,7 @@ describe("Settings field table (R50)", () => {
     await screen.findByRole("heading", { name: "Hotkeys" });
     const row = container.querySelector('[data-field="history.retention"]') as HTMLElement;
     fireEvent.change(within(row).getByRole("combobox"), { target: { value: "Days7" } });
-    expect(await within(row).findByText(/This will delete 4 entries/)).toBeInTheDocument();
+    expect(await within(row).findByText(/This will delete 4 dictations/)).toBeInTheDocument();
     expect(callsOf(calls, "historyRetentionPreview")[0].args).toEqual({ retention: "Days7" });
     expect(callsOf(calls, "setSettings")).toHaveLength(0);
     fireEvent.click(within(row).getByRole("button", { name: "Cancel" }));

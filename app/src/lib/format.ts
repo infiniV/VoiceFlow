@@ -1,4 +1,4 @@
-import type { Chord, Delivery, EngineInfo, JobState, Key } from "@/lib/bindings";
+import type { Chord, EngineInfo, Key } from "@/lib/bindings";
 
 /** "1 word", "2 words", "1,204 words". Every count shown to the user goes through this. */
 export function plural(n: number, one: string, many = `${one}s`): string {
@@ -67,17 +67,6 @@ export function keyLabel(key: Key): string {
 
 export function chordLabel(chord: Chord | null | undefined): string {
   return chord && chord.length ? chord.map(keyLabel).join("+") : "Not set";
-}
-
-export function deliveryLabel(d: Delivery): string {
-  if ("Pasted" in d) return "pasted";
-  return "copied";
-}
-
-export function jobLabel(s: JobState): string {
-  if (typeof s === "string") return s.toLowerCase();
-  if (s.Running) return s.Running.progress == null ? "running" : `${Math.round(s.Running.progress * 100)}%`;
-  return "failed";
 }
 
 export function percent(done: number, total: number): number {

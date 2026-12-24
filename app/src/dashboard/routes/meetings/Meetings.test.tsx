@@ -8,7 +8,7 @@ describe("meetings list", () => {
     expect(await screen.findByText("Weekly sync: release train")).toBeInTheDocument();
     expect(screen.getByText("Design review")).toBeInTheDocument();
     expect(screen.getByText("Untitled meeting")).toBeInTheDocument();
-    expect(screen.getByText("v1")).toBeInTheDocument();
+    expect(screen.getByText(/from VoiceFlow 1/)).toBeInTheDocument();
   });
 });
 

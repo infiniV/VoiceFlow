@@ -1,14 +1,12 @@
-import { Copy, ExternalLink, Settings as SettingsIcon } from "lucide-react";
-import { useNavigate } from "react-router";
+import { Link } from "react-router";
 import { commands, events } from "@/lib/bindings";
 import type { CheckRow_Serialize, CheckState, Fix, Session_Serialize } from "@/lib/bindings";
 import { copyText, errorMessage } from "@/lib/platform";
 import { engineLabel } from "@/lib/format";
-import { Badge, Button, IconButton, PageHeader, Panel, useToast } from "@/dashboard/components/ui";
+import { Action, useToast } from "@/dashboard/components/ui";
 import { Snippet } from "@/dashboard/components/Snippet";
 import { useEvent, useLoad } from "@/dashboard/hooks";
 
-const stateTone: Record<CheckState, "muted" | "warn" | "danger"> = { Ok: "muted", Degraded: "warn", Missing: "danger" };
 const stateLabel: Record<CheckState, string> = { Ok: "ok", Degraded: "degraded", Missing: "missing" };
 
 function sessionLabel(s: Session_Serialize): string {
@@ -42,113 +40,116 @@ export function SystemPage() {
   const counts = data?.rows.reduce<Record<CheckState, number>>((acc, r) => ({ ...acc, [r.state]: acc[r.state] + 1 }), { Ok: 0, Degraded: 0, Missing: 0 });
 
   return (
-    <div className="enter">
-      <PageHeader
-        title="System check"
-        lead="What works on this desktop, how, and what to change when something does not."
-      />
-      {report.error && <p className="mb-4 text-sm text-danger">{report.error}</p>}
+    <>
+      <p className="small">
+        <Link to="/settings">Settings</Link>
+      </p>
+      <h1 className="mt-2 mb-2">This computer</h1>
+      <p className="soft">What works on this desktop, how, and what to change when something doesn't.</p>
+      {report.error && <p role="alert" className="alert mt-4">{report.error}</p>}
       {data && counts && (
         <>
-          <div className="mb-8 grid grid-cols-2 gap-x-10 gap-y-5 md:grid-cols-4">
-            <Fact label="OS" value={data.caps.os === "MacOs" ? "macOS" : data.caps.os} />
-            <Fact label="Session" value={sessionLabel(data.caps.session)} />
-            <Fact label="Overlay" value={data.caps.overlay} />
-            <Fact label="Checks" value={`${counts.Ok} ok · ${counts.Degraded} degraded · ${counts.Missing} missing`} />
-            <Fact label="Flatpak" value={data.caps.flatpak ? "yes" : "no"} />
-            <Fact label="Tray" value={data.caps.tray ? "available" : "none"} />
-            <Fact label="System audio" value={data.caps.loopback ? "available" : "none"} />
-            <Fact label="Paste via" value={data.caps.inject[0] ?? "clipboard only"} />
-            <div className="col-span-2 md:col-span-4">
-              <Fact label="Speech model" value={engineLabel(engine.data)} />
-            </div>
-          </div>
-          <Panel className="divide-y divide-line">
+          <ul className="rows mt-8">
             {data.rows.map((row) => (
               <CheckRowView key={row.capability} row={row} copy={copy} />
             ))}
-          </Panel>
+          </ul>
+          <section className="mt-10">
+            <h2 className="mb-4">Details</h2>
+            <dl className="grid grid-cols-2 gap-x-10 gap-y-4 sm:grid-cols-3">
+              <Fact label="VoiceFlow" value="2.0.0" />
+              <Fact label="System" value={data.caps.os === "MacOs" ? "macOS" : data.caps.os} />
+              <Fact label="Session" value={sessionLabel(data.caps.session)} />
+              <Fact label="Pill" value={data.caps.overlay} />
+              <Fact label="Flatpak" value={data.caps.flatpak ? "yes" : "no"} />
+              <Fact label="Tray" value={data.caps.tray ? "available" : "none"} />
+              <Fact label="Computer sound" value={data.caps.loopback ? "available" : "none"} />
+              <Fact label="Pastes with" value={data.caps.inject[0] ?? "clipboard only"} />
+              <Fact label="Checks" value={`${counts.Ok} ok, ${counts.Degraded} degraded, ${counts.Missing} missing`} />
+              <div className="col-span-full">
+                <Fact label="Speech model" value={engineLabel(engine.data)} />
+              </div>
+            </dl>
+          </section>
         </>
       )}
       {paths.data && (
         <section className="mt-10">
-          <h2 className="mb-3 text-sm font-medium">Where your data lives</h2>
-          <Panel className="divide-y divide-line">
+          <h2 className="mb-3">Where your data lives</h2>
+          <ul className="rows">
             {Object.entries(paths.data).map(([key, value]) => (
-              <div key={key} className="flex items-center gap-4 px-5 py-2.5">
-                <span className="w-24 shrink-0 text-xs text-muted first-letter:uppercase">{key === "db" ? "database" : key.replace("_", " ")}</span>
-                <span className="min-w-0 flex-1 truncate font-mono text-sm">{value}</span>
-                <IconButton label={`Copy ${key} path`} onClick={() => copy(value)}>
-                  <Copy size={14} />
-                </IconButton>
-              </div>
+              <li key={key}>
+                <div className="min-w-0">
+                  <p className="first-letter:uppercase">{key === "db" ? "database" : key.replace("_", " ")}</p>
+                  <p className="small soft wrap-anywhere">{value}</p>
+                </div>
+                <Action aria-label={`Copy ${key} path`} onClick={() => void copy(value)}>
+                  Copy
+                </Action>
+              </li>
             ))}
-          </Panel>
+          </ul>
         </section>
       )}
-    </div>
+    </>
   );
 }
 
 function Fact({ label, value }: { label: string; value: string }) {
   return (
     <div className="min-w-0">
-      <p className="eyebrow mb-1.5">{label}</p>
-      <p className="truncate text-sm">{value}</p>
+      <dt className="small soft">{label}</dt>
+      <dd className="wrap-anywhere">{value}</dd>
     </div>
   );
 }
 
 function CheckRowView({ row, copy }: { row: CheckRow_Serialize; copy: (t: string) => void }) {
   return (
-    <div className="px-5 py-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <span className="font-medium">{row.capability}</span>
-        {row.method && <span className="font-mono text-xs text-muted">{row.method}</span>}
-        <span className="ml-auto">
-          <Badge tone={stateTone[row.state]}>{stateLabel[row.state]}</Badge>
-        </span>
+    <li>
+      <div className="min-w-0">
+        <p className="first-letter:uppercase">{row.capability}</p>
+        <p className="small soft">
+          {row.why}
+          {row.method && ` (${row.method})`}
+        </p>
       </div>
-      <p className="mt-1.5 pl-5 text-sm text-muted">{row.why}</p>
+      <span className={row.state === "Ok" ? "small soft" : "small alert"}>{stateLabel[row.state]}</span>
       {row.fix && (
-        <div className="mt-3 pl-5">
+        <div className="wide mt-3">
           <FixView fix={row.fix} copy={copy} />
         </div>
       )}
-    </div>
+    </li>
   );
 }
 
 function FixView({ fix, copy }: { fix: Fix; copy: (t: string) => void }) {
-  const navigate = useNavigate();
   if (fix.Snippet || fix.Command) {
     const label = fix.Snippet?.label ?? fix.Command!.label;
     const text = fix.Snippet?.text ?? fix.Command!.cmd;
     return (
-      <div>
-        <div className="mb-1.5 flex items-center gap-2 text-xs">
-          <span className="font-medium">{label}</span>
-          {fix.Command?.needs_root && <Badge tone="warn">needs root</Badge>}
-        </div>
+      <>
+        <p className="small mb-2">
+          {label}
+          {fix.Command?.needs_root && <span className="soft"> (needs root)</span>}
+        </p>
         <Snippet text={text} label={label} onCopy={copy} />
-      </div>
+      </>
     );
   }
   if (fix.Link) {
     return (
-      <a href={fix.Link.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-sm text-accent-ink hover:underline">
+      <a href={fix.Link.url} target="_blank" rel="noreferrer">
         {fix.Link.label}
-        <ExternalLink size={13} />
       </a>
     );
   }
   if (fix.OpenSettings) {
-    const pane = fix.OpenSettings.pane;
     return (
-      <Button size="sm" onClick={() => navigate(`/settings#${pane}`)}>
-        <SettingsIcon size={13} />
+      <Link to={`/settings#${fix.OpenSettings.pane}`} className="btn">
         {fix.OpenSettings.label}
-      </Button>
+      </Link>
     );
   }
   return null;

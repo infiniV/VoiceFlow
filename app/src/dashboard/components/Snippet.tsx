@@ -1,4 +1,3 @@
-import { Copy } from "lucide-react";
 import { Button } from "@/dashboard/components/ui";
 
 /**
@@ -7,12 +6,11 @@ import { Button } from "@/dashboard/components/ui";
  */
 export function Snippet({ text, label, onCopy }: { text: string; label: string; onCopy: (text: string) => void }) {
   return (
-    <div className="flex items-start gap-2 rounded-md border border-line bg-secondary/60 p-3">
-      <pre data-testid="snippet" className="min-w-0 flex-1 overflow-x-auto font-mono text-xs leading-relaxed whitespace-pre">
+    <div className="grid justify-items-start gap-3">
+      <pre data-testid="snippet" tabIndex={0} aria-label={label} className="in small overflow-x-auto font-code whitespace-pre">
         {text}
       </pre>
-      <Button size="sm" variant="ghost" onClick={() => onCopy(text)} aria-label={`Copy: ${label}`}>
-        <Copy size={13} />
+      <Button onClick={() => onCopy(text)} aria-label={`Copy: ${label}`}>
         Copy
       </Button>
     </div>

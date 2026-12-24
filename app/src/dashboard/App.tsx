@@ -1,9 +1,7 @@
-import { useEffect, useRef } from "react";
-import { HashRouter, NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router";
-import { AudioLines, BookA, Boxes, Home, Settings as SettingsIcon, Stethoscope } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import { HashRouter, Link, NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router";
 import { commands, events } from "@/lib/bindings";
 import type { ModelRow_Serialize } from "@/lib/bindings";
-import { chordLabel } from "@/lib/format";
 import { Logo, ToastProvider, useToast } from "@/dashboard/components/ui";
 import { SettingsProvider, useSettings } from "@/dashboard/settings";
 import { useEvent, useLoad } from "@/dashboard/hooks";
@@ -16,17 +14,18 @@ import { ModelsPage } from "@/dashboard/routes/Models";
 import { SettingsPage } from "@/dashboard/routes/Settings";
 import { SystemPage } from "@/dashboard/routes/System";
 import { OnboardingPage } from "@/dashboard/routes/Onboarding";
-import { FixLastPage } from "@/dashboard/routes/FixLast";
+import { Light } from "@/dashboard/components/Light";
 import { LearnedToast } from "@/dashboard/components/LearnedToast";
 
 const nav = [
-  { to: "/", label: "Home", icon: Home, end: true },
-  { to: "/dictionary", label: "Dictionary", icon: BookA },
-  { to: "/meetings", label: "Meetings", icon: AudioLines },
-  { to: "/models", label: "Models", icon: Boxes },
-  { to: "/settings", label: "Settings", icon: SettingsIcon },
-  { to: "/system", label: "System check", icon: Stethoscope },
+  { to: "/", label: "Dictation", end: true },
+  { to: "/meetings", label: "Meetings" },
+  { to: "/words", label: "Words" },
+  { to: "/settings", label: "Settings" },
 ];
+
+/** Addresses the app has used before. The fix-last key still opens /fix from Rust. */
+const moved = { fix: "/?fix", dictionary: "/words", models: "/settings/model", system: "/settings/computer" };
 
 /** True when dictation cannot work: the selected speech model is neither ready nor on its way. */
 function needsModel(rows: ModelRow_Serialize[], selected: string): boolean {
@@ -43,6 +42,9 @@ function Shell() {
   const models = useLoad(() => commands.listModels());
   const modelChecked = useRef(false);
   useEvent(events.learnedEvent, (entry) => toast.push(<LearnedToast entries={[entry]} />));
+  useLayoutEffect(() => {
+    document.documentElement.scrollTop = 0;
+  }, [location.pathname]);
   useEffect(() => {
     if (!settings) return;
     if (!settings.general.onboarding_done) {
@@ -50,43 +52,31 @@ function Shell() {
       return;
     }
     // A v1 import (or a deleted file) can leave onboarding done with no usable model; check once per launch so
-    // deleting a model on the Models page doesn't bounce the user away.
+    // deleting a model in Settings doesn't bounce the user away.
     if (!models.data || modelChecked.current) return;
     modelChecked.current = true;
     if (needsModel(models.data, settings.stt.model)) navigate("/onboarding?step=2", { replace: true });
   }, [settings, models.data, location.pathname, navigate]);
   return (
-    <div className="flex h-full">
-      <aside className="flex w-60 shrink-0 flex-col border-r border-line bg-surface/60 px-3 py-6">
-        <div className="mb-8 px-3">
-          <Logo className="h-[18px]" />
-        </div>
-        <nav aria-label="Main" className="flex flex-col gap-0.5">
-          {nav.map(({ to, label, icon: Icon, end }) => (
-            <NavLink
-              key={to}
-              to={to}
-              end={end}
-              className={({ isActive }) =>
-                `flex h-9 items-center gap-3 rounded-md px-3 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-accent-ink ${isActive ? "bg-secondary font-medium text-fg" : "text-muted hover:bg-secondary/60 hover:text-fg"}`
-              }
-            >
-              <Icon size={16} strokeWidth={1.75} />
+    <div className="shell">
+      <div className="sky">
+        {location.pathname === "/words" && <Light scene="words" />}
+        {location.pathname.startsWith("/settings") && <Light scene="settings" />}
+      </div>
+      <header className="top">
+        <Link to="/" className="shrink-0">
+          <Logo />
+        </Link>
+        <nav aria-label="Main">
+          {nav.map(({ to, label, end }) => (
+            <NavLink key={to} to={to} end={end}>
               {label}
             </NavLink>
           ))}
         </nav>
-        <div className="mt-auto space-y-3 px-3 text-xs text-muted">
-          <p className="leading-relaxed">
-            Hold <kbd className="rounded border border-line bg-bg px-1 py-0.5 font-mono text-[11px] text-fg">{chordLabel(settings?.hotkeys.hold)}</kbd> in any app to dictate.
-          </p>
-          <p>v2.0.0, runs on this machine</p>
-        </div>
-      </aside>
-      <main className="min-w-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-5xl px-10 py-12">
-          <Outlet />
-        </div>
+      </header>
+      <main className="page">
+        <Outlet />
       </main>
     </div>
   );
@@ -96,16 +86,18 @@ export function AppRoutes() {
   return (
     <Routes>
       <Route path="/onboarding" element={<OnboardingPage />} />
-      <Route path="/fix" element={<FixLastPage />} />
       <Route element={<Shell />}>
         <Route index element={<HomePage />} />
-        <Route path="dictionary" element={<DictionaryPage />} />
+        <Route path="words" element={<DictionaryPage />} />
         <Route path="meetings" element={<MeetingsListPage />} />
         <Route path="meetings/record" element={<MeetingRecorderPage />} />
         <Route path="meetings/:id" element={<MeetingDetailPage />} />
-        <Route path="models" element={<ModelsPage />} />
         <Route path="settings" element={<SettingsPage />} />
-        <Route path="system" element={<SystemPage />} />
+        <Route path="settings/model" element={<ModelsPage />} />
+        <Route path="settings/computer" element={<SystemPage />} />
+        {Object.entries(moved).map(([from, to]) => (
+          <Route key={from} path={from} element={<Navigate to={to} replace />} />
+        ))}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

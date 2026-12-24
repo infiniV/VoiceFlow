@@ -15,7 +15,7 @@ describe("FixLast", () => {
     fireEvent.change(box, { target: { value: FIXED } });
     fireEvent.keyDown(box, { key: "Enter" });
     await waitFor(() => expect(callsOf(calls, "fixLastApply")[0]?.args).toEqual({ id: 12, fin: FIXED }));
-    expect((await screen.findAllByText(/“Kubernetes”/)).length).toBeGreaterThan(0);
+    expect(await screen.findByText(/“Kubernetes”/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(callsOf(calls, "dictionarySetStatus")[0]?.args).toMatchObject({ status: "Rejected" }));
   });

@@ -1,26 +1,24 @@
 import { useState } from "react";
-import { useNavigate } from "react-router";
-import { ArrowLeft, Pause, Play, Square } from "lucide-react";
+import { Link, useNavigate } from "react-router";
 import { commands, events } from "@/lib/bindings";
 import type { DeviceInfo, DeviceKey, RecordingState } from "@/lib/bindings";
 import { clock } from "@/lib/format";
 import { errorMessage } from "@/lib/platform";
-import { Button, Panel, Select, useToast } from "@/dashboard/components/ui";
+import { Button, Field, Select, useToast } from "@/dashboard/components/ui";
 import { useEvent, useLoad } from "@/dashboard/hooks";
 
 const NONE = "__none__";
 
-function LevelMeter({ label, side, level }: { label: string; side: string; level: number | null }) {
-  const absent = level === null;
-  const pct = absent ? 0 : Math.min(100, Math.round(Math.sqrt(Math.max(0, level)) * 100));
+function LevelMeter({ label, level }: { label: string; level: number | null }) {
+  const pct = level === null ? 0 : Math.min(100, Math.round(Math.sqrt(Math.max(0, level)) * 100));
   return (
-    <div className={absent ? "opacity-40" : ""}>
-      <div className="mb-2 flex items-baseline justify-between">
-        <span className="eyebrow">{label}</span>
-        <span className="font-mono text-xs text-muted">{absent ? "off" : side}</span>
-      </div>
-      <div role="meter" aria-label={`${label} level`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} className="h-2 overflow-hidden rounded-full bg-fg/10">
-        <div className="h-full rounded-full bg-accent transition-[width] duration-100" style={{ width: `${pct}%` }} />
+    <div>
+      <p className="small soft mb-2">
+        {label}
+        {level === null && ", off"}
+      </p>
+      <div role="meter" aria-label={`${label} level`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} className="bar">
+        <i style={{ width: `${pct}%` }} />
       </div>
     </div>
   );
@@ -32,9 +30,8 @@ function pickDefault(list: DeviceInfo[]): string {
 
 function SourcePicker({ label, devices, value, onChange, disabled }: { label: string; devices: DeviceInfo[]; value: string; onChange: (v: string) => void; disabled: boolean }) {
   return (
-    <label className="flex flex-col gap-2">
-      <span className="eyebrow">{label}</span>
-      <Select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled}>
+    <Field label={label}>
+      <Select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled} className="w-full">
         {devices.map((d) => (
           <option key={d.key} value={d.key}>
             {d.name}
@@ -43,7 +40,7 @@ function SourcePicker({ label, devices, value, onChange, disabled }: { label: st
         ))}
         <option value={NONE}>None</option>
       </Select>
-    </label>
+    </Field>
   );
 }
 
@@ -117,53 +114,44 @@ export function MeetingRecorderPage() {
   const paused = state === "Paused";
 
   return (
-    <div className="enter">
-      <button type="button" onClick={() => navigate("/meetings")} className="mb-8 inline-flex items-center gap-2 text-sm text-muted hover:text-fg">
-        <ArrowLeft size={15} /> Meetings
-      </button>
-      <Panel className="px-8 py-10">
-        <div className="flex items-center gap-3">
-          <span className={`h-2.5 w-2.5 rounded-full ${recording ? (paused ? "bg-warn" : "bg-rec") : "bg-fg/20"}`} />
-          <span className="eyebrow">{recording ? (paused ? "Paused" : "Recording") : "Ready"}</span>
-        </div>
-        <p aria-label="Elapsed time" className="mt-6 text-7xl leading-none font-medium tracking-tight tabular-nums md:text-[7rem]">
-          {clock(elapsed, true)}
+    <>
+      <p className="small">
+        <Link to="/meetings">Meetings</Link>
+      </p>
+      <div className="head mt-2">
+        <h1>Record a meeting</h1>
+        <p role="status" className="small soft">
+          {recording ? (paused ? "Paused" : "Recording") : "Ready"}
         </p>
-        <div className="mt-10 grid gap-6 md:grid-cols-2">
-          <LevelMeter label="Mic" side="L" level={recording ? levels.l : toKey(micValue) ? 0 : null} />
-          <LevelMeter label="System" side="R" level={recording ? levels.r : toKey(loopValue) ? 0 : null} />
-        </div>
-      </Panel>
-
-      <Panel className="mt-6 grid gap-5 px-6 py-6 md:grid-cols-2">
-        <SourcePicker label="Microphone" devices={mics} value={micValue} onChange={setMic} disabled={recording} />
-        <SourcePicker label="System audio" devices={loops} value={loopValue} onChange={setLoop} disabled={recording} />
-        <p className="text-xs text-muted md:col-span-2">Sources are fixed once recording starts. Two sources record in stereo: mic on the left, system audio on the right.</p>
-      </Panel>
-
-      <div className="mt-8 flex items-center gap-3">
-        {!recording && (
-          <Button variant="primary" size="lg" onClick={start} disabled={busy || !sources}>
-            <span className="h-2.5 w-2.5 rounded-full bg-rec" /> Start recording
-          </Button>
-        )}
-        {recording && (
+      </div>
+      <p role="timer" aria-label="Recorded time" className="clock">
+        {clock(elapsed, true)}
+      </p>
+      <div className="my-8 grid gap-5">
+        <LevelMeter label="You, from the microphone" level={recording ? levels.l : toKey(micValue) ? 0 : null} />
+        <LevelMeter label="Everyone else, from the computer" level={recording ? levels.r : toKey(loopValue) ? 0 : null} />
+      </div>
+      <div className="acts">
+        {recording ? (
           <>
-            {paused ? (
-              <Button size="lg" onClick={resume} disabled={busy}>
-                <Play size={16} /> Resume
-              </Button>
-            ) : (
-              <Button size="lg" onClick={pause} disabled={busy}>
-                <Pause size={16} /> Pause
-              </Button>
-            )}
-            <Button variant="danger" size="lg" onClick={stop} disabled={busy}>
-              <Square size={15} /> Stop and save
+            <Button variant="main" big onClick={stop} disabled={busy}>
+              Stop and save
+            </Button>
+            <Button big onClick={paused ? resume : pause} disabled={busy}>
+              {paused ? "Carry on" : "Pause"}
             </Button>
           </>
+        ) : (
+          <Button variant="main" big onClick={start} disabled={busy || !sources}>
+            Start recording
+          </Button>
         )}
       </div>
-    </div>
+      <div className="mt-10 grid gap-5 sm:grid-cols-2">
+        <SourcePicker label="Microphone" devices={mics} value={micValue} onChange={setMic} disabled={recording} />
+        <SourcePicker label="Computer sound" devices={loops} value={loopValue} onChange={setLoop} disabled={recording} />
+        <p className="small soft sm:col-span-2">These can't change once recording starts. You are kept on the left channel and everyone else on the right.</p>
+      </div>
+    </>
   );
 }

@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router";
-import { Check, Copy, Pencil, Play, RefreshCw, Search, Star, Trash2 } from "lucide-react";
-import { commands } from "@/lib/bindings";
+import { Link, useLocation, useNavigate } from "react-router";
+import { commands, events } from "@/lib/bindings";
 import type { DictationRecord_Serialize, ModelRow_Serialize } from "@/lib/bindings";
-import { dayLabel, deliveryLabel, plural, timeOfDay, words } from "@/lib/format";
+import { clock, dayLabel, plural, timeOfDay, words } from "@/lib/format";
 import { copyText, errorMessage, fileSrc } from "@/lib/platform";
-import { Badge, Button, Empty, IconButton, PageHeader, Select, useToast } from "@/dashboard/components/ui";
+import { Action, Button, Empty, Input, Keys, Select, TextArea, useToast } from "@/dashboard/components/ui";
 import { LearnedToast } from "@/dashboard/components/LearnedToast";
-import { useLoad } from "@/dashboard/hooks";
+import { Light } from "@/dashboard/components/Light";
+import { useEvent, useLoad } from "@/dashboard/hooks";
+import { useSettings } from "@/dashboard/settings";
+import { FixLast } from "@/dashboard/routes/FixLast";
 
 const PAGE = 50;
 
@@ -40,11 +42,11 @@ export function wordDiff(a: string, b: string): DiffPart[] {
 
 function Diff({ before, after }: { before: string; after: string }) {
   return (
-    <p data-testid="retranscribe-diff" className="text-[15px] leading-relaxed">
+    <p data-testid="retranscribe-diff" className="read">
       {wordDiff(before, after).map((p, k) => (
         <span key={k}>
           {k > 0 && " "}
-          {p.kind === "same" ? p.text : p.kind === "add" ? <ins className="rounded bg-accent/15 text-accent-ink no-underline">{p.text}</ins> : <del className="text-muted">{p.text}</del>}
+          {p.kind === "same" ? p.text : p.kind === "add" ? <ins>{p.text}</ins> : <del>{p.text}</del>}
         </span>
       ))}
     </p>
@@ -54,9 +56,9 @@ function Diff({ before, after }: { before: string; after: string }) {
 function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
     <div>
-      <dt className="eyebrow">{label}</dt>
-      <dd className="mt-1 text-xl font-medium tabular-nums">{value}</dd>
-      {sub && <dd className="text-xs text-muted">{sub}</dd>}
+      <dt className="small soft">{label}</dt>
+      <dd>{value}</dd>
+      {sub && <dd className="small soft">{sub}</dd>}
     </div>
   );
 }
@@ -67,6 +69,10 @@ function pct(v: number | null): string {
 
 export function HomePage() {
   const toast = useToast();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { settings } = useSettings();
+  const fixing = new URLSearchParams(location.search).has("fix");
   const stats = useLoad(() => commands.stats());
   const metrics = useLoad(() => commands.learningMetrics());
   const [search, setSearch] = useState("");
@@ -74,22 +80,29 @@ export function HomePage() {
   const [limit, setLimit] = useState(PAGE);
   const history = useLoad(() => commands.historyList({ search: query || null, offset: 0, limit }), `${limit}:${query}`);
   const [editing, setEditing] = useState<number | null>(null);
+  // The row is written just before the app goes idle, so this is when a new dictation can be read.
+  useEvent(events.phaseEvent, (p) => {
+    if (p !== "Idle") return;
+    void history.reload();
+    void stats.reload();
+  });
 
   useEffect(() => {
     const t = setTimeout(() => setQuery(search.trim()), 200);
     return () => clearTimeout(t);
   }, [search]);
 
+  const latest = query ? undefined : history.data?.items[0];
   const groups = useMemo(() => {
     const out: { day: string; items: DictationRecord_Serialize[] }[] = [];
-    for (const item of history.data?.items ?? []) {
+    for (const item of (history.data?.items ?? []).slice(query ? 0 : 1)) {
       const day = dayLabel(item.created_at);
       const last = out[out.length - 1];
       if (last && last.day === day) last.items.push(item);
       else out.push({ day, items: [item] });
     }
     return out;
-  }, [history.data]);
+  }, [history.data, query]);
 
   const saveEdit = async (rec: DictationRecord_Serialize, fin: string) => {
     if (rec.id == null) return;
@@ -146,95 +159,110 @@ export function HomePage() {
 
   const s = stats.data;
   const m = metrics.data;
+  const entry = (rec: DictationRecord_Serialize, lead = false) => (
+    <Dictation
+      key={rec.id ?? rec.created_at}
+      rec={rec}
+      lead={lead}
+      editing={editing === rec.id}
+      onEdit={() => setEditing(rec.id)}
+      onCancel={() => setEditing(null)}
+      onSave={(fin) => saveEdit(rec, fin)}
+      onDelete={() => remove(rec)}
+      onStar={() => setSaved(rec, !rec.saved)}
+      onCopy={() =>
+        copyText(rec.fin ?? rec.pasted).then(
+          () => toast.push("Copied"),
+          (e) => toast.push(errorMessage(e), { tone: "error" }),
+        )
+      }
+    />
+  );
+  const heading = query ? "Found" : groups[0]?.day === "Today" ? "Earlier today" : groups[0]?.day;
 
   return (
     <>
-      <PageHeader title="Home" lead="Everything you dictated, on this machine only. Click a line to correct it and VoiceFlow learns the spelling." />
+      <Light scene="dictation" className="light under-header" />
+      <h1 className="sr-only">Dictation</h1>
 
-      <section aria-label="Your numbers" className="grid gap-x-10 gap-y-6 border-y border-line py-6 md:grid-cols-[3fr_2fr]">
+      {fixing ? (
+        <FixLast
+          key={location.key}
+          onClose={() => navigate("/", { replace: true })}
+          onSaved={() => {
+            void history.reload();
+            void metrics.reload();
+          }}
+        />
+      ) : (
+        latest && entry(latest, true)
+      )}
+
+      {history.error && <p role="alert" className="alert">Your dictations couldn't be opened: {history.error}</p>}
+      {!history.data && !history.error && <p role="status" className="soft">Opening your dictations…</p>}
+      {history.data?.total === 0 && !query && !fixing && (
+        <Empty title="Nothing here yet.">
+          <p>
+            Click into any text box, or your agent's prompt. Hold <Keys chord={settings?.hotkeys.hold} />, talk, and let go. The words go in there, and a copy is kept here.
+          </p>
+          <p className="small soft mt-3">For a long one, tap the key instead of holding it, and tap again when you're done.</p>
+        </Empty>
+      )}
+
+      {(groups.length > 0 || search) && (
+        <div className="dayrow">
+          <h2>{heading}</h2>
+          <Input type="search" aria-label="Find something you said" placeholder="Find something you said" value={search} onChange={(e) => setSearch(e.target.value)} className="find" />
+        </div>
+      )}
+      {query && history.data?.items.length === 0 && (
+        <Empty title={`No dictation contains “${query}”.`}>Try one word, or part of it.</Empty>
+      )}
+      {groups.map((g, i) => (
+        <section key={g.day} aria-label={g.day}>
+          {(i > 0 || query) && <h2 className="day">{g.day}</h2>}
+          <ul>{g.items.map((rec) => entry(rec))}</ul>
+        </section>
+      ))}
+
+      {history.data && history.data.total > history.data.items.length && (
+        <div className="acts mt-6">
+          <Button onClick={() => setLimit((l) => l + PAGE)}>Show more</Button>
+          <span className="small soft">
+            {history.data.items.length} of {history.data.total.toLocaleString()}
+          </span>
+        </div>
+      )}
+
+      <details className="more">
+        <summary>Your numbers</summary>
         <dl className="grid grid-cols-2 gap-6 sm:grid-cols-4">
           <Stat label="Words" value={s ? s.words.toLocaleString() : "–"} sub={s ? `${s.words_today.toLocaleString()} today` : undefined} />
           <Stat label="Dictations" value={s ? s.dictations.toLocaleString() : "–"} />
           <Stat label="Audio" value={s ? (s.audio_ms < 60000 ? `${Math.round(s.audio_ms / 1000)} s` : `${Math.round(s.audio_ms / 60000)} min`) : "–"} />
           <Stat label="Release to paste" value={s?.release_to_paste_p50_ms != null ? `${s.release_to_paste_p50_ms} ms` : "–"} sub="median, last 100" />
+          <Stat label="Edits per 100 words" value={m?.edits_per_100_words != null ? m.edits_per_100_words.toFixed(1) : "–"} sub={m ? `last ${plural(m.window, "dictation")}` : undefined} />
+          <Stat label="Needed no edit" value={pct(m?.zero_edit_rate ?? null)} />
+          <Stat label="Repeated a mistake" value={pct(m?.repeat_error_rate ?? null)} />
+          <Stat label="Learned rules" value={m ? m.active_rules.toLocaleString() : "–"} />
         </dl>
-        <div className="md:border-l md:border-line md:pl-10">
-          <div className="flex items-baseline gap-3">
-            <p className="text-xl font-medium tabular-nums">{m?.edits_per_100_words != null ? m.edits_per_100_words.toFixed(1) : "–"}</p>
-            <p className="eyebrow">Edits per 100 words</p>
-          </div>
-          <p className="mt-1 text-xs text-muted">
-            {m
-              ? `Last ${plural(m.window, "dictation")}, lower is better. ${pct(m.zero_edit_rate)} needed no edit, ${pct(m.repeat_error_rate)} repeated an old mistake, ${plural(m.active_rules, "rule")} active.`
-              : "Learning numbers load here."}
+        {m && m.candidates > 0 && (
+          <p className="mt-4">
+            <Link to="/words">Review {plural(m.candidates, "word")} waiting to be learned</Link>
           </p>
-          {m && m.candidates > 0 && (
-            <Link to="/dictionary" className="mt-2 inline-block text-sm text-accent-ink hover:underline">
-              Review {plural(m.candidates, "word")} waiting to be learned
-            </Link>
-          )}
-        </div>
-      </section>
-
-      <div className="mt-10 mb-6 flex items-center gap-3">
-        <label className="relative w-full max-w-md">
-          <Search size={16} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted" />
-          <input
-            type="search"
-            aria-label="Search dictations"
-            placeholder="Search dictations"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="h-10 w-full rounded-lg border border-line bg-surface pr-3 pl-9 text-sm outline-none focus:border-accent"
-          />
-        </label>
-        {history.data && <span className="text-xs text-muted">{history.data.total} total</span>}
-      </div>
-
-      {history.error && <p role="alert" className="text-sm text-danger">Could not load your history: {history.error}</p>}
-      {!history.data && !history.error && <p className="text-sm text-muted">Loading your dictations…</p>}
-      {history.data && history.data.items.length === 0 && (
-        <Empty title={query ? "Nothing matches" : "No dictations yet"}>
-          {query ? "Try a different word." : "Hold your hotkey anywhere, speak, and release. The text lands at your cursor and shows up here."}
-        </Empty>
-      )}
-
-      <div className="space-y-8">
-        {groups.map((g) => (
-          <section key={g.day}>
-            <h2 className="mb-1 border-b border-line pb-2 text-sm font-medium">
-              {g.day} <span className="font-normal text-muted">· {plural(g.items.length, "entry", "entries")}</span>
-            </h2>
-            <ul className="divide-y divide-line">
-              {g.items.map((rec) => (
-                <HistoryRow
-                  key={rec.id ?? rec.created_at}
-                  rec={rec}
-                  editing={editing === rec.id}
-                  onEdit={() => setEditing(rec.id)}
-                  onCancel={() => setEditing(null)}
-                  onSave={(fin) => saveEdit(rec, fin)}
-                  onDelete={() => remove(rec)}
-                  onStar={() => setSaved(rec, !rec.saved)}
-                  onCopy={() => copyText(rec.fin ?? rec.pasted).then(() => toast.push("Copied"))}
-                />
-              ))}
-            </ul>
-          </section>
-        ))}
-      </div>
-
-      {history.data && history.data.total > history.data.items.length && (
-        <div className="mt-6 flex justify-center">
-          <Button onClick={() => setLimit((l) => l + PAGE)}>Load more</Button>
-        </div>
-      )}
+        )}
+      </details>
     </>
   );
 }
 
-function HistoryRow({
+/** Longer than this reads better at text size than at headline size. */
+const LONG_WORDS = 50;
+
+/** One dictation. The latest one leads the page, open and large; the rest are rows. */
+function Dictation({
   rec,
+  lead,
   editing,
   onEdit,
   onCancel,
@@ -244,6 +272,7 @@ function HistoryRow({
   onStar,
 }: {
   rec: DictationRecord_Serialize;
+  lead: boolean;
   editing: boolean;
   onEdit: () => void;
   onCancel: () => void;
@@ -291,108 +320,123 @@ function HistoryRow({
     onEdit();
   };
   const changed = draft.trim() !== text && draft.trim().length > 0;
-  return (
-    <li className="group grid grid-cols-[3.5rem_1fr_auto] gap-4 py-4">
-      <span className="pt-0.5 font-mono text-xs text-muted">{timeOfDay(rec.created_at)}</span>
-      <div className="min-w-0">
-        {editing ? (
-          <div className="space-y-2">
-            <textarea
-              autoFocus
-              aria-label="Edit dictation"
-              value={draft}
-              rows={Math.min(6, Math.max(2, Math.ceil(draft.length / 80)))}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") onCancel();
-                if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && changed) onSave(draft.trim());
-              }}
-              className="w-full resize-y rounded-md border border-accent/60 bg-surface px-3 py-2 text-[15px] leading-relaxed outline-none"
-            />
-            <div className="flex items-center gap-2">
-              <Button size="sm" variant="primary" disabled={!changed} onClick={() => onSave(draft.trim())}>
-                <Check size={14} /> Save and learn
-              </Button>
-              <Button size="sm" variant="ghost" onClick={onCancel}>
-                Cancel
-              </Button>
-              <span className="font-mono text-[11px] text-muted">Ctrl+Enter saves · Esc cancels</span>
-            </div>
-          </div>
-        ) : (
-          <button type="button" onClick={startEdit} className="w-full cursor-text text-left text-[15px] leading-relaxed text-fg" title="Click to correct">
-            {text}
-          </button>
-        )}
-        <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-muted">
-          <span>{plural(words(text), "word")}</span>
-          {rec.app && <span>· {rec.app}</span>}
-          <span>· {deliveryLabel(rec.delivery)}</span>
-          {rec.fin != null && <Badge>edited</Badge>}
-        </div>
-        {audio !== null && <audio className="mt-2 h-8 w-full max-w-md" controls autoPlay src={audio} aria-label="Dictation audio" />}
-        {redo && (
-          <div className="mt-3 space-y-2 rounded-md border border-line p-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <Select aria-label="Re-transcribe model" value={redo.model} onChange={(e) => setRedo({ ...redo, model: e.target.value, result: null })} className="max-w-64">
-                {redo.models.length === 0 && <option value="">No downloaded models</option>}
-                {redo.models.map((m) => (
-                  <option key={m.spec.id} value={m.spec.id}>
-                    {m.spec.name}
-                  </option>
-                ))}
-              </Select>
-              <Button size="sm" disabled={redo.busy || !redo.model} onClick={() => void runRedo()}>
-                {redo.busy ? "Transcribing…" : "Transcribe"}
-              </Button>
-              <Button size="sm" variant="ghost" onClick={() => setRedo(null)}>
-                Close
-              </Button>
-            </div>
-            {redo.result != null &&
-              (redo.result.trim() === text ? (
-                <p className="text-sm text-muted">Same text as before.</p>
-              ) : (
-                <>
-                  <Diff before={text} after={redo.result} />
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    disabled={!redo.result.trim()}
-                    onClick={() => {
-                      onSave(redo.result!.trim());
-                      setRedo(null);
-                    }}
-                  >
-                    <Check size={14} /> Use this
-                  </Button>
-                </>
-              ))}
-          </div>
-        )}
+  const length = clock(rec.audio_ms);
+  const about = [rec.app, lead ? `${length}, ${plural(words(text), "word")}` : length, "Copied" in rec.delivery && "copied, not pasted", rec.fin != null && "fixed", rec.saved && "starred"].filter(Boolean).join(", ");
+  const quiet = (
+    <>
+      <Action onClick={() => void play()}>Play</Action>
+      <Action onClick={() => void openRedo()}>Try again</Action>
+      <Action aria-pressed={rec.saved} onClick={onStar}>
+        {rec.saved ? "Unstar" : "Star"}
+      </Action>
+      <Action onClick={onDelete}>Delete</Action>
+    </>
+  );
+
+  const body = editing ? (
+    <div className="grid gap-3">
+      <TextArea
+        autoFocus
+        aria-label="Fix this dictation"
+        className="read"
+        value={draft}
+        rows={Math.min(12, Math.max(3, Math.ceil(draft.length / 65)))}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") onCancel();
+          if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && changed) onSave(draft.trim());
+        }}
+      />
+      <div className="acts">
+        <Button variant="main" disabled={!changed} onClick={() => onSave(draft.trim())}>
+          Save and learn
+        </Button>
+        <Button onClick={onCancel}>Cancel</Button>
+        <span className="small soft">Ctrl+Enter saves. Esc cancels.</span>
       </div>
-      {!editing && (
-        <div className="flex items-start gap-0.5 opacity-60 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-          <IconButton label={rec.saved ? "Unstar" : "Star"} aria-pressed={rec.saved} onClick={onStar} className={rec.saved ? "text-accent-ink" : ""}>
-            <Star size={15} fill={rec.saved ? "currentColor" : "none"} />
-          </IconButton>
-          <IconButton label="Play audio" onClick={() => void play()}>
-            <Play size={15} />
-          </IconButton>
-          <IconButton label="Re-transcribe" onClick={() => void openRedo()}>
-            <RefreshCw size={15} />
-          </IconButton>
-          <IconButton label="Copy" onClick={onCopy}>
-            <Copy size={15} />
-          </IconButton>
-          <IconButton label="Edit" onClick={startEdit}>
-            <Pencil size={15} />
-          </IconButton>
-          <IconButton label="Delete" onClick={onDelete}>
-            <Trash2 size={15} />
-          </IconButton>
+    </div>
+  ) : (
+    <p className={!lead ? "whitespace-pre-line" : words(text) > LONG_WORDS ? "read" : "take-text"}>{text}</p>
+  );
+
+  const extras = (
+    <>
+      {audio !== null && <audio className="mt-3 h-10 w-full" controls autoPlay src={audio} aria-label="Dictation audio" />}
+      {redo && (
+        <div className="note mt-3">
+          <p>Write it down again from the recording.</p>
+          <div className="acts">
+            <Select aria-label="Speech model for another try" value={redo.model} onChange={(e) => setRedo({ ...redo, model: e.target.value, result: null })}>
+              {redo.models.length === 0 && <option value="">No downloaded models</option>}
+              {redo.models.map((m) => (
+                <option key={m.spec.id} value={m.spec.id}>
+                  {m.spec.name}
+                </option>
+              ))}
+            </Select>
+            <Button disabled={redo.busy || !redo.model} onClick={() => void runRedo()}>
+              {redo.busy ? "Writing…" : "Write it down"}
+            </Button>
+            <Action onClick={() => setRedo(null)}>Close</Action>
+          </div>
+          {redo.result != null &&
+            (redo.result.trim() === text ? (
+              <p className="soft">Same text as before.</p>
+            ) : (
+              <>
+                <Diff before={text} after={redo.result} />
+                <Button
+                  variant="main"
+                  className="justify-self-start"
+                  disabled={!redo.result.trim()}
+                  onClick={() => {
+                    onSave(redo.result!.trim());
+                    setRedo(null);
+                  }}
+                >
+                  Use this
+                </Button>
+              </>
+            ))}
         </div>
       )}
+    </>
+  );
+
+  if (lead)
+    return (
+      <article aria-label="Latest dictation" className="grid gap-4">
+        <p className="small soft">
+          {dayLabel(rec.created_at)} at {timeOfDay(rec.created_at)}, {about}
+        </p>
+        {body}
+        {!editing && (
+          <div className="acts">
+            <Button onClick={onCopy}>Copy</Button>
+            <Button onClick={startEdit}>Fix a word</Button>
+            {quiet}
+          </div>
+        )}
+        {extras}
+      </article>
+    );
+  return (
+    <li className="row">
+      <time dateTime={rec.created_at}>{timeOfDay(rec.created_at)}</time>
+      <div className="min-w-0">
+        {body}
+        {!editing && (
+          <div className="foot">
+            <span className="small soft">{about}</span>
+            <span className="acts">
+              <Action onClick={onCopy}>Copy</Action>
+              <Action onClick={startEdit}>Fix</Action>
+              {quiet}
+            </span>
+          </div>
+        )}
+        {extras}
+      </div>
     </li>
   );
 }
