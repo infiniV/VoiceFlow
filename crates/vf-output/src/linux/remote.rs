@@ -631,7 +631,8 @@ mod tests {
             assert_eq!(app.live().is_none(), keeps);
             assert!(app.allowed());
             app.paste(PasteChord::CtrlV).unwrap();
-            assert_eq!((w.seen().questions, w.seen().keys.len()), (1, 8));
+            let seen = w.seen();
+            assert_eq!((seen.questions, seen.keys.len()), (1, 8));
         }
     }
 

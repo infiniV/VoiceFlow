@@ -3,6 +3,7 @@ use vf_core::{
     Capabilities, CapabilityReport, CheckRow, CheckState, Chord, ClipboardMethod, Compositor, Fix, HotkeyMethod,
     Hotkeys, InjectMethod, Key, MethodPref, NamedKey, OverlayMethod, Session, Settings,
 };
+use vf_input::{Reach, Route};
 
 const UINPUT_RULE: &str = "echo 'KERNEL==\"uinput\", SUBSYSTEM==\"misc\", TAG+=\"uaccess\", \
 OPTIONS+=\"static_node=uinput\"' | sudo tee /etc/udev/rules.d/70-voiceflow-uinput.rules && sudo modprobe uinput && \
@@ -11,16 +12,24 @@ sudo udevadm control --reload && sudo udevadm trigger --name-match=uinput";
 const UINPUT_WAKE: &str =
     "sudo modprobe uinput && sudo udevadm control --reload && sudo udevadm trigger --name-match=uinput";
 
-/// One row per capability, with a concrete `Fix` for each missing one.
-pub fn report(caps: &Capabilities, settings: &Settings) -> CapabilityReport {
-    report_with_binds(caps, settings, None)
+/// What is only known while the app runs.
+#[derive(Debug, Clone, Default)]
+pub struct Live {
+    /// What `hypr_binds::query` found in the user's Hyprland settings (None: not asked or not Hyprland).
+    pub binds: Option<HoldBinds>,
+    pub reach: Reach,
+    pub paste: Option<PasteNow>,
 }
 
-/// `report`, given what `hypr_binds::query` found in the user's Hyprland binds (None: not asked or not Hyprland).
-pub fn report_with_binds(caps: &Capabilities, settings: &Settings, hold: Option<HoldBinds>) -> CapabilityReport {
+/// One row per capability, with a concrete `Fix` for each missing one.
+pub fn report(caps: &Capabilities, settings: &Settings) -> CapabilityReport {
+    report_live(caps, settings, &Live::default())
+}
+
+pub fn report_live(caps: &Capabilities, settings: &Settings, live: &Live) -> CapabilityReport {
     let rows = vec![
-        hotkey_row(caps, settings, hold),
-        paste_row(caps, &PasteNow::of(caps)),
+        hotkey_row(caps, settings, live),
+        paste_row(caps, &live.paste.unwrap_or_else(|| PasteNow::of(caps))),
         clipboard_row(caps),
         overlay_row(caps, settings),
         tray_row(caps),
@@ -50,7 +59,7 @@ fn compositor(caps: &Capabilities) -> Option<&Compositor> {
     }
 }
 
-fn hotkey_row(caps: &Capabilities, settings: &Settings, hold: Option<HoldBinds>) -> CheckRow {
+fn hotkey_row(caps: &Capabilities, settings: &Settings, live: &Live) -> CheckRow {
     let chord = settings.hotkeys.hold.clone().unwrap_or_else(|| Chord(vec![Key::F(9)]));
     let method = match settings.hotkeys.method {
         MethodPref::Force(m) if !caps.hotkey.contains(&m) => {
@@ -63,6 +72,8 @@ fn hotkey_row(caps: &Capabilities, settings: &Settings, hold: Option<HoldBinds>)
             );
         }
         MethodPref::Force(m) => Some(m),
+        // The one that runs: the first choice may have failed to start.
+        MethodPref::Auto if live.reach.method.is_some() => live.reach.method,
         MethodPref::Auto => caps.hotkey.first().copied(),
     };
     let Some(method) = method else {
@@ -76,7 +87,25 @@ fn hotkey_row(caps: &Capabilities, settings: &Settings, hold: Option<HoldBinds>)
     };
     let single_key = chord.0.len() == 1 && !chord.0[0].is_modifier();
     let comp = compositor(caps);
+    let hold = live.binds;
     let (state, why, fix) = match method {
+        HotkeyMethod::WaylandHotkey => wayland_hotkey(caps, &chord, live),
+        HotkeyMethod::Portal
+            if comp != Some(&Compositor::Hyprland)
+                && !vf_input::portal_can_ask_for(&chord)
+                && live.reach.given.is_none() =>
+        {
+            let desktop = match comp {
+                Some(Compositor::Gnome) => "GNOME",
+                Some(Compositor::Kde) => "KDE",
+                _ => "this desktop",
+            };
+            (
+                CheckState::Degraded,
+                format!("VoiceFlow can't ask {desktop} for {chord}. In Settings, pick a key like F9."),
+                None,
+            )
+        }
         HotkeyMethod::Portal if comp == Some(&Compositor::Gnome) && !single_key => (
             CheckState::Degraded,
             format!(
@@ -88,12 +117,7 @@ fn hotkey_row(caps: &Capabilities, settings: &Settings, hold: Option<HoldBinds>)
             if hold.is_some_and(|h| h.release == KeyUp::Always) {
                 (CheckState::Ok, "Works. Tap it or hold it.".into(), None)
             } else {
-                (
-                    CheckState::Degraded,
-                    "Hyprland doesn't always say when your key is let go, so the text can come late. Replace the VoiceFlow lines in your Hyprland settings file with these."
-                        .into(),
-                    Some(bind_snippet(caps, &chord)),
-                )
+                (CheckState::Degraded, REPLACE_LINES.into(), Some(bind_snippet(caps, &chord)))
             }
         }
         HotkeyMethod::Portal if comp == Some(&Compositor::Hyprland) => (
@@ -111,6 +135,50 @@ fn hotkey_row(caps: &Capabilities, settings: &Settings, hold: Option<HoldBinds>)
         _ => (CheckState::Ok, "Works. Tap it or hold it.".into(), None),
     };
     row("hotkey", name(method), state, why, fix)
+}
+
+const REPLACE_LINES: &str = "Hyprland doesn't always say when your key is let go, so the text can come late. Replace the VoiceFlow lines in your Hyprland settings file with these.";
+
+/// The key asked for straight from the compositor, with the user's own lines as the way round a refusal.
+fn wayland_hotkey(caps: &Capabilities, chord: &Chord, live: &Live) -> (CheckState, String, Option<Fix>) {
+    const WORKS: &str = "Works. Tap it or hold it.";
+    let lines = live.binds.filter(|b| b.press);
+    let every_release = lines.is_some_and(|b| b.release == KeyUp::Always);
+    // The doctor asks for nothing. Lines for VoiceFlow would be in the way, so it answers as if refused.
+    let route = live.reach.route.unwrap_or(if lines.is_some() { Route::Taken } else { Route::Direct });
+    match route {
+        Route::Direct => (CheckState::Ok, WORKS.into(), None),
+        Route::Taken if every_release => (
+            CheckState::Ok,
+            format!("{WORKS} You can delete the VoiceFlow lines from your Hyprland settings file. The key works without them."),
+            None,
+        ),
+        Route::Taken if lines.is_some() || live.reach.line_heard => (
+            CheckState::Degraded,
+            "Works, but the text can come late. Delete the VoiceFlow lines from your Hyprland settings file. The key works better without them."
+                .into(),
+            None,
+        ),
+        Route::Taken => (
+            CheckState::Degraded,
+            format!(
+                "Something else already uses {chord}, most likely a line in your Hyprland settings file. Delete that line, or pick another key in Settings."
+            ),
+            None,
+        ),
+        Route::NotOffered if every_release => (CheckState::Ok, WORKS.into(), None),
+        Route::NotOffered if lines.is_some() => {
+            (CheckState::Degraded, REPLACE_LINES.into(), Some(bind_snippet(caps, chord)))
+        }
+        Route::NotOffered if live.reach.line_heard => (CheckState::Ok, WORKS.into(), None),
+        Route::NotOffered => (
+            CheckState::Degraded,
+            format!(
+                "Hyprland doesn't pass {chord} to apps by itself. Pick a key like F9 in Settings, or add these lines to your Hyprland settings file."
+            ),
+            Some(bind_snippet(caps, chord)),
+        ),
+    }
 }
 
 fn missing_hotkey_fix(caps: &Capabilities) -> Option<Fix> {

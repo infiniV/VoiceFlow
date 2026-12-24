@@ -28,6 +28,8 @@ pub enum Compositor {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
 pub enum HotkeyMethod {
+    /// The compositor gives the key out itself (`vicinae_hotkey_v1`, `xx_hotkey_v1`). Hyprland 0.56 and newer.
+    WaylandHotkey,
     /// Documents from before 2.0 may name a protocol backend that never existed.
     #[serde(alias = "XxHotkey")]
     Portal,

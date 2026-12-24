@@ -147,7 +147,7 @@ Defaults: hold = `Ctrl+Super` on Windows/X11/macOS (`Fn` is offered on macOS), o
 pub enum Os { Linux, MacOs, Windows }
 pub enum Session { X11 { wm: Option<String> }, Wayland { compositor: Compositor }, MacOs, Windows }
 pub enum Compositor { Gnome, Kde, Hyprland, Sway, Niri, Cosmic, Other(String) }
-pub enum HotkeyMethod { XxHotkey, Portal, Evdev, X11, MacEventTap, WinHook, CompositorBind }
+pub enum HotkeyMethod { WaylandHotkey, Portal, Evdev, X11, MacEventTap, WinHook, CompositorBind }
 pub enum InjectMethod { VirtualKeyboard, Uinput, RemoteDesktop, XTest, WtypeBin, HyprlandShortcut, MacCgEvent, WinSendInput, FileSink /* e2e builds only */ }
 pub enum ClipboardMethod { DataControl, Portal, X11, MacPasteboard, WinClipboard, WlCopyBin }
 pub enum OverlayMethod { LayerShell, X11OverrideRedirect, MacPanel, WinTopmost, None }

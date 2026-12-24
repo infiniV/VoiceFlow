@@ -1,15 +1,20 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use vf_core::{Capabilities, ClipboardMethod, Compositor, HotkeyMethod, InjectMethod, Os, OverlayMethod, Session};
+use vf_core::{
+    Capabilities, Chord, ClipboardMethod, Compositor, HotkeyMethod, InjectMethod, Os, OverlayMethod, Session,
+};
+use vf_input::Route;
 
 /// Wayland globals the probe records (research 04 §2.1 step 2).
-pub const WAYLAND_GLOBALS: [&str; 6] = [
+pub const WAYLAND_GLOBALS: [&str; 8] = [
     "zwlr_layer_shell_v1",
     "ext_data_control_manager_v1",
     "zwlr_data_control_manager_v1",
     "zwp_virtual_keyboard_manager_v1",
     "zwp_primary_selection_device_manager_v1",
     "zwlr_foreign_toplevel_manager_v1",
+    "vicinae_hotkey_manager_v1",
+    "xx_hotkey_manager_v1",
 ];
 
 /// What the Linux probe observed, before any method is chosen.
@@ -57,6 +62,18 @@ impl Facts {
     /// evdev hears the hotkey only if it can read every keyboard.
     fn evdev(&self) -> bool {
         self.keyboards > 0 && self.keyboards_readable == self.keyboards
+    }
+
+    /// The compositor gives out global hotkeys itself. GNOME and KDE keep to their portal, where the user agrees.
+    fn wayland_hotkey(&self, session: &Session) -> bool {
+        !matches!(session, Session::Wayland { compositor: Compositor::Gnome | Compositor::Kde })
+            && (self.has("vicinae_hotkey_manager_v1") || self.has("xx_hotkey_manager_v1"))
+    }
+
+    /// What can be said about the hold key without asking for it: from Hyprland 0.57, which brought
+    /// `xx_hotkey_v1`, a chord of modifiers is only ever a tap.
+    pub fn hold_route(&self, hold: &Chord) -> Option<Route> {
+        (self.has("xx_hotkey_manager_v1") && vf_input::only_a_tap(hold)).then_some(Route::NotOffered)
     }
 
     fn session(&self) -> Session {
@@ -120,13 +137,17 @@ pub fn capabilities(f: &Facts, layer_shell_built: bool) -> Capabilities {
     let inject = paste_methods(f, wayland);
     let mut clipboard = Vec::new();
     if wayland {
+        if f.wayland_hotkey(&session) {
+            hotkey.push(HotkeyMethod::WaylandHotkey);
+        }
         if f.portal.global_shortcuts.is_some() {
             hotkey.push(HotkeyMethod::Portal);
         }
+        // Always starts, so evdev after it is only ever used when the settings name it.
+        hotkey.push(HotkeyMethod::CompositorBind);
         if f.evdev() {
             hotkey.push(HotkeyMethod::Evdev);
         }
-        hotkey.push(HotkeyMethod::CompositorBind);
 
         if f.has("ext_data_control_manager_v1") || f.has("zwlr_data_control_manager_v1") {
             clipboard.push(ClipboardMethod::DataControl);
@@ -138,10 +159,10 @@ pub fn capabilities(f: &Facts, layer_shell_built: bool) -> Capabilities {
             clipboard.push(ClipboardMethod::WlCopyBin);
         }
     } else {
+        hotkey.push(HotkeyMethod::X11);
         if f.evdev() {
             hotkey.push(HotkeyMethod::Evdev);
         }
-        hotkey.push(HotkeyMethod::X11);
         hotkey.push(HotkeyMethod::CompositorBind);
         clipboard.push(ClipboardMethod::X11);
     }
@@ -257,6 +278,39 @@ mod tests {
             f.portal.remote_desktop = Some(2);
             assert_eq!(capabilities(&f, true).inject, [], "{desktop}: a mouse can't paste");
         }
+    }
+
+    #[test]
+    fn the_hotkey_protocol_comes_first_except_where_the_portal_asks_the_user() {
+        use HotkeyMethod::{CompositorBind, Portal, WaylandHotkey};
+        for global in ["vicinae_hotkey_manager_v1", "xx_hotkey_manager_v1"] {
+            let mut f = this_machine();
+            f.wayland_globals.insert(global.into(), 1);
+            assert_eq!(capabilities(&f, true).hotkey, [WaylandHotkey, Portal, CompositorBind], "{global}");
+            for desktop in ["GNOME", "KDE"] {
+                f.desktop = Some(desktop.into());
+                assert_eq!(capabilities(&f, true).hotkey, [Portal, CompositorBind], "{desktop}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_chord_of_modifiers_is_a_tap_where_the_newer_protocol_exists() {
+        let mut f = this_machine();
+        let (chord, key) = ("Ctrl+Super".parse().unwrap(), "F9".parse().unwrap());
+        f.wayland_globals.insert("vicinae_hotkey_manager_v1".into(), 1);
+        assert_eq!(f.hold_route(&chord), None);
+        f.wayland_globals.insert("xx_hotkey_manager_v1".into(), 1);
+        assert_eq!(f.hold_route(&chord), Some(Route::NotOffered));
+        assert_eq!(f.hold_route(&key), None);
+    }
+
+    #[test]
+    fn evdev_is_never_chosen_by_itself_on_wayland() {
+        let mut f = this_machine();
+        f.keyboards_readable = f.keyboards;
+        f.portal.global_shortcuts = None;
+        assert_eq!(capabilities(&f, true).hotkey, [HotkeyMethod::CompositorBind, HotkeyMethod::Evdev]);
     }
 
     #[test]

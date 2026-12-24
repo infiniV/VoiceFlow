@@ -279,6 +279,7 @@ case("the third-party licences are missing", "deb rpm AppImage", "third-party-li
 case("the font licence is missing", "deb rpm AppImage", "Jost", sub(f"{DOC}/third-party-licenses.txt", "Jost", "Yost"))
 case("the speech runtime licence is missing", "deb rpm AppImage", "ggml authors", sub(f"{DOC}/third-party-licenses.txt", "ggml authors", "x"))
 case("the word list licence is missing", "deb rpm AppImage", "SCOWL", sub(f"{DOC}/third-party-licenses.txt", "SCOWL", "x"))
+case("a hotkey protocol's notice is missing", "deb rpm AppImage", "vicinae-hotkey-v1", sub(f"{DOC}/third-party-licenses.txt", "vicinae-hotkey-v1", "x"))
 case("the bundled browser's licence is missing", "AppImage", "libwebkit2gtk", remove("usr/share/doc/libwebkit2gtk-4.1-0/copyright"))
 case("a file outside the allowed paths", "deb rpm", "/opt/voiceflow/x", add("opt/voiceflow/x"))
 case("a file outside the allowed paths", "AppImage", "/home/x", add("home/x"))

@@ -1,11 +1,13 @@
 use crate::HotkeyEvent;
 use crate::keys::{DIGITS, F_KEYS, LETTERS};
 use crate::matcher::Matcher;
+use crate::physical::Keys;
 use anyhow::Context;
 use handy_keys::{Key, Modifiers};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
+use vf_core::Chord;
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
 use x11rb::protocol::xinput::{self, ConnectionExt as _};
@@ -72,13 +74,68 @@ fn classify(keysym: u32) -> Option<Sym> {
     Some(Sym::Key(key))
 }
 
+/// The first keysym of every keycode.
+#[derive(Clone)]
+struct Layout {
+    min: u8,
+    per: usize,
+    keysyms: Arc<[u32]>,
+}
+
+impl Layout {
+    fn sym(&self, code: u32) -> Option<Sym> {
+        let i = usize::try_from(code).ok()?.checked_sub(usize::from(self.min))? * self.per;
+        classify(*self.keysyms.get(i)?)
+    }
+}
+
+/// What the X server itself has down (XQueryKeymap), however many events got lost.
+pub struct Keymap {
+    conn: Arc<RustConnection>,
+    layout: Layout,
+}
+
+/// The modifiers and keys whose bits are set in a 256-bit key map.
+fn down_in(bits: &[u8; 32], layout: &Layout) -> (Modifiers, Vec<Key>) {
+    let (mut mods, mut keys) = (Modifiers::empty(), Vec::new());
+    for code in (0..256u32).filter(|c| bits[(c / 8) as usize] & (1 << (c % 8)) != 0) {
+        match layout.sym(code) {
+            Some(Sym::Mod(m)) => mods |= m,
+            Some(Sym::Key(k)) => keys.push(k),
+            None => {}
+        }
+    }
+    (mods, keys)
+}
+
+impl Keymap {
+    fn now(&self) -> Option<(Modifiers, Vec<Key>)> {
+        Some(down_in(&self.conn.query_keymap().ok()?.reply().ok()?.keys, &self.layout))
+    }
+}
+
+impl Keys for Keymap {
+    fn down(&mut self, key: vf_core::Key) -> Option<bool> {
+        let want = crate::keys::to_hotkey(&Chord(vec![key]))?;
+        let (mods, keys) = self.now()?;
+        Some(match want.key {
+            Some(k) => keys.contains(&k),
+            None => mods.intersects(want.modifiers),
+        })
+    }
+
+    fn modifiers(&mut self) -> Option<Modifiers> {
+        Some(self.now()?.0)
+    }
+}
+
 /// Listens to XInput2 raw key events on the root window: passive, no grab, modifier-only chords
 /// work. Under XWayland it only sees keys while an X11 window has focus.
 pub fn spawn(
     matcher: Arc<Mutex<Matcher>>,
     events: mpsc::UnboundedSender<HotkeyEvent>,
     stop: Arc<AtomicBool>,
-) -> anyhow::Result<Waker> {
+) -> anyhow::Result<(Waker, Keymap)> {
     let (conn, screen) = x11rb::connect(None).context("connect to the X server")?;
     let conn = Arc::new(conn);
     conn.xinput_xi_query_version(2, 2)?.reply().context("XInput2 2.2 missing")?;
@@ -86,11 +143,7 @@ pub fn spawn(
     let root = setup.roots[screen].root;
     let (min, max) = (setup.min_keycode, setup.max_keycode);
     let map = conn.get_keyboard_mapping(min, max - min + 1)?.reply()?;
-    let per = usize::from(map.keysyms_per_keycode).max(1);
-    let keysym_of = move |code: u32| -> Option<u32> {
-        let i = usize::try_from(code).ok()?.checked_sub(usize::from(min))? * per;
-        map.keysyms.get(i).copied()
-    };
+    let layout = Layout { min, per: usize::from(map.keysyms_per_keycode).max(1), keysyms: map.keysyms.into() };
     conn.xinput_xi_select_events(
         root,
         &[xinput::EventMask {
@@ -104,9 +157,9 @@ pub fn spawn(
     conn.create_window(0, window, root, 0, 0, 1, 1, 0, WindowClass::INPUT_ONLY, 0, &CreateWindowAux::new())?;
     conn.flush()?;
 
+    let keymap = Keymap { conn: conn.clone(), layout: layout.clone() };
     let thread_conn = conn.clone();
     std::thread::Builder::new().name("vf-input-x11".into()).spawn(move || {
-        let mut mods = Modifiers::empty();
         while !stop.load(Ordering::SeqCst) {
             let (code, down) = match thread_conn.wait_for_event() {
                 Ok(Event::XinputRawKeyPress(e)) => (e.detail, true),
@@ -117,18 +170,18 @@ pub fn spawn(
                     return;
                 }
             };
-            let key = match keysym_of(code).and_then(classify) {
-                Some(Sym::Mod(m)) => {
-                    mods.set(m, down);
+            let Some(sym) = layout.sym(code) else { continue };
+            let Ok(mut m) = matcher.lock() else { return };
+            let key = match sym {
+                Sym::Mod(x) => {
+                    m.mods.set(x, down);
                     None
                 }
-                Some(Sym::Key(k)) => Some(k),
-                None => continue,
+                Sym::Key(k) => Some(k),
             };
-            let out = match matcher.lock() {
-                Ok(mut m) => m.feed(mods, key, down),
-                Err(_) => return,
-            };
+            let mods = m.mods;
+            let out = m.feed(mods, key, down);
+            drop(m);
             for ev in out {
                 if events.send(ev).is_err() {
                     return;
@@ -136,5 +189,23 @@ pub fn spawn(
             }
         }
     })?;
-    Ok(Waker { conn, window })
+    Ok((Waker { conn, window }, keymap))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_key_map_names_modifiers_by_side_and_keys_by_their_first_symbol() {
+        // Keycodes 8 to 11: Control_L, Super_L, F9, a; two symbols each.
+        let layout = Layout { min: 8, per: 2, keysyms: [0xffe3, 0, 0xffeb, 0, 0xffc6, 0, 0x61, 0x41].into() };
+        let mut bits = [0u8; 32];
+        assert_eq!(down_in(&bits, &layout), (Modifiers::empty(), vec![]));
+        bits[1] = 0b1111;
+        let mods = Modifiers::CTRL_LEFT | Modifiers::CMD_LEFT;
+        assert_eq!(down_in(&bits, &layout), (mods, vec![Key::F9, Key::A]));
+        bits = [0xff; 32];
+        assert_eq!(down_in(&bits, &layout).0, mods, "codes outside the layout are nothing");
+    }
 }

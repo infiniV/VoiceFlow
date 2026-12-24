@@ -249,3 +249,15 @@ Notes on U9:
 - A desktop with nothing plugged into its built-in input would record silence when a headset is skipped. The user can pick another microphone.
 - Meetings still open their own microphone.
 - `scripts/setup-shots.mjs` was not run after the merge.
+
+| Unit | Commit | Verdict | Evidence |
+|---|---|---|---|
+| U12 hotkeys without setup | merge: v2n-u12-hotkeys | VERIFIED headless with a fake compositor and a fake key state; real Hyprland, KDE, GNOME, X11, Windows and macOS NOT VERIFIED (`LAPTOP-CHECKS.md`) | On Hyprland 0.56 the app asks the compositor for the key and needs no config lines. Every key order, a refusal, a restart and a double report pass against the fake. A lost release ends the hold after the keys were up for 200 ms on X11, Windows and macOS. 7 tests fail with the new code disabled. `scripts/check.sh` exit 0, `scripts/agent-e2e.sh` 114 PASS, `test_release.py` all passed. The merge has the same tree. |
+
+Notes on U12:
+- Hyprland 0.57 reports a chord of modifiers such as Ctrl+Super only as a tap, so there it still needs the config lines, and the app says so. A key such as F9 needs none.
+- Existing config lines keep working. Hyprland then refuses the chord to the app, and the app says the lines can go. After deleting them and `hyprctl reload` the key switches over without a restart.
+- GNOME and KDE can't be asked for Ctrl+Super. The app says so; F9 and the like go through the portal.
+- The VoiceFlow that starts first gets the key. A dev build started first takes it from the release build, unless that one uses config lines.
+- On 0.56 a hand-written release line `SUPER + Super_L` is shown as reliable, and it is not.
+- In setup, a chord GNOME or KDE can't be asked for shows "Tap Ctrl+Super" above the explanation. Goes with U18, which touches setup.

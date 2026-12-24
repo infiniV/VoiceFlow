@@ -4,7 +4,7 @@ import type { CapabilityReport_Serialize } from "@/lib/bindings";
 import { callsOf, renderRoute } from "@/test/render";
 import { desktopFixture } from "@/mock/fixtures";
 
-/** What the app really says on six desktops: the golden files of `report` in vf-platform. */
+/** What the app really says on each desktop: the golden files of `report` in vf-platform. */
 const golden = import.meta.glob<CapabilityReport_Serialize>("../../../../crates/vf-platform/tests/golden/*.json", { eager: true, import: "default" });
 const reports = Object.entries(golden).map(([path, report]) => ({ desktop: path.replace(/^.*\/|\.json$/g, ""), report }));
 
@@ -18,7 +18,7 @@ function clipboard() {
 }
 
 describe("This computer", () => {
-  it("has a report from every desktop", () => expect(reports.map((r) => r.desktop)).toEqual(["gnome", "gnome-asks", "hyprland", "kde", "sway", "x11"]));
+  it("has a report from every desktop", () => expect(reports.map((r) => r.desktop).sort()).toEqual(["gnome", "gnome-asks", "hyprland", "hyprland-0.56", "hyprland-0.56-refused", "hyprland-0.57", "kde", "sway", "x11"]));
 
   it.each(reports)("speaks plainly on $desktop", async ({ report }) => {
     const { container } = renderRoute("/settings/computer", { override: { getCapabilities: () => report } });

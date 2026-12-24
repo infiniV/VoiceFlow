@@ -8,12 +8,6 @@ use crate::pipeline::Injector;
 
 pub(crate) struct Wtype;
 
-impl Wtype {
-    pub fn available() -> bool {
-        std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join("wtype").is_file()))
-    }
-}
-
 pub(crate) fn wtype_args(chord: PasteChord) -> Vec<&'static str> {
     let (mods, key) = chord_keys(chord);
     let name = |k: &Key| match k {
