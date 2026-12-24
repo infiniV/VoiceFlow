@@ -15,12 +15,23 @@ async-trait.workspace = true
 log.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["process", "io-util", "rt", "time", "fs"] }
+tokio = { workspace = true, features = ["process", "io-util", "rt", "time", "fs", "macros"] }
 transcribe-cpp = { version = "0.6.0", default-features = false }
 postcard = { version = "1", features = ["use-std"] }
 hound = "3.5.1"
 reqwest = { version = "0.13.5", features = ["stream"] }
 sha2 = "0.10"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["process", "io-util", "rt", "rt-multi-thread", "time", "fs", "macros", "net"] }
+
+[[example]]
+name = "gen-catalog"
+path = "scripts/gen-catalog.rs"
+
+[[test]]
+name = "supervisor"
+harness = false
 
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
 transcribe-cpp = { version = "0.6.0", default-features = false, features = ["metal"] }
