@@ -52,6 +52,7 @@ end_setup() { # stops the second instance and keeps its evidence
 
 finish() {
   [ -n "${LLM_PID:-}" ] && kill "$LLM_PID" 2>/dev/null
+  [ -n "${TERM_PID:-}" ] && kill "$TERM_PID" 2>/dev/null
   end_setup
   if [ -n "$VF_AGENT_DATA" ]; then
     cp -f "$VF_AGENT_DATA"/e2e/{app.log,events.jsonl,delivered.txt,instance.json} "$RES/" 2>/dev/null
@@ -333,6 +334,33 @@ if [ -n "$first" ] && [ -n "$rest" ] && [ "$first$rest" = "$LONG" ] && [ ! -e "$
   pred PASS delivery.long_text_stops_when_the_window_changes "${#first} characters pasted, ${#rest} on the clipboard"
 else pred FAIL delivery.long_text_stops_when_the_window_changes "${#first} characters pasted, ${#rest} on the clipboard, ${#LONG} in all"; fi
 pill_says pill.names_the_key_for_the_rest "$pm" "Rest:CtrlShiftV"
+# File names: a terminal whose shell is in a project gets the name as the project spells it. No clip here says a file
+# name, so `hear` stands in for the speech model's words; the terminal, its process and git are real.
+PROJECT=$VF_AGENT_DATA/orrery
+mkdir -p "$PROJECT/web/src" "$PROJECT/dist"
+touch "$PROJECT"/web/src/{settingsFields.ts,main.tsx} "$PROJECT/dist/settingsFields.js"
+echo dist/ >"$PROJECT/.gitignore"
+GIT_CONFIG_GLOBAL=/dev/null git -C "$PROJECT" init -q
+python3 -I -c "
+import os, pty, sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.chdir(sys.argv[1]); os.execvp('sleep', ['sleep', '600'])
+os.waitpid(pid, 0)" "$PROJECT/web/src" >/dev/null 2>&1 &
+TERM_PID=$!
+SAID="Look at settings fields dot ts, then open the main page."
+file_names() { # file_names <name> <switch> <app> <want>
+  call set_settings "$(call get_settings | jq_py "s=d['ok']; s['text']['file_names']=$2; print(json.dumps({'settings': s}))")" >/dev/null
+  desktop "{\"focus\":{\"id\":\"main\",\"app\":\"$3\",\"pid\":$TERM_PID}}" '' >/dev/null
+  call hear "{\"text\":\"$SAID\"}" >/dev/null
+  local n r got; n=$(sink_size); r=$(take "$CLIP" stop); got=$(tail -c +$((n + 1)) "$SINK")
+  [ "$got" = "$4" ] && [ "$(field "$r" pasted)" = "$4" ] && pred PASS "$1" "\"$got\"" || pred FAIL "$1" "want \"$4\", got \"$got\", history \"$(field "$r" pasted)\""
+}
+file_names names.written_as_the_project_spells_them True foot "Look at settingsFields.ts, then open the main page."
+file_names names.switch_off False foot "$SAID"
+file_names names.not_outside_a_terminal True firefox "$SAID"
+kill "$TERM_PID"; TERM_PID=
+call set_settings "$(call get_settings | jq_py "s=d['ok']; s['text']['file_names']=False; print(json.dumps({'settings': s}))")" >/dev/null
 desktop '{"focus":{"id":"main","app":null}}' '' >/dev/null
 
 NOISE=$VF_AGENT_DATA/noise.wav
@@ -455,7 +483,7 @@ pill_says pill.recovered "$m" "Kept:Restart"
 running=$(call history_list '{"query":{"search":null,"offset":0,"limit":0}}' | jq_py 'print(sum(x.get("outcome") is None for x in d["ok"]["items"]))')
 [ "$running" = 0 ] && pred PASS takes.every_row_has_an_outcome || pred FAIL takes.every_row_has_an_outcome "$running rows without one"
 
-leaks=$(grep -rniE "fellow|ameri[ck]ans" "$VF_AGENT_DATA/logs" "$VF_AGENT_DATA/e2e/app.log" | cut -c1-200 | head -3)
+leaks=$(grep -rniE "fellow|ameri[ck]ans|settings ?fields|orrery" "$VF_AGENT_DATA/logs" "$VF_AGENT_DATA/e2e/app.log" | cut -c1-200 | head -3)
 [ -s "$VF_AGENT_DATA/logs/voiceflow.log" ] && [ -z "$leaks" ] && pred PASS logs.no_dictated_text || pred FAIL logs.no_dictated_text "${leaks:-no log file}"
 
 m=$("$A" mark)

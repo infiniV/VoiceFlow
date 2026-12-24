@@ -103,6 +103,16 @@ describe("Words", () => {
     expect(words().getByText("No word matches “zeppelin”.")).toBeInTheDocument();
   });
 
+  it("has one switch for file names from the project, off until it is pressed", async () => {
+    const { calls } = renderRoute("/words", { empty: true });
+    const names = await screen.findByRole("switch", { name: "File names from your project" });
+    expect(names).not.toBeChecked();
+    expect(screen.getAllByRole("switch")).toHaveLength(1);
+    fireEvent.click(names);
+    await waitFor(() => expect(names).toBeChecked());
+    expect(callsOf(calls, "setSettings").at(-1)?.args).toMatchObject({ settings: { text: { file_names: true, fillers: true } } });
+  });
+
   it("says what the page is for when it is empty", async () => {
     renderRoute("/words", { empty: true });
     expect(await screen.findByText("No words yet.")).toBeInTheDocument();

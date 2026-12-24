@@ -84,8 +84,11 @@ pub struct Desk {
 impl Desk {
     #[cfg(feature = "file-sink")]
     pub(crate) fn sink(path: PathBuf, keys_down: Option<ModifierProbe>) -> Desk {
-        let state =
-            State { focus: Some(Window { id: MAIN.into(), app: None }), names_readers: true, ..Default::default() };
+        let state = State {
+            focus: Some(Window { id: MAIN.into(), app: None, pid: None }),
+            names_readers: true,
+            ..Default::default()
+        };
         Desk { state: Mutex::new(state), sink: Some(path), keys_down }
     }
 
@@ -268,7 +271,7 @@ impl Injector for Desk {
 
 /// For the `e2e` control command: puts a window with `id` in front.
 pub fn window(id: &str, app: Option<&str>) -> Window {
-    Window { id: id.into(), app: app.map(|a| AppId(a.into())) }
+    Window { id: id.into(), app: app.map(|a| AppId(a.into())), pid: None }
 }
 
 #[cfg(all(test, feature = "file-sink"))]

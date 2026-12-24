@@ -10,3 +10,5 @@ pub mod replace;
 pub mod rules;
 pub mod vocab;
 mod words;
+
+pub use everyday::everyday;

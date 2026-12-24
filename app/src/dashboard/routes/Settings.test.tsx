@@ -50,7 +50,7 @@ const OLD: Settings_Deserialize = {
   hotkeys: { hold: ["Alt", { Named: "Space" }], toggle: ["Ctrl", "Shift", { F: 9 }], fix_last: ["Super", { Char: "f" }], paste_last: ["Super", { Char: "v" }], language_hold: ["Ctrl", "Alt"], method: { Force: "Portal" } },
   audio: { input: "alsa:usb-yeti", cues: false },
   stt: { model: "parakeet-v3-q8", language: { Code: "de" }, compute: "Gpu", alt_language: { Code: "fr" }, unload_after: "Hour1" },
-  text: { fillers: false, spoken_punctuation: true, scratch_that: true, cleanup: { enabled: true, provider: "openai", model: "llama", style: "Code", instruction: "Rewrite as an email" } },
+  text: { fillers: false, spoken_punctuation: true, scratch_that: true, file_names: true, cleanup: { enabled: true, provider: "openai", model: "llama", style: "Code", instruction: "Rewrite as an email" } },
   output: { mode: "ClipboardOnly", chord: "CtrlShiftV", restore_clipboard: false, prepend_space: true, append_space: true, per_app: [{ app: "foot", chord: "ShiftInsert", cleanup: false, style: "Casual" }] },
   ui: { theme: "Dark", overlay: false, overlay_position: "Top", reduced_motion: true },
   history: { retention: "Days30", keep_audio: false },

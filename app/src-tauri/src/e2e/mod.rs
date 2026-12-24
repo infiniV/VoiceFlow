@@ -135,6 +135,10 @@ pub async fn dispatch(app: AppHandle, command: &str, args: &Value) -> Result<Val
             faults::deafen(arg(args, "decodes")?);
             Ok(Value::Null)
         }
+        "hear" => {
+            faults::hear(arg(args, "text")?);
+            Ok(Value::Null)
+        }
         "stt_worker_pids" => {
             let core = crate::core::get(&app);
             Ok(json!({ "dictation": core.stt.worker_pid().await, "meetings": core.meet_stt.worker_pid().await }))

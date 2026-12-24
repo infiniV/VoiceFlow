@@ -24,6 +24,7 @@ tauri-build = { version = "2.8.1", features = [] }
 [dependencies]
 transcribe-cpp = { version = "0.6.0", default-features = false, optional = true }
 vf-core.workspace = true
+vf-context = { path = "../../crates/vf-context" }
 vf-audio = { path = "../../crates/vf-audio" }
 vf-input = { path = "../../crates/vf-input" }
 vf-llm = { path = "../../crates/vf-llm" }

@@ -10,7 +10,7 @@ fn list() -> &'static [&'static str] {
 
 /// Whether `word` is an everyday word, a number, or several of those joined by hyphens. "five-minute" and "company's"
 /// are; "GitHub", "created_at" and "main.rs" are not.
-fn everyday(word: &str) -> bool {
+pub fn everyday(word: &str) -> bool {
     let known = |w: &str| list().binary_search(&w).is_ok();
     let word = word.replace('\u{2019}', "'").to_lowercase();
     word.trim_matches(|c: char| !c.is_alphanumeric())
