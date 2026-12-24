@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { HashRouter, Link, NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router";
 import { commands, events } from "@/lib/bindings";
-import type { ModelRow_Serialize } from "@/lib/bindings";
+import type { MeetingEvent, ModelRow_Serialize } from "@/lib/bindings";
 import { Logo, ToastProvider, useToast } from "@/dashboard/components/ui";
 import { SettingsProvider, useSettings } from "@/dashboard/settings";
 import { useEvent, useLoad } from "@/dashboard/hooks";
@@ -41,10 +41,16 @@ function Shell() {
   const models = useLoad(() => commands.listModels());
   const modelChecked = useRef(false);
   const toast = useToast();
+  const told = useRef<MeetingEvent | null>(null);
   // The recorder page says this itself. It stays up for hours, because the window can be hidden during a call.
   useEvent(events.meetingEvent, (e) => {
     const over = stopped(e);
-    if (over && location.pathname !== "/meetings/record") {
+    if (!over) return;
+    // It comes twice, at once and when the recording is saved. The second is news only if nothing could be kept.
+    const before = told.current;
+    told.current = e;
+    if (before?.id === e.id && (stopped(before)?.kept === over.kept || e.elapsed_ms >= 1000)) return;
+    if (location.pathname !== "/meetings/record") {
       toast.push(`${over.says} ${over.kept}`, { tone: "error", ms: 12 * 3_600_000, action: { label: "Open it", run: () => navigate(`/meetings/${e.id}`) } });
     }
   });

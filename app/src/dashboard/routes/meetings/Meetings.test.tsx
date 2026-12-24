@@ -117,6 +117,11 @@ describe("meeting recorder", () => {
     await screen.findByText("PipeWire");
     await tick({ state: "OutOfSpace", elapsed_ms: 750_000 });
     expect(await screen.findByRole("alert")).toHaveTextContent("The disk is full. The recording stopped. The first 12:30 is kept.");
+    // The same news comes again when the row is saved, a moment longer or shorter.
+    await tick({ state: "OutOfSpace", elapsed_ms: 749_900 });
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    await tick({ state: "OutOfSpace", elapsed_ms: 0 });
+    expect(screen.getAllByRole("alert").at(-1)).toHaveTextContent("Nothing was recorded.");
   });
 });
 
