@@ -82,6 +82,7 @@ pub struct Desk {
 }
 
 impl Desk {
+    #[cfg(feature = "file-sink")]
     pub(crate) fn sink(path: PathBuf, keys_down: Option<ModifierProbe>) -> Desk {
         let state =
             State { focus: Some(Window { id: MAIN.into(), app: None }), names_readers: true, ..Default::default() };
