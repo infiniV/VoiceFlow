@@ -24,7 +24,7 @@ pub fn recover(dir: &Path, rows: &[Recording]) -> Vec<Recovered> {
                     Some(Recovered { id: r.id, duration_ms, channels: info.channels.min(u8::MAX as u16) as u8 })
                 }
                 Err(e) => {
-                    log::warn!("recording {} not recoverable from {}: {e:#}", r.id.0, path.display());
+                    log::warn!("recording {} not recoverable: {}", r.id.0, e.root_cause());
                     None
                 }
             }

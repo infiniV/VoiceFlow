@@ -102,6 +102,8 @@ export function Try({ settings, save, heard, modelReady, onPassed, onDone, onBac
   // The desktop cannot say when the key is let go, and nothing can be done about it.
   const tapOnly = !settings.hotkeys.hold || (key?.state === "Degraded" && !key.fix);
   const setUpKey = !take.key && !!key?.fix;
+  // Some desktops can only be asked for a key that types something or an F key, not for Ctrl and Super alone.
+  const cannotAsk = !take.key && key?.method === "Portal" && key.state === "Degraded" && !key.fix && !!talk?.every((k) => typeof k === "string");
   const login = (
     <label className="inline-flex items-center gap-3">
       <Switch label="Start when I log in" checked={settings.general.launch_at_login} onChange={(launch_at_login) => void save({ general: { launch_at_login } })} />
@@ -138,13 +140,20 @@ export function Try({ settings, save, heard, modelReady, onPassed, onDone, onBac
       <h1 className="hero">
         {passed ? (
           "That's all there is to it."
+        ) : cannotAsk ? (
+          "First, pick another key."
         ) : (
           <>
             {tapOnly ? "Tap" : "Hold"} <Keys chord={talk} /> and say a sentence.
           </>
         )}
       </h1>
-      {!passed && setUpKey ? (
+      {!passed && cannotAsk ? (
+        <div className="note bad">
+          <p>{key.why}</p>
+          <p className="small soft">F9 works here. You can hold it or tap it.</p>
+        </div>
+      ) : !passed && setUpKey ? (
         <NeedsChange row={key} report={report.data} />
       ) : (
         <div className="grid gap-3">
@@ -192,6 +201,11 @@ export function Try({ settings, save, heard, modelReady, onPassed, onDone, onBac
           </>
         ) : (
           <>
+            {cannotAsk && (
+              <Button variant="main" big data-start onClick={() => setTalk([{ F: 9 }])}>
+                Use F9
+              </Button>
+            )}
             <ChordInput required ask="Use another key" label="Talk" value={talk} onChange={setTalk} />
             <Action aria-describedby="skipping" onClick={() => setSkipped(true)}>
               Skip

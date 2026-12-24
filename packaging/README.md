@@ -26,6 +26,10 @@ folder, ids and keys, and `verify-linux.sh` refuses to ship it.
 A build outside Debian 12 is good for checking, never for shipping: it needs a newer glibc than users have. It also needs
 `VULKAN_SDK`, the SDK that `scripts/release/linux-deps.sh` unpacks, and `MAX_GLIBC` for `verify-linux.sh`.
 
+Release builds are stripped. To read a crash inside a library later, build with `CARGO_PROFILE_RELEASE_STRIP=false`, keep that
+`voiceflow` binary of every release, and strip the copy that ships. Our own crash file names the place in the source without it.
+No minidumps: they hold memory, so also speech.
+
 ## Setup before the first release
 
 Pull request builds need none of this. Nothing is released until all of it exists and someone starts the workflow.

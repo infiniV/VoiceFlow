@@ -120,17 +120,32 @@ pub(crate) struct Remote {
     state: Arc<Mutex<State>>,
     /// One question at a time.
     asking: Mutex<()>,
+    /// How often the permission was given back. Held while an answer is kept, so that one is kept before that or never.
+    forgotten: Mutex<u32>,
     ask_cap: Duration,
     linger: Duration,
 }
 
 impl Remote {
     pub fn new(bus: Bus, memory: Arc<dyn PasteMemory>, look: Look) -> Remote {
-        Remote { bus, memory, look, state: Arc::default(), asking: Mutex::new(()), ask_cap: ASK_CAP, linger: LINGER }
+        Remote {
+            bus,
+            memory,
+            look,
+            state: Arc::default(),
+            asking: Mutex::new(()),
+            forgotten: Mutex::new(0),
+            ask_cap: ASK_CAP,
+            linger: LINGER,
+        }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn forgotten(&self) -> MutexGuard<'_, u32> {
+        self.forgotten.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// The session, if the user or the desktop has not ended it.
@@ -142,27 +157,36 @@ impl Remote {
         state.live.clone()
     }
 
-    /// Starts a session. `Ok(false)`: the user said no, or nothing.
-    fn open(&self, token: Option<String>, cap: Duration) -> Result<bool> {
+    /// Starts a session. `Ok(false)`: the user said no, or nothing, or the permission was given back meanwhile: `before`
+    /// is [`Remote::forgotten`] from before the token was read.
+    fn open(&self, before: u32, token: Option<String>, cap: Duration) -> Result<bool> {
         let had_token = token.is_some();
         let spent = Arc::new(AtomicBool::new(false));
         let opened = bus::wait(cap, open(self.bus.clone(), token, spent.clone()));
         let spent = spent.load(Ordering::Acquire);
         match opened {
             Ok(Some((live, token))) => {
+                let forgotten = self.forgotten();
+                if *forgotten != before {
+                    return Ok(false);
+                }
                 {
                     let mut state = self.state();
                     state.live = Some(Arc::new(live));
                     state.last_used = Some(Instant::now());
                 }
                 self.memory.keep(token.as_deref());
+                drop(forgotten);
                 self.close_when_idle();
                 Ok(true)
             }
             // A token works once, whatever came of it.
             no => {
                 if had_token && spent {
-                    self.memory.keep(None);
+                    let forgotten = self.forgotten();
+                    if *forgotten == before {
+                        self.memory.keep(None);
+                    }
                 }
                 match no {
                     Err(e) if !spent => Err(e),
@@ -252,7 +276,14 @@ impl Injector for Remote {
         if self.live().is_some() {
             return Ok(true);
         }
-        self.open(self.memory.token(), self.ask_cap)
+        let before = *self.forgotten();
+        self.open(before, self.memory.token(), self.ask_cap)
+    }
+
+    fn forget(&self) {
+        let mut forgotten = self.forgotten();
+        *forgotten += 1;
+        self.state().live = None;
     }
 
     fn get_ready(&self) -> Result<()> {
@@ -260,12 +291,14 @@ impl Injector for Remote {
             self.state().last_used = Some(Instant::now());
             return Ok(());
         }
+        let before = *self.forgotten();
         let Some(token) = self.memory.token() else { bail!(Said(NOT_ALLOWED)) };
-        ensure!(self.open(Some(token), RESTORE_CAP)?, Said(NOT_ALLOWED));
+        ensure!(self.open(before, Some(token), RESTORE_CAP)?, Said(NOT_ALLOWED));
         Ok(())
     }
 
     fn paste(&self, chord: PasteChord) -> Result<()> {
+        let before = *self.forgotten();
         self.get_ready()?;
         let found = (self.look)()?;
         let (mods, key) = chord_keys(chord);
@@ -275,6 +308,10 @@ impl Injector for Remote {
         let pressing = live.clone();
         bus::wait(KEY_CAP * 8, async move { pressing.tap(&keys).await })?;
         {
+            let forgotten = self.forgotten();
+            if *forgotten != before {
+                return Ok(());
+            }
             let mut state = self.state();
             state.live = Some(live);
             state.last_used = Some(Instant::now());
@@ -303,6 +340,8 @@ mod tests {
     #[derive(Clone, Copy, PartialEq)]
     enum User {
         Allows,
+        /// Allows, after a while.
+        AllowsLate,
         /// Allows, but unticks the keyboard.
         AllowsNoKeyboard,
         Denies,
@@ -414,6 +453,10 @@ mod tests {
             #[zbus(connection)] conn: &Connection,
             #[zbus(header)] header: Header<'_>,
         ) -> OwnedObjectPath {
+            let late = self.0.lock().unwrap().user == User::AllowsLate;
+            if late {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
             let (code, results) = {
                 let mut seen = self.0.lock().unwrap();
                 let good = seen.token.take().map(|t| format!("token-{t}"));
@@ -427,9 +470,9 @@ mod tests {
                 match user {
                     User::Waits => return handle("request", header.sender().unwrap(), &options, "handle_token"),
                     User::Denies => (1, Options::new()),
-                    User::Allows | User::AllowsNoKeyboard => {
+                    User::Allows | User::AllowsLate | User::AllowsNoKeyboard => {
                         seen.open = Some(session.to_string());
-                        let devices: u32 = if user == User::Allows { 1 } else { 0 };
+                        let devices: u32 = if user == User::AllowsNoKeyboard { 0 } else { 1 };
                         let mut results = Options::from([("devices".into(), owned(devices))]);
                         if seen.keeps {
                             let next = seen.offered.len() as u32;
@@ -587,6 +630,41 @@ mod tests {
         assert!(!app.allowed());
         not_allowed(app.get_ready());
         assert_eq!(w.seen().questions, 1, "and no second question");
+    }
+
+    #[test]
+    fn a_permission_given_back_is_gone_at_once() {
+        let w = World::new(User::Allows);
+        let app = w.app();
+        assert!(app.ask().unwrap() && app.live().is_some());
+        app.forget();
+        w.kept.keep(None);
+        assert!(!app.allowed(), "the open session went too");
+        not_allowed(app.paste(PasteChord::CtrlV));
+        assert!(w.seen().keys.is_empty());
+        assert!(app.ask().unwrap() && app.allowed(), "the user can agree again");
+    }
+
+    #[test]
+    fn an_answer_that_comes_after_the_permission_was_given_back_is_not_kept() {
+        for token in [None, Some("token-from-yesterday")] {
+            let w = World::new(User::AllowsLate);
+            w.kept.keep(token);
+            let app = w.app();
+            std::thread::scope(|s| {
+                let asked = s.spawn(|| app.ask().unwrap());
+                let start = Instant::now();
+                while w.seen().offered.is_empty() && start.elapsed() < Duration::from_secs(2) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                app.forget();
+                w.kept.keep(None);
+                assert!(!asked.join().unwrap());
+            });
+            assert_eq!(w.seen().questions, 1);
+            assert_eq!(w.kept.token(), None);
+            assert!(!app.allowed());
+        }
     }
 
     #[test]

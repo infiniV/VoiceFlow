@@ -4,7 +4,8 @@
 # press), lose takes in every way (noise, cancel, missed speech, a kill) and find them in history, record a file-backed meeting (mic = silence,
 # loopback = JFK) and transcribe it, delete its folder and fill its disk while it records, and kill the app twice in the
 # middle of a transcript. Then dictate beside a long transcript, and with the speech worker killed, stopped and
-# unloaded. Before all that, scripts/e2e-data.sh starts the app on damaged data folders.
+# unloaded. Before all that, scripts/e2e-data.sh starts the app on damaged data folders and scripts/e2e-privacy.sh
+# checks staying offline, the problem report and "Erase everything".
 # Then a second instance where setup is not done and the speech model comes late, and one for each way GNOME and KDE
 # can paste, or not.
 #
@@ -82,6 +83,12 @@ while read -r verdict name detail; do
   case $verdict in PASS | FAIL) pred "$verdict" "$name" "${detail#:: }" ;; esac
 done < <("$ROOT/scripts/e2e-data.sh" "$RES/data" 2>"$RES/data.err")
 [ "$(grep -c ' data\.' "$SUMMARY")" -ge 25 ] || pred FAIL data.ran "$(tail -3 "$RES/data.err")"
+
+# What leaves the machine, the problem report and "Erase everything", on folders of their own.
+while read -r verdict name detail; do
+  case $verdict in PASS | FAIL) pred "$verdict" "$name" "${detail#:: }" ;; esac
+done < <("$ROOT/scripts/e2e-privacy.sh" "$RES/privacy" 2>"$RES/privacy.err")
+[ "$(grep -c ' privacy\.' "$SUMMARY")" -ge 35 ] || pred FAIL privacy.ran "$(tail -3 "$RES/privacy.err")"
 
 # The app finds this git first. It is the real one, and hangs while the file `slow` is there.
 mkdir -p "$RES/bin"

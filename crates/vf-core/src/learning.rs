@@ -165,6 +165,21 @@ pub struct DictationRecord {
     /// Where the speaker paused, for paragraphs. Empty for rows from before schema 4.
     #[serde(default)]
     pub pauses: Vec<Pause>,
+    #[serde(default)]
+    pub sent_to: SentTo,
+}
+
+/// Where the text of a take went, besides the app the user spoke to. It is stored before the request goes out, so it is
+/// true also when no answer came or VoiceFlow closed meanwhile. The audio never goes anywhere.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, specta::Type)]
+pub enum SentTo {
+    /// Nobody wrote it down: a row from before schema 6.
+    #[default]
+    Unknown,
+    /// It stayed on this computer.
+    Nobody,
+    /// The service's name, as in Settings.
+    Service(String),
 }
 
 /// A pause in a take.

@@ -239,7 +239,13 @@ impl Worker {
                     match result {
                         Ok(output) => self.emit(job.id, job.kind, JobState::Done, Some(output)).await,
                         Err(e) => {
-                            log::warn!("meeting job {:?} for {} failed: {e:#}", job.kind, job.id.0);
+                            match job.kind {
+                                JobKind::Transcribe => {
+                                    log::warn!("the transcript of recording {} failed: {}", job.id.0, e.root_cause())
+                                }
+                                // A service's answer may quote the meeting. The user sees it with the recording.
+                                JobKind::Summarize => log::warn!("the summary of recording {} failed", job.id.0),
+                            }
                             self.emit(job.id, job.kind, JobState::Failed { error: format!("{e:#}") }, None).await
                         }
                     }
@@ -375,8 +381,8 @@ async fn summarize(
         let _ = progress.try_send((steps - 1) as f32 / steps as f32);
         match complete(llm, TITLE_SYSTEM, &text, 32, 30_000).await {
             Ok(t) => clean_title(&t),
-            Err(e) => {
-                log::warn!("meeting title generation failed: {e:#}");
+            Err(_) => {
+                log::warn!("the service sent no title for a meeting");
                 None
             }
         }

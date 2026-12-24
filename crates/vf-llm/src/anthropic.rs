@@ -7,7 +7,7 @@ use vf_core::{LlmRequest, Result, TextGenerator};
 pub const ANTHROPIC_VERSION: &str = "2026-10-21";
 
 pub struct Anthropic {
-    client: reqwest::Client,
+    client: vf_net::Client,
     base_url: String,
     api_key: String,
     model: String,
@@ -39,7 +39,7 @@ impl Anthropic {
         body
     }
 
-    fn headers(&self, rb: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+    fn headers(&self, rb: vf_net::Request) -> vf_net::Request {
         rb.header("x-api-key", &self.api_key).header("anthropic-version", ANTHROPIC_VERSION)
     }
 
@@ -47,13 +47,9 @@ impl Anthropic {
         let mut ids = Vec::new();
         let mut after: Option<String> = None;
         loop {
-            let mut url = reqwest::Url::parse(&http::join(&self.base_url, "models"))
-                .map_err(|e| LlmError::BadResponse(format!("bad base URL: {e}")))?;
-            url.query_pairs_mut().append_pair("limit", "1000");
-            if let Some(a) = &after {
-                url.query_pairs_mut().append_pair("after_id", a);
-            }
-            let rb = self.headers(self.client.get(url));
+            let mut query = vec![("limit", "1000")];
+            query.extend(after.as_deref().map(|a| ("after_id", a)));
+            let rb = self.headers(self.client.get(&http::join(&self.base_url, "models")).query(&query));
             let v = http::send_json(rb, timeout_ms).await?;
             let data = v
                 .get("data")
@@ -82,7 +78,7 @@ fn is_haiku_5_or_later(model: &str) -> bool {
 impl TextGenerator for Anthropic {
     async fn complete(&self, req: LlmRequest) -> Result<String> {
         let body = self.request_body(&req);
-        let rb = self.headers(self.client.post(http::join(&self.base_url, "messages"))).json(&body);
+        let rb = self.headers(self.client.post(&http::join(&self.base_url, "messages"))).json(&body);
         let v = http::send_json(rb, req.timeout_ms).await?;
         match v.get("stop_reason").and_then(Value::as_str) {
             Some("refusal") => return Err(LlmError::Refusal.into()),

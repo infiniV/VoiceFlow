@@ -299,6 +299,10 @@ impl Injector for Step {
         Ok(true)
     }
 
+    fn forget(&self) {
+        self.allowed.store(self.method != InjectMethod::RemoteDesktop, std::sync::atomic::Ordering::Relaxed);
+    }
+
     fn get_ready(&self) -> Result<()> {
         anyhow::ensure!(self.allowed(), crate::pipeline::Said(crate::pipeline::NOT_ALLOWED));
         Ok(())
@@ -344,6 +348,8 @@ mod tests {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         assert!(rt.block_on(out.ask_to_paste()).unwrap() && out.may_paste());
         assert_eq!(deliver(&out, "two", &Default::default()), Delivery::Pasted { method: InjectMethod::RemoteDesktop });
+        out.forget();
+        assert!(!out.may_paste());
         assert!(!Output::file_sink(&dir, None).with_ladder(&[]).may_paste());
     }
 

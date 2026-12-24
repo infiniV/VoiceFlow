@@ -112,6 +112,38 @@ for (const f of files.filter((f) => /^(crates\/[^/]+|app\/src-tauri)\/src\/.*\.r
   });
 }
 
+// 10. One place makes network clients, crates/vf-net, because that is where the offline switch is. No other crate may
+//     ship a network library or open a socket (dev-dependencies don't ship), and the pages load and send nothing.
+const network = /^(reqwest|ureq|hyper|hyper-util|isahc|curl|attohttpc|minreq|surf|tungstenite|tokio-tungstenite|tauri-plugin-(http|updater|upload|websocket))$/;
+for (const pkg of meta.packages.filter((p) => p.name !== "vf-net")) {
+  for (const d of pkg.dependencies.filter((d) => d.kind !== "dev" && network.test(d.name))) {
+    fail("one-network-client", `${pkg.name} depends on ${d.name}: use vf_net::Client, which obeys the offline switch`);
+  }
+}
+const sockets = /\b(reqwest|ureq|hyper)::|\b(TcpStream|TcpSocket|UdpSocket|ToSocketAddrs|lookup_host)\b|Command::new\("(curl|wget)"\)/;
+for (const f of files.filter((f) => /^(crates\/[^/]+|app\/src-tauri)\/src\/.*\.rs$/.test(f) && !f.startsWith("crates/vf-net/"))) {
+  const [runtime] = read(f).split(/^#\[cfg\((?:test|all\(test, .*\))\)\]\r?\n(?=mod |#\[)/m);
+  runtime.split("\n").forEach((line, i) => {
+    if (!/^\s*\/\//.test(line) && sockets.test(line)) fail("one-network-client", `${f}:${i + 1}: use vf_net::Client: ${line.trim()}`);
+  });
+}
+const pageCalls = /\bfetch\(|\b(XMLHttpRequest|WebSocket|EventSource|RTCPeerConnection)\b|sendBeacon|@import\s+(url\()?["']?https?:|(src|srcSet)=["{`]*https?:/;
+for (const f of files.filter((f) => /^app\/(src\/.*\.(ts|tsx|css)|[^/]+\.html)$/.test(f) && !/\.test\.tsx?$|\/(test|mock)\//.test(f) && f !== bindings)) {
+  read(f)
+    .split("\n")
+    .forEach((line, i) => {
+      if (pageCalls.test(line)) fail("pages-stay-local", `${f}:${i + 1}: ${line.trim()}`);
+    });
+}
+// `asset.localhost` and `ipc.localhost` are the app itself on Windows; every other address is the network.
+const tauriConf = JSON.parse(read("app/src-tauri/tauri.conf.json"));
+const csp = tauriConf.app.security.csp ?? "";
+if (!csp.includes("default-src 'self'")) fail("pages-stay-local", "tauri.conf.json: the content security policy must start from default-src 'self'");
+for (const word of csp.split(/[\s;]+/)) {
+  const own = ["http://asset.localhost", "http://ipc.localhost"].includes(word);
+  if (!own && (/^(https?|wss?):/.test(word) || word.includes("*"))) fail("pages-stay-local", `tauri.conf.json: the content security policy lets pages reach ${word}`);
+}
+
 if (errors.length) {
   console.error(errors.join("\n"));
   console.error(`\nlint-repo: ${errors.length} problem(s)`);

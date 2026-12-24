@@ -40,6 +40,7 @@ const defs = [
   { id: "look", group: "voiceflow", label: "Look", words: "appearance colour color dark light mode" },
   { id: "retention", group: "voiceflow", label: "Keep dictations for", help: "Older ones are deleted. Starred ones stay.", words: "delete privacy storage days" },
   { id: "recordings", group: "voiceflow", label: "Keep recordings for a day", help: "So you can play one back or try again. They stay on this computer. If no text came out, the recording is kept for a day either way.", words: "audio history privacy sound play save" },
+  { id: "offline", group: "voiceflow", label: "Stay offline", help: "VoiceFlow makes no connection at all. Dictation works as before. Downloading speech models, Rewrite with AI, summaries of meetings and looking for updates stop until you turn this off.", words: "network internet connection privacy private airplane local cloud" },
 
   { id: "paste", group: "rare", label: "Paste the last one again", words: "hotkey shortcut repeat" },
   { id: "pill", group: "rare", label: "Show the pill", words: "overlay indicator floating window bubble" },
@@ -49,7 +50,7 @@ const defs = [
   { id: "v1", group: "rare", label: "Copy from the older VoiceFlow", help: "Its dictations and meetings are added here. Nothing in the older one changes.", words: "import migrate v1 version 1 history transfer" },
   { id: "computer", group: "rare", label: "This computer", help: "What works here, and how to fix what doesn't.", words: "system check diagnostics wayland x11 permissions bug report version folder paths data logs" },
   { id: "setup", group: "rare", label: "Set up again", words: "onboarding welcome guide first run" },
-  { id: "erase", group: "rare", label: "Erase everything", help: "Dictations, words, meetings and settings. Speech models stay.", words: "reset delete clear privacy factory" },
+  { id: "erase", group: "rare", label: "Erase everything", help: "Dictations, words, meetings, settings and saved keys. It asks about the speech models.", words: "reset delete clear privacy factory" },
 ] as const satisfies readonly RowDef[];
 
 export type RowId = (typeof defs)[number]["id"];
@@ -71,6 +72,7 @@ export const fields: readonly Field[] = [
   { path: "general.onboarding_done", was: "Onboarding finished", as: "automatic", decidedBy: "Finishing setup. “Set up again” opens it." },
   { path: "general.launch_at_login", was: "Launch at login", as: "shown", row: "login" },
   { path: "general.learning", was: "Learn from corrections", as: "automatic", decidedBy: "Always on. It asks before it uses a word." },
+  { path: "general.offline", was: "Offline mode", as: "shown", row: "offline" },
 
   { path: "hotkeys.hold", was: "Dictation key", as: "shown", row: "talk" },
   { path: "hotkeys.toggle", was: "Toggle recording", as: "shown", row: "talk" },

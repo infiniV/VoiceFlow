@@ -2,8 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { events } from "@/lib/bindings";
 import type { CapabilityReport_Serialize } from "@/lib/bindings";
+import { setSaver } from "@/lib/platform";
+import { desktopFixture, reportFixture } from "@/mock/fixtures";
 import { callsOf, renderRoute } from "@/test/render";
-import { desktopFixture } from "@/mock/fixtures";
 
 /** What the app really says on each desktop: the golden files of `report` in vf-platform. */
 const golden = import.meta.glob<CapabilityReport_Serialize>("../../../../crates/vf-platform/tests/golden/*.json", { eager: true, import: "default" });
@@ -73,17 +74,25 @@ describe("This computer", () => {
     }
   });
 
-  it("copies details for a bug report without paths, device names or keys", async () => {
-    const writeText = clipboard();
-    renderRoute("/settings/computer");
-    await screen.findByText("PipeWire Sound Server.");
-    await screen.findByText(/NVIDIA/);
-    fireEvent.click(await screen.findByRole("button", { name: "Copy details for a bug report" }));
-    await waitFor(() => expect(writeText).toHaveBeenCalled());
-    const text = writeText.mock.calls[0][0] as string;
-    expect(text).toMatch(/VoiceFlow 2\.0\.0/);
-    expect(text).toMatch(/Hyprland/);
-    expect(text).toMatch(/hotkey: Degraded, Portal/);
-    expect(text).not.toMatch(/\/home|PipeWire Sound|Yeti|CTRL|Super/);
+  it("shows the whole report before it saves it, and saves nothing when the user changes their mind", async () => {
+    const { calls } = renderRoute("/settings/computer");
+    fireEvent.click(await screen.findByRole("button", { name: "Save a report…" }));
+    expect((await screen.findByLabelText("The report")).textContent).toBe(reportFixture());
+    let to: string | null = null;
+    setSaver(async () => to);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await act(async () => {});
+    expect(callsOf(calls, "reportSave")).toHaveLength(0);
+    to = "/tmp/report.txt";
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText(/Saved to \/tmp\/report\.txt\. Nothing was sent\./)).toBeInTheDocument();
+    expect(callsOf(calls, "reportSave").map((c) => c.args)).toEqual([{ path: "/tmp/report.txt" }]);
+  });
+
+  it.each([true, false])("says after a crash that there is a report, set up: %s", async (onboarded) => {
+    renderRoute("/", { crashed: true, onboarded });
+    fireEvent.click(await screen.findByRole("button", { name: "See the report" }));
+    expect(await screen.findByRole("heading", { name: "This computer" })).toBeInTheDocument();
+    expect(screen.getByText(/A report says where/)).toBeInTheDocument();
   });
 });

@@ -46,6 +46,13 @@ export function whatHappened(t: Take): { says: string; bad: boolean; why?: strin
   return { says: has ? "It could not be pasted." : "No text came back.", bad: true, why: o.Failed?.error };
 }
 
+/** Where the text of a take went. `null` for one from before VoiceFlow wrote this down. */
+export function whereItWent(t: Take): string | null {
+  if (t.sent_to === "Nobody") return "Stayed on this machine";
+  if (t.sent_to === "Unknown") return t.after_llm === null ? null : "Text sent to an AI service";
+  return `Text sent to ${t.sent_to.Service}`;
+}
+
 /** The fix key opens these for another try instead of a correction. `card()` in pill.rs names the key for the same ones. */
 export function wantsRetry(t: Take): boolean {
   const o = t.outcome;

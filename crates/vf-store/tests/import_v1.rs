@@ -279,7 +279,8 @@ fn deleting_what_was_imported_leaves_v1_whole() {
     store.import_v1(&v1).unwrap();
     store.delete_recording(RecordingId(1)).unwrap();
     assert!(!tmp.path().join("v2/recordings/v1-1_Standup.wav").exists());
-    store.erase().unwrap();
+    store.start_over(&tmp.path().join("v2/voiceflow.db")).unwrap();
+    assert!(vf_core::clear_inside(&tmp.path().join("v2"), "audio").unwrap().is_empty());
     assert!(!tmp.path().join("v2/audio/v1-history_53.wav").exists());
     assert_eq!(store.list_dictations(&HistoryQuery::default()).unwrap().total, 0);
     assert!(everything(v1.parent().unwrap()) == before, "v1 changed");

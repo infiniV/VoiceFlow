@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use vf_core::{LlmRequest, Result, TextGenerator};
 
 pub struct OpenAiCompatible {
-    client: reqwest::Client,
+    client: vf_net::Client,
     base_url: String,
     api_key: Option<String>,
     model: String,
@@ -30,15 +30,15 @@ impl OpenAiCompatible {
         body
     }
 
-    fn authed(&self, rb: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+    fn authed(&self, rb: vf_net::Request) -> vf_net::Request {
         match &self.api_key {
-            Some(key) => rb.bearer_auth(key),
+            Some(key) => rb.bearer(key),
             None => rb,
         }
     }
 
     pub(crate) async fn models(&self, timeout_ms: u64) -> Result<Vec<String>> {
-        let rb = self.authed(self.client.get(http::join(&self.base_url, "models")));
+        let rb = self.authed(self.client.get(&http::join(&self.base_url, "models")));
         let v = http::send_json(rb, timeout_ms).await?;
         let data = v
             .get("data")
@@ -69,7 +69,7 @@ fn token_field(base_url: &str) -> &'static str {
 impl TextGenerator for OpenAiCompatible {
     async fn complete(&self, req: LlmRequest) -> Result<String> {
         let body = self.request_body(&req);
-        let rb = self.authed(self.client.post(http::join(&self.base_url, "chat/completions"))).json(&body);
+        let rb = self.authed(self.client.post(&http::join(&self.base_url, "chat/completions"))).json(&body);
         let v = http::send_json(rb, req.timeout_ms).await?;
         let choice = v.pointer("/choices/0").ok_or_else(|| LlmError::BadResponse("no choices".into()))?;
         if choice.get("finish_reason").and_then(Value::as_str) == Some("length") {

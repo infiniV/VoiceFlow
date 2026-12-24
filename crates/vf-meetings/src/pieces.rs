@@ -40,10 +40,18 @@ fn path(dir: &Path, id: RecordingId) -> PathBuf {
     dir.join(format!("{}.pieces", id.0))
 }
 
+/// Where they are written anew before they take the place of `path`.
+fn new(path: &Path) -> PathBuf {
+    path.with_extension("pieces-new")
+}
+
 /// Deletes the pieces of a transcript that is saved or not wanted any more.
 pub fn forget_pieces(dir: &Path, id: RecordingId) {
-    if let Err(e) = remove_inside(dir, &path(dir, id)) {
-        log::warn!("recording {}: deleting its pieces: {e}", id.0);
+    let path = path(dir, id);
+    for file in [&new(&path), &path] {
+        if let Err(e) = remove_inside(dir, file) {
+            log::warn!("recording {}: deleting its pieces: {e}", id.0);
+        }
     }
 }
 
@@ -66,7 +74,7 @@ impl Pieces {
         let lines = std::fs::read_to_string(&path).map_or_else(|_| Vec::new(), |text| parse(&text, of));
         let write = || -> Result<File> {
             // Written anew without a torn last line. Until the rename, the old file counts.
-            let new = path.with_extension("pieces-new");
+            let new = new(&path);
             let mut text = line(of)?;
             for l in &lines {
                 text += &line(l)?;
@@ -158,8 +166,12 @@ mod tests {
 
         assert_eq!(Pieces::open(&dir, ID, &of(11)).side(Channel::Left), Side::default(), "the audio changed");
         assert_eq!(Pieces::open(&dir, ID, &of(10)).side(Channel::Left), Side::default(), "and that started it over");
+        // A crash before the rename leaves the new one behind, with the same words in it.
+        let unnamed = dir.join("7.pieces-new");
+        assert_eq!(unnamed, new(&file));
+        std::fs::write(&unnamed, &whole).unwrap();
         forget_pieces(&dir, ID);
-        assert!(!file.exists());
+        assert!(!file.exists() && !unnamed.exists());
         forget_pieces(&dir, ID);
 
         let mut nowhere = Pieces::open(&dir.join("missing"), ID, &of(10));

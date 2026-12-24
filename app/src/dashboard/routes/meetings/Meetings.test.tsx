@@ -172,6 +172,13 @@ describe("one meeting", () => {
     expect(await screen.findByText(/recording-3\.srt/)).toBeInTheDocument();
   });
 
+  it("says next to Summarize that VoiceFlow stays offline", async () => {
+    renderRoute("/meetings/3", { settings: { general: { offline: true }, text: { cleanup: { provider: "ollama" } } } });
+    const button = await screen.findByRole("button", { name: "Summarize again" });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAccessibleDescription(/“Stay offline” is on, so no summary can be written/);
+  });
+
   it("offers a summary only when an AI service is set", async () => {
     const without = renderRoute("/meetings/3", { settings: { text: { cleanup: { provider: null } }, meetings: { summary_provider: null } } });
     await screen.findByText("What was said");

@@ -10,6 +10,7 @@ import { ChordInput } from "@/dashboard/components/ChordInput";
 import { Action, Button, Input, Keys, Option, Select, Switch, useToast } from "@/dashboard/components/ui";
 import { useEvent, useLoad } from "@/dashboard/hooks";
 import { useSettings } from "@/dashboard/settings";
+import { useV1 } from "@/dashboard/v1";
 import { fields, groups, matches, rows } from "@/dashboard/routes/settingsFields";
 import type { Row, RowId } from "@/dashboard/routes/settingsFields";
 import { Apps } from "@/dashboard/routes/settings/Apps";
@@ -71,8 +72,7 @@ function Page({ settings: s, save }: { settings: Settings_Serialize; save: (p: S
   useEvent(events.modelEvent, () => void engine.reload());
   const report = useLoad(() => commands.getCapabilities());
   useEvent(events.capabilitiesEvent, (r) => report.setData(r));
-  const v1 = useLoad(() => commands.v1Waiting());
-  const [copying, setCopying] = useState(false);
+  const v1 = useV1();
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -89,7 +89,7 @@ function Page({ settings: s, save }: { settings: Settings_Serialize; save: (p: S
 
   const searching = query.trim() !== "";
   const older = olderChoices(s);
-  const here = (r: Row) => (r.id === "older" ? older.length > 0 : r.id !== "v1" || v1.data === true);
+  const here = (r: Row) => (r.id === "older" ? older.length > 0 : r.id !== "v1" || v1.waiting);
   const shown = (r: Row) => here(r) && (!searching || matches(r.id, query));
 
   const { hold, toggle } = s.hotkeys;
@@ -118,15 +118,8 @@ function Page({ settings: s, save }: { settings: Settings_Serialize; save: (p: S
   };
 
   const copyV1 = async () => {
-    setCopying(true);
-    try {
-      const got = await commands.importV1();
-      toast.push(`Copied ${plural(got.dictations, "dictation")} and ${plural(got.meetings, "meeting")}.`);
-      v1.setData(false);
-    } catch (e) {
-      toast.push(`Nothing was copied: ${errorMessage(e)}`, { tone: "error" });
-    }
-    setCopying(false);
+    const { ok, says } = await v1.copy();
+    toast.push(says, { tone: ok ? "default" : "error" });
   };
 
   const model = models.data?.find((m) => m.spec.id === s.stt.model);
@@ -232,6 +225,7 @@ function Page({ settings: s, save }: { settings: Settings_Serialize; save: (p: S
         ),
       }),
     recordings: () => toggleRow("recordings", s.history.keep_audio, (keep_audio) => ({ history: { keep_audio } })),
+    offline: () => toggleRow("offline", s.general.offline, (offline) => ({ general: { offline } })),
 
     paste: () => keyRow("paste", "paste_last"),
     pill: () =>
@@ -267,8 +261,8 @@ function Page({ settings: s, save }: { settings: Settings_Serialize; save: (p: S
     v1: () =>
       plain(
         "v1",
-        <Button disabled={copying} onClick={() => void copyV1()}>
-          {copying ? "Copying…" : "Copy"}
+        <Button disabled={v1.copying} onClick={() => void copyV1()}>
+          {v1.copying ? "Copying…" : "Copy"}
         </Button>,
       ),
     computer: () =>

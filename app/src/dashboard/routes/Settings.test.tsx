@@ -46,7 +46,7 @@ const F8 = { key: "F8", code: "F8" };
 
 /** Every field away from its default, as an old version could have stored it. */
 const OLD: Settings_Deserialize = {
-  general: { onboarding_done: true, launch_at_login: true, learning: false },
+  general: { onboarding_done: true, launch_at_login: true, learning: false, offline: true },
   hotkeys: { hold: ["Alt", { Named: "Space" }], toggle: ["Ctrl", "Shift", { F: 9 }], fix_last: ["Super", { Char: "f" }], paste_last: ["Super", { Char: "v" }], language_hold: ["Ctrl", "Alt"], method: { Force: "Portal" } },
   audio: { input: "alsa:usb-yeti", cues: false },
   stt: { model: "parakeet-v3-q8", language: { Code: "de" }, compute: "Gpu", alt_language: { Code: "fr" }, unload_after: "Hour1" },
@@ -76,9 +76,9 @@ describe("the table of fields", () => {
 });
 
 describe("the page", () => {
-  it("shows 13 rows, and the rest under Rarely needed", async () => {
+  it("shows 14 rows, and the rest under Rarely needed", async () => {
     const { visible } = await open();
-    expect(visible()).toHaveLength(13);
+    expect(visible()).toHaveLength(14);
     expect(visible()).toEqual(rows.filter((r) => r.group !== "rare").map((r) => r.id));
     fireEvent.click(screen.getByText("Rarely needed"));
     await waitFor(() => expect(visible()).toEqual(rows.filter((r) => r.id !== "older" && r.id !== "v1").map((r) => r.id)));
@@ -114,7 +114,7 @@ describe("the page", () => {
     fireEvent.change(search, { target: { value: query } });
     expect(visible()).toEqual(found);
     fireEvent.change(search, { target: { value: "" } });
-    expect(visible()).toHaveLength(13);
+    expect(visible()).toHaveLength(14);
   });
 
   it("says so when nothing matches", async () => {
@@ -138,7 +138,7 @@ describe("the page", () => {
     await user.keyboard("{Control>}f{/Control}");
     expect(search).toHaveFocus();
     await user.keyboard("{Escape}");
-    expect(visible()).toHaveLength(13);
+    expect(visible()).toHaveLength(14);
   });
 });
 
@@ -202,7 +202,20 @@ describe("saving", () => {
     expect(go).toBeDisabled();
     fireEvent.change(row("erase").getByRole("textbox", { hidden: true }), { target: { value: "ERASE" } });
     fireEvent.click(go);
-    await waitFor(() => expect(callsOf(calls, "resetAll")[0].args).toEqual({ confirm: "RESET" }));
+    await waitFor(() => expect(callsOf(calls, "resetAll")[0].args).toEqual({ confirm: "RESET", models: false }));
+    expect(await row("erase").findByText("Nothing was erased. stays")).toBeInTheDocument();
+  });
+
+  it("asks about the speech models, and names what could not be erased", async () => {
+    const stays = "The key for Groq is still stored: the key store is locked.";
+    const { calls, row } = await open({}, { override: { resetAll: () => ({ left: [stays] }) } });
+    fireEvent.click(row("erase").getByRole("button", { name: "Erase…", hidden: true }));
+    fireEvent.click(row("erase").getByRole("switch", { name: "Delete the speech models too", hidden: true }));
+    fireEvent.change(row("erase").getByRole("textbox", { hidden: true }), { target: { value: "ERASE" } });
+    fireEvent.click(row("erase").getByRole("button", { name: "Erase everything", hidden: true }));
+    expect(await row("erase").findByText(stays)).toBeInTheDocument();
+    expect(callsOf(calls, "resetAll").map((c) => c.args)).toEqual([{ confirm: "RESET", models: true }]);
+    expect(row("erase").getByRole("button", { name: "Start over", hidden: true })).toBeInTheDocument();
   });
 });
 
@@ -358,6 +371,29 @@ it("captures chords in normalized order", () => {
   const keys = [keyFromEvent({ key: "Meta", code: "MetaLeft" }), keyFromEvent({ key: "Control", code: "ControlLeft" }), keyFromEvent({ key: "K", code: "KeyK" })];
   expect(normalizeChord(keys.filter((k) => k !== null))).toEqual(["Ctrl", "Super", { Char: "k" }]);
   expect(keyFromEvent({ key: "F9", code: "F9" })).toEqual({ F: 9 });
+});
+
+describe("staying offline", () => {
+  it("is off at first, says what it stops, and is one switch", async () => {
+    const { row, stored } = await open();
+    const sw = row("offline").getByRole("switch", { name: "Stay offline" });
+    expect(sw).not.toBeChecked();
+    expect(row("offline").getByText(/Downloading speech models, Rewrite with AI, summaries of meetings and looking for updates/)).toBeInTheDocument();
+    fireEvent.click(sw);
+    await waitFor(() => expect(stored().general.offline).toBe(true));
+  });
+
+  it("says it next to Check, and asks no service anything", async () => {
+    const { calls, row } = await open({ general: { offline: true }, text: { cleanup: { enabled: true, provider: "ollama", model: "" } } });
+    const check = await row("rewrite").findByRole("button", { name: "Check" });
+    expect(check).toBeDisabled();
+    expect(check).toHaveAccessibleDescription(/“Stay offline” is on/);
+    expect(row("rewrite").getByText(/^Paused while VoiceFlow stays offline/)).toBeInTheDocument();
+    fireEvent.change(row("rewrite").getByRole("combobox", { name: "Service" }), { target: { value: "" } });
+    fireEvent.change(row("rewrite").getByRole("combobox", { name: "Service" }), { target: { value: "ollama" } });
+    await waitFor(() => expect(callsOf(calls, "setSettings")).toHaveLength(2));
+    expect([...callsOf(calls, "providerTest"), ...callsOf(calls, "providerModels")]).toHaveLength(0);
+  });
 });
 
 describe("Pasting", () => {

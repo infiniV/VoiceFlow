@@ -80,7 +80,7 @@ fn decode(src: &Path, dest: &Path) -> anyhow::Result<DecodedInfo> {
         let decoded = match decoder.decode(&packet) {
             Ok(d) => d,
             Err(SymError::DecodeError(e)) => {
-                log::warn!("decode: skipping a bad packet in {}: {e}", src.display());
+                log::warn!("decode: skipping a bad packet: {e}");
                 continue;
             }
             Err(e) => return Err(e.into()),

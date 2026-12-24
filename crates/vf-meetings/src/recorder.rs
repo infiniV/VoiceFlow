@@ -201,7 +201,7 @@ impl Recorder {
     fn stop_sources(&mut self) {
         for s in &mut self.sources {
             if let Err(e) = s.stop() {
-                log::warn!("stopping {}: {e:#}", s.info().name);
+                log::warn!("stopping a source of the meeting: {e:#}");
             }
         }
         self.sources.clear();
