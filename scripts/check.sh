@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Every gate CI runs. Exits non-zero on the first failure.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

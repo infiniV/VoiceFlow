@@ -53,5 +53,4 @@ jobs:
 
       - run: pnpm -C app install --frozen-lockfile
 
-      # STT builds CPU-only here (no `vulkan` feature); the overlay builds without `layer-shell`.
       - run: bash scripts/check.sh
