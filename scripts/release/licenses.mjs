@@ -94,6 +94,13 @@ if (refused.length) {
 const texts = new Map(); // text -> packages it belongs to
 // Compiled into vf-text, and no package manager knows it.
 texts.set(readFileSync(join(root, "crates/vf-text/words/LICENSE.txt"), "utf8").trim(), new Set(["SCOWL word lists 2020.12.07"]));
+// So are the hotkey protocols, whose notices are inside the files.
+for (const f of ["vicinae-hotkey-v1", "xx-hotkey-v1"]) {
+  const notice = readFileSync(join(root, `crates/vf-input/protocols/${f}.xml`), "utf8").match(/<copyright>([^]*?)<\/copyright>/);
+  if (!notice) throw new Error(`${f}.xml has no copyright notice`);
+  const text = notice[1].replace(/^ {4}/gm, "").trim();
+  texts.set(text, (texts.get(text) ?? new Set()).add(`Wayland protocol ${f}`));
+}
 const without = [];
 for (const p of parts) {
   const label = `${p.name} ${p.version}`;

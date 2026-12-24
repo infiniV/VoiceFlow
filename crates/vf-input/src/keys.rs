@@ -158,6 +158,40 @@ pub fn modifier_keysym(k: Key) -> Option<&'static str> {
     })
 }
 
+/// XKB keysym number of a non-modifier key. Latin-1 keysyms equal their character code.
+#[cfg(target_os = "linux")]
+pub fn keysym(k: Key) -> Option<u32> {
+    Some(match k {
+        Key::F(n @ 1..=24) => 0xffbd + u32::from(n),
+        Key::Char(c) if c.is_ascii_graphic() => c.to_ascii_lowercase() as u32,
+        Key::Named(n) => match n {
+            NamedKey::Space => 0x20,
+            NamedKey::Insert => 0xff63,
+            NamedKey::Pause => 0xff13,
+            NamedKey::ScrollLock => 0xff14,
+            NamedKey::CapsLock => 0xffe5,
+            NamedKey::RightCtrl => 0xffe4,
+            NamedKey::RightAlt => 0xffea,
+            NamedKey::Escape => 0xff1b,
+            NamedKey::Enter => 0xff0d,
+            NamedKey::Tab => 0xff09,
+        },
+        _ => return None,
+    })
+}
+
+/// The number of [`modifier_keysym`].
+#[cfg(target_os = "linux")]
+pub fn modifier_keysym_code(k: Key) -> Option<u32> {
+    Some(match k {
+        Key::Ctrl => 0xffe3,
+        Key::Shift => 0xffe1,
+        Key::Alt => 0xffe9,
+        Key::Super => 0xffeb,
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

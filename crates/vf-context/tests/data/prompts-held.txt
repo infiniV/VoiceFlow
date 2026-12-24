@@ -1,0 +1,41 @@
+# The 40 held-out prompts. Same form and origin as prompts-tune.txt. Not looked at while the matcher was tuned.
+The debounce in {use debounce dot ts|useDebounce.ts} is too long, make it 150 milliseconds.
+Take the query out of {station list dot tsx|StationList.tsx} and put it in {use stations dot ts|useStations.ts}.
+{Station search dot spec dot ts|station-search.spec.ts} is flaky, find out why.
+Write a doc comment for every public function in {buffer pool dot rs|buffer_pool.rs}.
+Look at {tcp listener dot rs|tcp_listener.rs} and {TLS dot rs|tls.rs} and tell me where the handshake times out.
+In {S3 upload dot py|s3_upload.py}, use the shared session.
+{Settings panel.tsx|SettingsPanel.tsx} has two buttons that do the same.
+Run {run e2e dot sh|run_e2e.sh} after that.
+The index in {schema dot rs|schema.rs} is never used.
+Add the flag to {feature flags dot ts|feature-flags.ts} and read it in {app dot tsx|App.tsx}.
+What changed in {change log dot md|CHANGELOG.md} since Monday?
+Sort the keys in {locales slash en dot json|locales/en.json}.
+{gRPC server dot go|grpc_server.go} should shut down cleanly.
+Open {crates slash tide net slash src slash sync slash queue dot rs|crates/tide-net/src/sync/queue.rs} and add a bound.
+There is a race in {health check dot go|health_check.go}, I am fairly sure.
+Move the prompt text out of {sign in dot tsx|SignIn.tsx}.
+{Oauth two dot rs|oauth2.rs} never refreshes the token.
+Does {color scale dot tee ess|colorScale.ts} handle negative numbers?
+Can you simplify the {tide model file|tide-model.md}? It is too long.
+Look at the {getting started file|getting-started.md} and check every command.
+{Haptic engine dot swift|HapticEngine.swift} is only for the phone.
+The {csv reader file|csv_reader.py} should skip blank lines.
+Pin the versions in {requirements dot txt|requirements.txt}.
+{Keyboard shortcuts dot ts|useKeyboardShortcuts.ts} does not work on a Mac.
+{Orbit map dot py|orbit_map.py} and {orbit map dot ts|orbitMap.ts} disagree about the sign.
+{Test clean readings dot py|test_clean_readings.py} passes, but {clean readings dot py|clean_readings.py} is still wrong.
+Change the padding in {button dot css|button.css}.
+The snapshot for {button dot stories dot tsx|Button.stories.tsx} is out of date.
+Please look at {error boundry dot tsx|ErrorBoundary.tsx} again.
+{Migrations slash zero zero zero two add readings dot SQL|migrations/0002_add_readings.sql} should not lock the table.
+Why is {values dot yaml|values.yaml} different from {deployment dot yaml|deployment.yaml}?
+Rename it in {auth slice dot ts|authSlice.ts}, {tide slice dot ts|tideSlice.ts} and {anchor slice dot ts|anchorSlice.ts}.
+In the {make file|Makefile}, the clean target removes too much.
+Check that {bump version dot mjs|bump-version.mjs} also edits the lock file.
+{Alarm receiver dot kt|AlarmReceiver.kt} needs the exact alarm permission.
+Write a new test in user service dot test dot ts.
+The search results file is too big to read at once.
+Add a page file for the new route and link it from the layout.
+Put the helper in tide math dot rs, which does not exist yet.
+The {round trip dot rs|round_trip.rs} test covers this, so extend {query slash planner dot rs|query/planner.rs} instead.

@@ -94,6 +94,7 @@ export const fields: readonly Field[] = [
   { path: "text.fillers", was: "Remove filler words", as: "shown", row: "fillers" },
   { path: "text.spoken_punctuation", was: "Spoken punctuation", as: "shown", row: "commands" },
   { path: "text.scratch_that", was: "“Scratch that”", as: "shown", row: "commands" },
+  { path: "text.file_names", was: "File names from your project", as: "automatic", decidedBy: "The switch on the Words page." },
   { path: "text.cleanup.enabled", was: "Enable AI cleanup", as: "shown", row: "rewrite" },
   { path: "text.cleanup.provider", was: "Provider", as: "shown", row: "rewrite" },
   { path: "text.cleanup.model", was: "Cleanup model", as: "automatic", decidedBy: "Picking a service, or pressing Check, asks it which models it has." },

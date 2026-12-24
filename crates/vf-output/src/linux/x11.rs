@@ -87,7 +87,11 @@ pub(crate) fn focused() -> Option<crate::Window> {
     let active = conn.get_property(false, root, atom, AtomEnum::WINDOW, 0, 1).ok()?.reply().ok()?;
     let window = active.value32()?.next().filter(|&w| w != 0)?;
     let class = conn.get_property(false, window, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 256).ok()?.reply().ok()?;
-    Some(crate::Window { id: window.to_string(), app: parse_wm_class(&class.value) })
+    let pid = || {
+        let atom = conn.intern_atom(true, b"_NET_WM_PID").ok()?.reply().ok()?.atom;
+        conn.get_property(false, window, atom, AtomEnum::CARDINAL, 0, 1).ok()?.reply().ok()?.value32()?.next()
+    };
+    Some(crate::Window { id: window.to_string(), app: parse_wm_class(&class.value), pid: pid() })
 }
 
 fn parse_wm_class(raw: &[u8]) -> Option<AppId> {

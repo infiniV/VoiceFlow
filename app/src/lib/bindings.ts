@@ -545,12 +545,16 @@ export type History_Serialize = {
 export type HotkeyMethod = HotkeyMethod_Serialize | HotkeyMethod_Deserialize;
 
 export type HotkeyMethod_Deserialize = 
+/**  The compositor gives the key out itself (`vicinae_hotkey_v1`, `xx_hotkey_v1`). Hyprland 0.56 and newer. */
+"WaylandHotkey" | 
 /**  Documents from before 2.0 may name a protocol backend that never existed. */
 "Portal" | 
 /**  Documents from before 2.0 may name a protocol backend that never existed. */
 "XxHotkey" | "Evdev" | "X11" | "MacEventTap" | "WinHook" | "CompositorBind";
 
 export type HotkeyMethod_Serialize = 
+/**  The compositor gives the key out itself (`vicinae_hotkey_v1`, `xx_hotkey_v1`). Hyprland 0.56 and newer. */
+"WaylandHotkey" | 
 /**  Documents from before 2.0 may name a protocol backend that never existed. */
 "Portal" | "Evdev" | "X11" | "MacEventTap" | "WinHook" | "CompositorBind";
 
@@ -1184,6 +1188,8 @@ export type Text_Deserialize = {
 	fillers?: boolean,
 	spoken_punctuation?: boolean,
 	scratch_that?: boolean,
+	/**  Writes file names the way the project spells them. */
+	file_names?: boolean,
 	cleanup?: Cleanup_Deserialize,
 };
 
@@ -1191,6 +1197,8 @@ export type Text_Serialize = {
 	fillers: boolean,
 	spoken_punctuation: boolean,
 	scratch_that: boolean,
+	/**  Writes file names the way the project spells them. */
+	file_names: boolean,
 	cleanup: Cleanup_Serialize,
 };
 

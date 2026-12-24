@@ -249,3 +249,26 @@ Notes on U9:
 - A desktop with nothing plugged into its built-in input would record silence when a headset is skipped. The user can pick another microphone.
 - Meetings still open their own microphone.
 - `scripts/setup-shots.mjs` was not run after the merge.
+
+| Unit | Commit | Verdict | Evidence |
+|---|---|---|---|
+| U12 hotkeys without setup | merge: v2n-u12-hotkeys | VERIFIED headless with a fake compositor and a fake key state; real Hyprland, KDE, GNOME, X11, Windows and macOS NOT VERIFIED (`LAPTOP-CHECKS.md`) | On Hyprland 0.56 the app asks the compositor for the key and needs no config lines. Every key order, a refusal, a restart and a double report pass against the fake. A lost release ends the hold after the keys were up for 200 ms on X11, Windows and macOS. 7 tests fail with the new code disabled. `scripts/check.sh` exit 0, `scripts/agent-e2e.sh` 114 PASS, `test_release.py` all passed. The merge has the same tree. |
+
+Notes on U12:
+- Hyprland 0.57 reports a chord of modifiers such as Ctrl+Super only as a tap, so there it still needs the config lines, and the app says so. A key such as F9 needs none.
+- Existing config lines keep working. Hyprland then refuses the chord to the app, and the app says the lines can go. After deleting them and `hyprctl reload` the key switches over without a restart.
+- GNOME and KDE can't be asked for Ctrl+Super. The app says so; F9 and the like go through the portal.
+- The VoiceFlow that starts first gets the key. A dev build started first takes it from the release build, unless that one uses config lines.
+- On 0.56 a hand-written release line `SUPER + Super_L` is shown as reliable, and it is not.
+- In setup, a chord GNOME or KDE can't be asked for shows "Tap Ctrl+Super" above the explanation. Goes with U18, which touches setup.
+
+| Unit | Commit | Verdict | Evidence |
+|---|---|---|---|
+| U19 repo names | merge: v2n-u19-names | VERIFIED headless with a stand-in desktop and transcript; real windows, real voice and each terminal program NOT VERIFIED (`LAPTOP-CHECKS.md`) | A file name said into a terminal in a git project is written as the project spells it. Held-out prompts 44 of 45 names, none wrong; tuning 62 of 62; 236 ordinary sentences, 0 changed. The lead's own set over this repository's files: 18 prompts with a name, all right; 38 sentences such as "the log file is getting huge", 0 changed. All prompts were written by hand. 350 words against 50,000 names take 2.5 ms in an optimised build. A git that hangs delays nothing: 133 ms against 116 with the switch off. On by default. `scripts/check.sh` exit 0, `scripts/agent-e2e.sh` 118 PASS. The merge has the same tree. |
+
+Notes on U19:
+- The bar was 90% and no false replacement, so it is on, also for people who upgrade. The laptop row with a real voice comes first, for that reason.
+- It works on Hyprland and X11, in a terminal or the visible tmux pane. In editors, ssh, screen, Zellij, GNOME and KDE on Wayland, Windows and macOS the text stays as said.
+- Names go in after Rewrite with AI, so that service never gets a file name from the project.
+- A listing over 1.5 s, 50,000 files or 8 MiB is dropped and that project is left alone for 10 minutes. One slow start of a cold disk has the same effect.
+- Not built: folder paths without a file, names said without an ending, code symbols.

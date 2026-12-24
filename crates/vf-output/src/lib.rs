@@ -29,6 +29,15 @@ pub struct Window {
     /// app look the same.
     pub id: String,
     pub app: Option<AppId>,
+    /// The process that owns it, where the desktop says so: Hyprland and X11.
+    pub pid: Option<u32>,
+}
+
+impl Window {
+    /// The process of this window if it is a terminal.
+    pub fn terminal(&self) -> Option<u32> {
+        self.pid.filter(|_| self.app.as_ref().is_some_and(terminal::is_terminal))
+    }
 }
 
 #[derive(Clone)]
@@ -182,6 +191,15 @@ mod tests {
         assert_eq!(resolve_chord(&s, Some(&app("foot"))), PasteChord::CtrlShiftV);
         s.chord = PasteChord::Auto;
         assert_ne!(resolve_chord(&s, Some(&app("foot"))), PasteChord::Auto);
+    }
+
+    #[test]
+    fn only_a_terminal_with_a_known_process_counts() {
+        let w = |id: &str, pid| Window { id: "1".into(), app: Some(app(id)), pid };
+        assert_eq!(w("foot", Some(7)).terminal(), Some(7));
+        assert_eq!(w("foot", None).terminal(), None);
+        assert_eq!(w("code", Some(7)).terminal(), None);
+        assert_eq!(Window { id: "1".into(), app: None, pid: Some(7) }.terminal(), None);
     }
 
     #[test]

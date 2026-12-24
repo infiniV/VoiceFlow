@@ -78,7 +78,7 @@ pub(crate) struct Mac;
 impl Desktop for Mac {
     /// The app in front; its windows are not told apart.
     fn focused(&self) -> Option<Window> {
-        focused_app().map(|app| Window { id: app.0.clone(), app: Some(app) })
+        focused_app().map(|app| Window { id: app.0.clone(), app: Some(app), pid: None })
     }
 }
 

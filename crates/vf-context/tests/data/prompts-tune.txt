@@ -1,0 +1,63 @@
+# Spoken prompts, written by hand in the form the speech model writes them, before the matcher existed.
+# {said|wanted} is a name. Everything outside the braces must stay byte for byte. A line without braces names
+# something that is not clear, and must stay as it is.
+Look at {settings fields dot ts|settingsFields.ts} and rename language hold.
+Open {Settings Fields.ts|settingsFields.ts} and add a row for the new switch.
+Can you check why {tide chart dot tsx|TideChart.tsx} renders twice?
+The bug is in {moon phase dot rs|moon_phase.rs}, not in the web code.
+Move the retry logic out of {HTTP client dot rs|http_client.rs} and into {retry policy dot rs|retry_policy.rs}.
+{Use auth dot ts|useAuth.ts} should return null while the session loads.
+Add a test for the empty case in {settings fields dot test dot ts|settingsFields.test.ts}.
+In {use local storage.ts|useLocalStorage.ts} we never handle a quota error.
+Update {package dot JSON|package.json} and run the install again.
+Please read {docs slash architecture dot MD|docs/architecture.md} before you start.
+Compare {fetch buoys dot py|fetch_buoys.py} with {clean readings dot pie|clean_readings.py} and tell me which one drops rows.
+The handler in {rate limiter dot go|rate_limiter.go} leaks a goroutine.
+Rename the column in {seed data dot SQL|seed_data.sql} too.
+Fix the import in {date picker dot T S X|DatePicker.tsx}.
+Why does {API client dot tee ess|apiClient.ts} retry on a four oh four?
+I think {write ahead log dot RS|write_ahead_log.rs} needs a checksum.
+Put the new color in {theme dot css|theme.css} and nowhere else.
+Run {check links dot sh|check-links.sh} and paste me the output.
+There is a typo in the {release notes file|release-notes.md}.
+Have a look at the {rate limits file|rate-limits.md} and shorten it.
+{Docker compose dot yaml|docker-compose.yml} still points at the old image.
+The {docker compose file|docker-compose.yml} still points at the old image.
+Open {source slash routes slash page dot tsx|src/routes/page.tsx} and wrap the list in a section.
+Open {SRC slash hooks slash use polling dot ts|src/hooks/usePolling.ts} and stop the timer on unmount.
+Look at {tide core slash src slash main dot rs|tide-core/src/main.rs} and explain the exit code.
+Then fix {load balancer dot TF|load_balancer.tf}, please.
+In {main dot go|main.go}, the port should come from the environment.
+{Main dot py|main.py} crashes when the bucket is empty.
+Can we split {parse tide CSV dot ts|parseTideCsv.ts} into two functions?
+Make {i18n dot ts|i18n.ts} fall back to English.
+{Step two dot ts|step2.ts} imports something it never uses.
+Move this into {path to region.ts|pathToRegion.ts}.
+The regex in {utf eight dot rs|utf8.rs} is wrong for four byte characters.
+Check {setting fields dot ts|settingsFields.ts} for the missing row.
+{Star chart dot ts|starChart.ts} and {star charts dot ts|starCharts.ts} do almost the same thing, merge them.
+Delete {tide tables dot rs|tide_tables.rs} and keep {tide table dot rs|tide_table.rs}.
+The focus ring is missing in {dropdown menu dot tsx|DropdownMenu.tsx}.
+The type for this lives in {env dot d dot ts|env.d.ts}.
+{Handler underscore test dot go|handler_test.go} fails on my machine.
+Rename the prop in {date dash format dot ts|date-format.ts}.
+Please add the new station to stations dot json.
+Look at user service dot ts and tell me who calls it.
+Create a new file called tide alarm dot ts next to it.
+Open the config file and check the port.
+What does the orbit map file do?
+Put it in {vite dot config dot ts|vite.config.ts}.
+{Deployment dot YAML|deployment.yaml} needs two replicas, and {ingress dot yaml|ingress.yaml} needs the new host.
+In {init dot py|__init__.py} we should export the models.
+Bump the version in {cargo dot toml|Cargo.toml}.
+{Tide widget dot kt|TideWidget.kt} draws the wrong arrow when the tide turns.
+{Main activity dot K T|MainActivity.kt} should not hold the listener.
+The struct in {pressure sensor dot H|pressure_sensor.h} does not match {pressure sensor dot C|pressure_sensor.c}.
+{Ring buffer dot c|ring_buffer.c} overflows after 256 samples.
+Regenerate {package lock dot JSON|package-lock.json}.
+I moved the guard to {middleware slash auth dot go|middleware/auth.go}.
+Use the same spacing as {tide chart dot module dot css|TideChart.module.css}.
+{Error boundary dot tsx|ErrorBoundary.tsx} swallows the stack, so log it there.
+Look in {harbor card dot tsx|HarborCard.tsx}, the title is cut off.
+{Lagoon grid dot rs|lagoon_grid.rs} and {fjord grid dot rs|fjord_grid.rs} share a constant.
+Read the {open questions file|open-questions.md} and answer the first two.

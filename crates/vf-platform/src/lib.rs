@@ -7,7 +7,7 @@ mod probe_linux;
 mod report;
 
 pub use facts::{Facts, PortalFacts, WAYLAND_GLOBALS, capabilities};
-pub use report::{report, report_with_binds};
+pub use report::{Live, report, report_live};
 
 use vf_core::{Capabilities, CapabilityReport, Settings};
 
@@ -53,6 +53,10 @@ pub fn doctor_json() -> String {
         facts: Option<Facts>,
     }
     let (facts, caps) = probe_facts();
-    let doctor = Doctor { report: report(&caps, &Settings::default()), facts };
+    let settings = Settings::default();
+    // The doctor asks for no key, so it says what these facts promise.
+    let route = facts.as_ref().zip(settings.hotkeys.hold.as_ref()).and_then(|(f, hold)| f.hold_route(hold));
+    let live = Live { binds: None, reach: vf_input::Reach { route, ..Default::default() } };
+    let doctor = Doctor { report: report_live(&caps, &settings, &live), facts };
     serde_json::to_string_pretty(&doctor).expect("doctor output serializes")
 }

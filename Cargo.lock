@@ -5948,6 +5948,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "vf-context"
+version = "2.0.0"
+dependencies = [
+ "log",
+ "tempfile",
+ "vf-text",
+]
+
+[[package]]
 name = "vf-core"
 version = "2.0.0"
 dependencies = [
@@ -5967,12 +5976,20 @@ version = "2.0.0"
 dependencies = [
  "anyhow",
  "ashpd",
+ "bitflags 2.13.2",
  "futures-util",
  "handy-keys",
  "log",
+ "rustix",
  "serde",
+ "tempfile",
  "tokio",
  "vf-core",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-scanner",
+ "wayland-server",
+ "windows-sys 0.61.2",
  "x11rb",
 ]
 
@@ -6119,6 +6136,7 @@ dependencies = [
  "transcribe-cpp",
  "uuid",
  "vf-audio",
+ "vf-context",
  "vf-core",
  "vf-input",
  "vf-llm",

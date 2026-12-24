@@ -26,8 +26,8 @@
     {
       "capability": "hotkey",
       "method": "Portal",
-      "state": "Ok",
-      "why": "Works. Tap it or hold it.",
+      "state": "Degraded",
+      "why": "VoiceFlow can't ask KDE for Ctrl+Super. In Settings, pick a key like F9.",
       "fix": null
     },
     {

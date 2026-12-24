@@ -41,20 +41,10 @@ fn preferred_trigger(chord: &Chord) -> Option<String> {
     Some(parts.join("+"))
 }
 
-fn description(a: Action) -> &'static str {
-    match a {
-        Action::Hold => "VoiceFlow: tap or hold to dictate",
-        Action::Toggle => "VoiceFlow: start or stop dictation",
-        Action::FixLast => "VoiceFlow: fix the last dictation",
-        Action::PasteLast => "VoiceFlow: paste the last dictation",
-        Action::LanguageHold => "VoiceFlow: tap or hold to dictate in your second language",
-    }
-}
-
 async fn bind(gs: &GlobalShortcuts, bindings: &Hotkeys, triggers: &Triggers) -> Result<Session<GlobalShortcuts>> {
     let session = gs.create_session(Default::default()).await.context("GlobalShortcuts CreateSession")?;
     let shortcuts: Vec<NewShortcut> = bindings_of(bindings)
-        .map(|(a, c)| NewShortcut::new(a.id(), description(a)).preferred_trigger(preferred_trigger(c).as_deref()))
+        .map(|(a, c)| NewShortcut::new(a.id(), a.description()).preferred_trigger(preferred_trigger(c).as_deref()))
         .collect();
     let response = gs
         .bind_shortcuts(&session, &shortcuts, None, Default::default())
@@ -138,5 +128,9 @@ mod tests {
         assert_eq!(t("ctrl+shift+space").as_deref(), Some("CTRL+SHIFT+space"));
         assert_eq!(t("Ctrl+Super"), None);
         assert_eq!(t("Fn+V"), None);
+        for c in ["Super+F9", "Ctrl+Super", "Fn+V", "RightCtrl"] {
+            let chord = c.parse().unwrap();
+            assert_eq!(crate::portal_can_ask_for(&chord), preferred_trigger(&chord).is_some(), "{c}");
+        }
     }
 }
