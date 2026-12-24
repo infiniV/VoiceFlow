@@ -46,6 +46,7 @@ const defs = [
   { id: "space", group: "rare", label: "Add a space after each dictation", words: "blank gap" },
   { id: "apps", group: "rare", label: "Apps that need something different", help: "Terminals are already handled.", words: "clipboard copy paste shortcut ctrl v terminal program exception" },
   { id: "older", group: "rare", label: "Choices from an older version", words: "clipboard advanced reset default legacy" },
+  { id: "v1", group: "rare", label: "Copy from the older VoiceFlow", help: "Its dictations and meetings are added here. Nothing in the older one changes.", words: "import migrate v1 version 1 history transfer" },
   { id: "computer", group: "rare", label: "This computer", help: "What works here, and how to fix what doesn't.", words: "system check diagnostics wayland x11 permissions bug report version folder paths data logs" },
   { id: "setup", group: "rare", label: "Set up again", words: "onboarding welcome guide first run" },
   { id: "erase", group: "rare", label: "Erase everything", help: "Dictations, words, meetings and settings. Speech models stay.", words: "reset delete clear privacy factory" },

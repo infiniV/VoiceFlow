@@ -1,5 +1,6 @@
 use anyhow::{Context, bail};
 use rusqlite::Connection;
+use std::path::Path;
 use vf_core::Result;
 
 const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5];
@@ -92,19 +93,35 @@ WHERE kind = '"Snippet"' AND trim(coalesce(expansion, ''), char(9, 10, 13, 32)) 
   AND NOT EXISTS (SELECT 1 FROM rules r WHERE r.entry_id = dictionary.id AND lower(r.pattern) = lower(trim(term)));
 "#;
 
-pub fn migrate(conn: &mut Connection) -> Result<()> {
-    let current: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if current > VERSION {
-        bail!("database schema version {current} is newer than this build supports ({VERSION})");
+pub fn version(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row("PRAGMA user_version", [], |r| r.get(0))?)
+}
+
+/// Brings the database to [`VERSION`] in one transaction: all of it or nothing. One with data in it is copied first,
+/// beside `path`; without a copy nothing is changed.
+pub fn migrate(conn: &mut Connection, path: Option<&Path>) -> Result<()> {
+    let from = version(conn)?;
+    if from > VERSION {
+        bail!("database schema version {from} is newer than this build supports ({VERSION})");
     }
-    for (from, sql) in MIGRATIONS.iter().enumerate().skip(current as usize) {
-        let to = from + 1;
-        let tx = conn.transaction()?;
-        tx.execute_batch(sql).with_context(|| format!("migration {from} -> {to}"))?;
-        tx.pragma_update(None, "user_version", to as i64)?;
-        tx.commit()?;
-        log::info!("store migrated to schema {to}");
+    if from == VERSION {
+        return Ok(());
     }
+    let used: bool = conn.query_row("SELECT EXISTS (SELECT 1 FROM sqlite_master)", [], |r| r.get(0))?;
+    if let Some(path) = path.filter(|_| used) {
+        crate::open::back_up(conn, path, from)?;
+    }
+    let tx = conn.transaction()?;
+    for (at, sql) in MIGRATIONS.iter().enumerate().skip(from.max(0) as usize) {
+        tx.execute_batch(sql).with_context(|| format!("migration {at} -> {}", at + 1))?;
+        #[cfg(test)]
+        if std::env::var("VF_TEST_DIE_AFTER").is_ok_and(|v| v == at.to_string()) {
+            std::process::abort();
+        }
+    }
+    tx.pragma_update(None, "user_version", VERSION)?;
+    tx.commit()?;
+    log::info!("store migrated from schema {from} to {VERSION}");
     Ok(())
 }
 
@@ -208,8 +225,8 @@ mod tests {
     }
 
     #[test]
-    fn version_3_and_version_4_arrive_at_the_newest_with_every_row() {
-        for from in [3, 4] {
+    fn every_older_version_arrives_at_the_newest_with_every_row_and_a_copy_from_before() {
+        for from in 1..MIGRATIONS.len() {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("old.db");
             {
@@ -220,9 +237,9 @@ mod tests {
                 c.pragma_update(None, "user_version", from as i64).unwrap();
                 c.execute_batch(
                     r#"
-INSERT INTO dictations (created_at, raw, after_rules, pasted, words, chars, audio_ms, stt_model, delivery, uid)
-VALUES ('2026-12-24T00:00:00Z', 'hi', 'hi', 'hi', 1, 2, 900, 'm', '{"Copied":{"reason":""}}', 'a'),
-       ('2026-12-24T00:00:01Z', 'yo', 'yo', 'yo', 1, 2, 900, 'm', '{"Copied":{"reason":""}}', 'b');
+INSERT INTO dictations (created_at, raw, after_rules, pasted, words, chars, audio_ms, stt_model, delivery)
+VALUES ('2026-12-24T00:00:00Z', 'hi', 'hi', 'hi', 1, 2, 900, 'm', '{"Copied":{"reason":""}}'),
+       ('2026-12-24T00:00:01Z', 'yo', 'yo', 'yo', 1, 2, 900, 'm', '{"Copied":{"reason":""}}');
 INSERT INTO dictionary (term, heard_as, kind, expansion, source, status, created_at)
 VALUES ('Tauri', '["tory"]', '"Replacement"', NULL, '"Manual"', '"Active"', 'then'),
        ('sig', '[]', '"Snippet"', 'Best', '"Manual"', '"Active"', 'then');
@@ -235,7 +252,7 @@ INSERT INTO recording_segments (recording_id, start_ms, end_ms, speaker, text) V
                 )
                 .unwrap();
                 if from == 4 {
-                    c.execute("UPDATE dictations SET pauses = '[{\"word\":1,\"at_ms\":500}]' WHERE uid = 'a'", [])
+                    c.execute("UPDATE dictations SET pauses = '[{\"word\":1,\"at_ms\":500}]' WHERE id = 1", [])
                         .unwrap();
                 }
             }
@@ -253,6 +270,71 @@ INSERT INTO recording_segments (recording_id, start_ms, end_ms, speaker, text) V
             let meetings = store.recordings().unwrap();
             assert_eq!(meetings.len(), 1, "from {from}");
             assert_eq!(store.segments(meetings[0].id).unwrap().len(), 1, "from {from}");
+            let copy = Connection::open(dir.path().join(format!("backups/old-schema{from}.db"))).unwrap();
+            let kept: (i64, i64, i64) = copy
+                .query_row(
+                    "SELECT (SELECT count(*) FROM dictations), (SELECT count(*) FROM rules), user_version FROM pragma_user_version",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .unwrap();
+            assert_eq!(kept, (2, 1, from as i64), "the copy is from before");
         }
+    }
+
+    /// Not a test by itself: `killed_half_way` runs it in a program of its own, which dies during the migration.
+    #[test]
+    fn migrate_what_the_environment_names() {
+        if let Some(path) = std::env::var_os("VF_TEST_MIGRATE") {
+            crate::Store::open(Path::new(&path)).unwrap();
+        }
+    }
+
+    #[test]
+    fn killed_half_way_the_old_database_is_whole_and_the_next_start_finishes() {
+        for after in 1..MIGRATIONS.len() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("voiceflow.db");
+            {
+                let c = Connection::open(&path).unwrap();
+                c.execute_batch(V1).unwrap();
+                c.pragma_update(None, "journal_mode", "WAL").unwrap();
+                c.pragma_update(None, "user_version", 1).unwrap();
+                // Enough to make SQLite write unfinished changes to the disk.
+                c.execute_batch(
+                    r#"WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+                    INSERT INTO dictionary (term, heard_as, kind, expansion, source, status, created_at)
+                    SELECT 'sig' || i, '[]', '"Snippet"', printf('%.2000c', 'x'), '"Manual"', '"Active"', 'then' FROM n"#,
+                )
+                .unwrap();
+            }
+            let before = std::fs::read(&path).unwrap();
+            let died = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "schema::tests::migrate_what_the_environment_names"])
+                .env("VF_TEST_MIGRATE", &path)
+                .env("VF_TEST_DIE_AFTER", after.to_string())
+                .output()
+                .unwrap();
+            assert!(!died.status.success(), "it was to die after {after}");
+            assert!(std::fs::read(&path).unwrap() == before, "after {after}: the old file changed");
+            assert_eq!(version(&Connection::open(&path).unwrap()).unwrap(), 1, "after {after}");
+            let (store, trouble) = crate::open_for_app(&path).unwrap();
+            assert_eq!((trouble, store.rules().unwrap().len()), (None, 2000), "after {after}");
+            assert!(dir.path().join("backups/voiceflow-schema1.db").exists());
+        }
+    }
+
+    #[test]
+    fn two_copies_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("voiceflow.db");
+        let store = crate::Store::open(&path).unwrap();
+        for v in [2, 10, 9] {
+            crate::open::back_up(&store.db(), &path, v).unwrap();
+        }
+        let mut names: Vec<_> =
+            std::fs::read_dir(dir.path().join("backups")).unwrap().map(|e| e.unwrap().file_name()).collect();
+        names.sort();
+        assert_eq!(names, ["voiceflow-schema10.db", "voiceflow-schema9.db"]);
     }
 }

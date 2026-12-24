@@ -10,8 +10,8 @@ use tauri_specta::Event;
 use tokio::sync::mpsc;
 use vf_core::{
     Capabilities, CaptureSource, CheckRow, CheckState, ComputePref, DeviceKind, Fix, JobKind, JobState, MeetingSegment,
-    ModelId, ModelSpec, ModelStatus, Paths, Provider, ProviderId, Recording, RecordingId, RecordingState, Settings,
-    Speaker, SpeechEngine, TalkKey,
+    ModelId, ModelSpec, ModelStatus, Paths, Profile, ProfileKind, Provider, ProviderId, Recording, RecordingId,
+    RecordingState, Settings, Speaker, SpeechEngine, TalkKey,
 };
 use vf_meetings::{JobOutput, JobQueue, JobUpdate, Recorder};
 use vf_store::Store;
@@ -40,12 +40,9 @@ pub fn since_start_ms() -> u128 {
     STARTED.get().map(|i| i.elapsed().as_millis()).unwrap_or(0)
 }
 
-/// `VOICEFLOW_DATA_DIR`, else the platform data dir + `VoiceFlow` (CONTRACTS §2).
+/// This profile's data folder (CONTRACTS §2).
 pub fn data_dir() -> PathBuf {
-    match std::env::var_os("VOICEFLOW_DATA_DIR").filter(|v| !v.is_empty()) {
-        Some(d) => PathBuf::from(d),
-        None => dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("VoiceFlow"),
-    }
+    Profile::current().data_dir.clone()
 }
 
 /// UTC RFC 3339 with millisecond precision.
@@ -64,6 +61,10 @@ pub struct Core {
     pub app: AppHandle,
     pub paths: Paths,
     pub store: Arc<Store>,
+    /// The user's history could not be opened, and `store` holds this run's only.
+    pub stand_in: bool,
+    /// What this start has to tell the user, one sentence each.
+    pub notices: Vec<String>,
     settings: RwLock<Settings>,
     pub caps: Capabilities,
     pub stt: Arc<Supervisor>,
@@ -199,24 +200,29 @@ impl Core {
 }
 
 pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
-    let paths = Paths::under(data_dir());
+    let profile = Profile::current();
+    let paths = profile.paths();
+    let (store, trouble) = vf_store::open_for_app(&paths.db)?;
     for d in [&paths.models, &paths.recordings, &paths.audio, &paths.takes, &paths.exports, &paths.logs] {
-        std::fs::create_dir_all(d).with_context(|| format!("creating {}", d.display()))?;
+        if let Err(e) = std::fs::create_dir_all(d) {
+            log::error!("creating {}: {e}", d.display());
+        }
     }
     #[cfg(feature = "e2e")]
     vf_llm::secrets::install(Arc::new(vf_llm::secrets::FileStore::new(paths.data_dir.join("secrets.json"))));
 
     let caps = vf_platform::probe();
     log::info!("probe: {caps:?}");
-    let store = Arc::new(Store::open(&paths.db)?);
-    // Headless never reads ~/.VoiceFlow or the keyring the v1 import copies from.
-    if !headless() {
-        import_v1(&store);
-    }
-    let settings = store.settings().unwrap_or_else(|e| {
-        log::error!("stored settings unreadable, using defaults: {e:#}");
-        Settings::default()
+    let (settings, lost) = store.load_settings().unwrap_or_else(|e| {
+        log::error!("no settings, using defaults: {e:#}");
+        (Settings::default(), vec![String::new()])
     });
+    let notices = crate::notices::at_start(profile, &store, trouble.as_ref(), &lost);
+    for n in &notices {
+        log::warn!("notice: {n}");
+    }
+    let stand_in = trouble.is_some_and(|t| t.stand_in());
+    let store = Arc::new(store);
 
     let exe = std::env::current_exe().context("current exe")?;
     let stt = Arc::new(Supervisor::new(exe.clone()));
@@ -234,6 +240,8 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
         app: app.clone(),
         paths,
         store,
+        stand_in,
+        notices,
         settings: RwLock::new(settings.clone()),
         caps,
         stt,
@@ -254,8 +262,9 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
         pending_audio: Mutex::new(None),
     });
     app.manage(core.clone());
-    let repaired = recover_recordings(&core);
-    let lost = take::recover::unfinished(&core);
+    let repaired = recover_recordings(&core, |_| true);
+    // It goes by the audio files, and in a stand-in none of them has its row.
+    let lost = if stand_in { Vec::new() } else { take::recover::unfinished(&core) };
     take::spawn(core.clone(), input_rx);
     take::recover::recover(&core, lost);
     take::recover::sweep(&core);
@@ -273,6 +282,7 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
             if let Err(e) = crate::meetings::resume(&core, &repaired) {
                 log::error!("resuming transcripts: {e:#}");
             }
+            take::recover::write_waiting(&core).await;
         });
     }
     if headless() {
@@ -307,45 +317,36 @@ fn output_for(caps: &Capabilities) -> vf_output::Output {
     vf_output::Output::new(caps)
 }
 
-fn import_v1(store: &Store) {
-    let v1 = match std::env::var_os("VOICEFLOW_V1_DB") {
-        Some(p) => PathBuf::from(p),
-        None => match dirs::home_dir() {
-            Some(h) => h.join(".VoiceFlow").join("VoiceFlow.db"),
-            None => return,
-        },
-    };
-    if !v1.is_file() || store.meta("migrated_from_v1").ok().flatten().is_some() {
-        return;
-    }
-    match store.import_v1(&v1) {
-        Ok(report) => {
-            log::info!(
-                "v1 import: {} dictations, {} recordings, {} segments, settings {}",
-                report.dictations,
-                report.recordings,
-                report.segments,
-                report.settings
-            );
-            for (preset, id) in report.keyring {
-                match vf_llm::secrets::migrate_v1(&preset, &id) {
-                    Ok(true) => log::info!("v1 key for {preset} copied to provider:{}", id.0),
-                    Ok(false) => {}
-                    Err(e) => log::warn!("v1 key for {preset}: {e:#}"),
-                }
-            }
+/// The history of VoiceFlow 1 that can still be copied.
+pub fn v1_waiting(core: &Core) -> Option<PathBuf> {
+    let v1 = Profile::current().v1_db().filter(|p| p.is_file())?;
+    (!core.stand_in && core.store.imported_v1().is_ok_and(|done| !done)).then_some(v1)
+}
+
+/// Copies VoiceFlow 1's history, meetings and keys. Its folder is only read.
+pub fn import_v1(core: &Core, v1: &Path) -> anyhow::Result<vf_store::ImportReport> {
+    let report = core.store.import_v1(v1)?;
+    for (preset, id) in &report.keyring {
+        match vf_llm::secrets::migrate_v1(preset, id) {
+            Ok(true) => log::info!("v1 key for {preset} copied to provider:{}", id.0),
+            Ok(false) => {}
+            Err(e) => log::warn!("v1 key for {preset}: {e:#}"),
         }
-        Err(e) => log::error!("v1 import failed: {e:#}"),
     }
+    // Meetings v1 was closed on.
+    recover_recordings(core, |r| r.imported_from_v1);
+    Ok(report)
 }
 
 /// Repairs the recordings VoiceFlow closed on, and returns those that can be written down.
-fn recover_recordings(core: &Core) -> Vec<RecordingId> {
+pub fn recover_recordings(core: &Core, wanted: impl Fn(&Recording) -> bool) -> Vec<RecordingId> {
     let rows = core.store.recordings().unwrap_or_default();
-    let stale: Vec<Recording> =
-        rows.into_iter().filter(|r| matches!(r.state, RecordingState::Recording | RecordingState::Paused)).collect();
+    let stale = rows.into_iter().filter(|r| matches!(r.state, RecordingState::Recording | RecordingState::Paused));
+    let stale: Vec<Recording> = stale.filter(|r| wanted(r)).collect();
     let mut repaired = Vec::new();
-    let fixed = vf_meetings::recover(&core.paths.recordings, &stale);
+    // Repairing writes to the file, so one that is still v1's is left as it is.
+    let ours: Vec<Recording> = stale.iter().filter(|r| core.store.owns(&r.audio_path)).cloned().collect();
+    let fixed = vf_meetings::recover(&core.paths.recordings, &ours);
     for mut r in stale {
         match fixed.iter().find(|f| f.id == r.id) {
             Some(f) => {
@@ -356,6 +357,7 @@ fn recover_recordings(core: &Core) -> Vec<RecordingId> {
                     repaired.push(r.id);
                 }
             }
+            None if r.audio_path.is_file() => r.state = RecordingState::Finished,
             None => {
                 r.state = RecordingState::Finished;
                 r.transcript =
@@ -392,15 +394,20 @@ pub fn reopen_mic(core: &Arc<Core>) {
 
 #[cfg(target_os = "linux")]
 fn ensure_desktop_file() {
+    let profile = Profile::current();
+    if profile.kind == ProfileKind::Test {
+        return;
+    }
     let Some(dir) = dirs::data_dir().map(|d| d.join("applications")) else { return };
-    let path = dir.join(format!("{}.desktop", vf_input::APP_ID));
+    let path = dir.join(format!("{}.desktop", profile.app_id));
     if path.exists() {
         return;
     }
     let Ok(exe) = std::env::current_exe() else { return };
     let body = format!(
-        "[Desktop Entry]\nType=Application\nName=VoiceFlow\nComment=Voice to text\nExec={}\nIcon=voiceflow\n\
+        "[Desktop Entry]\nType=Application\nName={}\nComment=Voice to text\nExec={}\nIcon=voiceflow\n\
          Terminal=false\nCategories=Utility;Accessibility;\nNoDisplay=true\n",
+        profile.name,
         exe.display()
     );
     match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, body)) {

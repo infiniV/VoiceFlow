@@ -4,11 +4,15 @@
 `voiceflow.desktop` is the launcher entry. `io.github.infiniv.VoiceFlow.desktop` is hidden; the desktop portal looks for a
 file with that name before it accepts our hotkey. Neither starts VoiceFlow at login: the app does that when asked.
 
+`build-linux.sh` and the release workflow set `VOICEFLOW_CHANNEL=release`. A build without it is "VoiceFlow Dev", with its own
+folder, ids and keys, and `verify-linux.sh` refuses to ship it.
+
 | Do | Command |
 |---|---|
 | Test the checks (about 20 s, no Rust build) | `python3 scripts/release/test_release.py` |
 | Check the workflows | `scripts/ci/lint-workflows.sh` |
 | Check that versions agree | `scripts/release/preflight.sh` |
+| See that a build uses the release data folder and names | `scripts/release/is-release.sh BINARY` |
 | Build the packages, in Debian 12 | `docs/v2/LAPTOP-CHECKS.md`, U11 |
 | Check built packages | `scripts/release/verify-linux.sh dist-release` |
 | Start an unpacked package, nothing on screen, nothing installed | `scripts/release/start-headless.sh UNPACKED/usr/bin/voiceflow` |

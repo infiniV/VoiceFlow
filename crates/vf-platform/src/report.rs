@@ -203,7 +203,7 @@ fn bind_snippet(caps: &Capabilities, chord: &Chord) -> Fix {
         // The portal's global shortcut needs no `voiceflow` on PATH and reports both press and release.
         (_, Some(Compositor::Hyprland)) if caps.hotkey.contains(&HotkeyMethod::Portal) => {
             let keys = Hotkeys { hold: Some(chord.clone()), ..Hotkeys::default() };
-            let target = vf_input::BindTarget::Global(vf_input::APP_ID);
+            let target = vf_input::BindTarget::Global(vf_input::app_id());
             (
                 "Add to ~/.config/hypr/bindings.lua",
                 vf_input::hyprland_snippet(&keys, target, vf_input::HyprSyntax::Lua).unwrap_or_default(),

@@ -29,7 +29,9 @@ pub use snippet::{BindTarget, HyprSyntax, compositor_snippet, hyprland_snippet};
 pub use watchdog::{STUCK_AFTER, Watchdog};
 
 /// The app id portals key on (CONTRACTS §2).
-pub const APP_ID: &str = "io.github.infiniv.VoiceFlow";
+pub fn app_id() -> &'static str {
+    &vf_core::Profile::current().app_id
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Action {
@@ -63,14 +65,15 @@ impl Action {
 
     /// What the desktop shows next to the key.
     #[cfg(target_os = "linux")]
-    pub(crate) fn description(self) -> &'static str {
-        match self {
-            Action::Hold => "VoiceFlow: tap or hold to dictate",
-            Action::Toggle => "VoiceFlow: start or stop dictation",
-            Action::FixLast => "VoiceFlow: fix the last dictation",
-            Action::PasteLast => "VoiceFlow: paste the last dictation",
-            Action::LanguageHold => "VoiceFlow: tap or hold to dictate in your second language",
-        }
+    pub(crate) fn description(self) -> String {
+        let what = match self {
+            Action::Hold => "tap or hold to dictate",
+            Action::Toggle => "start or stop dictation",
+            Action::FixLast => "fix the last dictation",
+            Action::PasteLast => "paste the last dictation",
+            Action::LanguageHold => "tap or hold to dictate in your second language",
+        };
+        format!("{}: {what}", vf_core::Profile::current().name)
     }
 
     pub fn from_id(id: &str) -> Option<Action> {

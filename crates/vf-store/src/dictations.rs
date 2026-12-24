@@ -1,10 +1,11 @@
 use crate::Store;
-use crate::codec::{dec, enc, opt_u64_col, path_text, u64_col};
-use anyhow::ensure;
+use crate::codec::{dec_or, enc, opt_u64_col, path_text, u64_col};
+use anyhow::{Context, ensure};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::path::{Path, PathBuf};
 use vf_core::{
-    AppId, DictationId, DictationRecord, HistoryQuery, Language, ModelId, Outcome, Page, Result, Retention, Stats,
+    AppId, Delivery, DictationId, DictationRecord, HistoryQuery, Language, ModelId, Outcome, Page, Result, Retention,
+    Stats, remove_inside,
 };
 
 const COLS: &str = "id, created_at, app_id, raw, after_rules, after_llm, pasted, fin, edit_rate, audio_ms, stt_model, \
@@ -45,7 +46,7 @@ fn row_to_dictation(r: &Row<'_>) -> rusqlite::Result<DictationRecord> {
         t_rules_ms: u64_col(r, 14)?,
         t_llm_ms: opt_u64_col(r, 15)?,
         t_paste_ms: u64_col(r, 16)?,
-        delivery: dec(r, 17)?,
+        delivery: dec_or(r, 17, Delivery::Copied { reason: String::new() })?,
         saved: r.get(18)?,
         outcome: r.get::<_, Option<String>>(19)?.map(|o| {
             // One row a newer build wrote must not hide the whole list.
@@ -113,28 +114,33 @@ pub(crate) fn insert_dictation(conn: &Connection, d: &DictationRecord, audio_pat
 }
 
 impl Store {
-    /// Where a stored audio path points. Paths from before 2.0 and v1 are absolute, and `join` keeps those.
-    fn audio_file(&self, stored: &str) -> PathBuf {
-        self.root.as_deref().unwrap_or(Path::new("")).join(stored)
+    /// Where a stored audio path points. Paths from before 2.0 are absolute, and `join` keeps those.
+    pub(crate) fn audio_file(&self, stored: &str) -> PathBuf {
+        match &self.root {
+            Some(root) if !stored.is_empty() => root.join(stored),
+            _ => stored.into(),
+        }
+    }
+
+    /// The opposite of `audio_file`.
+    pub(crate) fn stored_path(&self, path: &Path) -> String {
+        let real = path.parent().and_then(|d| d.canonicalize().ok()).zip(path.file_name()).map(|(d, f)| d.join(f));
+        let inside = self.root.as_ref().zip(real).and_then(|(root, p)| Some(p.strip_prefix(root).ok()?.to_path_buf()));
+        path_text(inside.as_deref().unwrap_or(path))
+    }
+
+    /// Is this file really in the data folder?
+    pub fn owns(&self, path: &Path) -> bool {
+        self.root.as_ref().zip(path.canonicalize().ok()).is_some_and(|(root, p)| p.starts_with(root))
     }
 
     /// Deletes an audio file of ours and returns its path. A file outside the data folder (v1's, or behind a link) is
     /// left alone.
-    fn remove_audio(&self, stored: &str) -> Result<Option<PathBuf>> {
-        let path = self.audio_file(stored);
-        let ours = match (&self.root, path.canonicalize()) {
-            (Some(root), Ok(real)) => real.starts_with(root),
-            _ => false,
-        };
-        if !ours {
-            return Ok(None);
-        }
-        match std::fs::remove_file(&path) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                Err(anyhow::Error::from(e).context(format!("deleting {}", path.display())))
-            }
-            _ => Ok(Some(path)),
-        }
+    pub(crate) fn remove_audio(&self, stored: &str) -> Result<Option<PathBuf>> {
+        let Some(root) = self.root.as_ref().filter(|_| !stored.is_empty()) else { return Ok(None) };
+        let path = root.join(stored);
+        let gone = remove_inside(root, &path).with_context(|| format!("deleting {}", path.display()))?;
+        Ok(gone.then_some(path))
     }
 
     /// Writes the row of a take that has just begun. It has no outcome until `finish_take`.

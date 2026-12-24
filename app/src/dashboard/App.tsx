@@ -12,7 +12,7 @@ import { MeetingRecorderPage } from "@/dashboard/routes/meetings/MeetingRecorder
 import { MeetingDetailPage } from "@/dashboard/routes/meetings/MeetingDetail";
 import { stopped } from "@/dashboard/routes/meetings/news";
 import { SettingsPage } from "@/dashboard/routes/Settings";
-import { SpeechModelPage } from "@/dashboard/routes/SpeechModel";
+import { NEEDS_MODEL, SpeechModelPage } from "@/dashboard/routes/SpeechModel";
 import { ThisComputerPage } from "@/dashboard/routes/ThisComputer";
 import { OnboardingPage } from "@/dashboard/routes/Onboarding";
 import { Light } from "@/dashboard/components/Light";
@@ -63,11 +63,11 @@ function Shell() {
       navigate("/onboarding", { replace: true });
       return;
     }
-    // A v1 import (or a deleted file) can leave onboarding done with no usable model; check once per launch so
-    // deleting a model in Settings doesn't bounce the user away.
+    // An upgrade (or a deleted file) can leave a user who is set up without a usable model. That needs a download, not
+    // setup again. Once per launch, so deleting a model in Settings doesn't bounce the user away.
     if (!models.data || modelChecked.current) return;
     modelChecked.current = true;
-    if (needsModel(models.data, settings.stt.model)) navigate("/onboarding?step=2", { replace: true });
+    if (needsModel(models.data, settings.stt.model)) navigate("/settings/model", { replace: true, state: NEEDS_MODEL });
   }, [settings, models.data, location.pathname, navigate]);
   return (
     <div className="shell">
@@ -116,9 +116,20 @@ export function AppRoutes() {
   );
 }
 
+/** What happened to the user's files at this start. It stays up, also over setup, until it is dismissed. */
+function Notices() {
+  const toast = useToast();
+  const { data } = useLoad(() => commands.notices());
+  useEffect(() => {
+    for (const says of data ?? []) toast.push(says, { ms: 12 * 3_600_000 });
+  }, [data, toast]);
+  return null;
+}
+
 export function Providers({ children }: { children: React.ReactNode }) {
   return (
     <ToastProvider>
+      <Notices />
       <SettingsProvider>{children}</SettingsProvider>
     </ToastProvider>
   );

@@ -9,7 +9,7 @@ mod protocol;
 
 use crate::keys::{keysym, modifier_keysym_code};
 use crate::reach::{Route, only_a_tap};
-use crate::{APP_ID, Action, HotkeyEvent, bindings_of};
+use crate::{Action, HotkeyEvent, app_id, bindings_of};
 use anyhow::{Context, anyhow};
 use protocol::vicinae::{vicinae_hotkey_manager_v1 as v_manager, vicinae_hotkey_v1 as v_hotkey};
 use protocol::xx::{xx_hotkey_manager_v1 as x_manager, xx_hotkey_v1 as x_hotkey};
@@ -192,7 +192,7 @@ impl Client {
         let manager = if let Ok(m) = globals.bind(&qh, 1..=1, ()) {
             Manager::Vicinae(m)
         } else if let Ok(m) = globals.bind::<x_manager::XxHotkeyManagerV1, _, _>(&qh, 1..=1, ()) {
-            m.set_app_id(APP_ID.into());
+            m.set_app_id(app_id().into());
             Manager::Xx(m)
         } else {
             return Err(NoClient::NoProtocol);
@@ -205,7 +205,7 @@ impl Client {
         match &self.manager {
             Manager::Vicinae(m) => {
                 let mods = v_manager::Modifiers::from_bits_truncate(mods);
-                Object::Vicinae(m.bind(sym, mods, None, APP_ID.into(), description.into(), &qh, id))
+                Object::Vicinae(m.bind(sym, mods, None, app_id().into(), description.into(), &qh, id))
             }
             Manager::Xx(m) => {
                 let o = m.create_hotkey(&qh, id);
@@ -441,7 +441,7 @@ impl Worker {
             };
             for way in ways {
                 self.next_id += 1;
-                let object = client.ask(self.next_id, way, slot.action.description());
+                let object = client.ask(self.next_id, way, &slot.action.description());
                 slot.asked.push(Asked { id: self.next_id, object, bound: false, down: false });
             }
         }

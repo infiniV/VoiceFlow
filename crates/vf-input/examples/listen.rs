@@ -7,7 +7,7 @@
 use std::path::Path;
 use std::time::Duration;
 use vf_core::{Capabilities, Compositor, HotkeyMethod, Hotkeys, MethodPref, Os, OverlayMethod, Session};
-use vf_input::{APP_ID, BindTarget, HyprSyntax};
+use vf_input::{BindTarget, HyprSyntax, app_id};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -51,9 +51,9 @@ async fn main() -> anyhow::Result<()> {
     println!("reach: {:?}", handle.reach());
     if method == HotkeyMethod::Portal {
         println!("\nHyprland >= 0.56 (hyprland.lua):");
-        print!("{}", vf_input::hyprland_snippet(&bindings, BindTarget::Global(APP_ID), HyprSyntax::Lua).unwrap());
+        print!("{}", vf_input::hyprland_snippet(&bindings, BindTarget::Global(app_id()), HyprSyntax::Lua).unwrap());
         println!("\nHyprland <= 0.55 (hyprland.conf):");
-        print!("{}", vf_input::hyprland_snippet(&bindings, BindTarget::Global(APP_ID), HyprSyntax::Conf).unwrap());
+        print!("{}", vf_input::hyprland_snippet(&bindings, BindTarget::Global(app_id()), HyprSyntax::Conf).unwrap());
     }
     println!("\ncompositor-bind fallback:");
     let snippet = vf_input::compositor_snippet(&Compositor::Hyprland, &bindings, Path::new("/usr/bin/voiceflow"));
