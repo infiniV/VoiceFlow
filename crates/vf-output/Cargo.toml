@@ -27,7 +27,7 @@ evdev = "0.13.2"
 libc = "0.2"
 x11rb = { version = "0.13.2", features = ["xtest"] }
 # The version vf-input uses for the hotkey portal, and the D-Bus library under it.
-ashpd = { version = "0.14.3", default-features = false, features = ["tokio", "remote_desktop"] }
+ashpd = { version = "0.14.3", default-features = false, features = ["tokio", "remote_desktop", "screencast"] }
 zbus = { version = "6", default-features = false, features = ["tokio", "proxy", "service"] }
 futures-util = { version = "0.3", default-features = false }
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "macros"] }

@@ -105,9 +105,9 @@ async fn active_of(conn: &Connection, app: &Object) -> Result<Option<Window>> {
 
 /// What the program calls itself, or the name of its file if only that says it is a terminal.
 async fn name_of(conn: &Connection, (to, path): &Object) -> Result<String> {
-    let props = fdo::PropertiesProxy::builder(conn).destination(to.as_str())?.path(path)?.build().await?;
-    let name = props.get(ACCESSIBLE.try_into()?, "Name").await?;
-    let name = name.downcast_ref::<&str>()?.to_owned();
+    let props = Some("org.freedesktop.DBus.Properties");
+    let reply = conn.call_method(Some(to.as_str()), path, props, "Get", &(ACCESSIBLE, "Name")).await?;
+    let name: String = reply.body().deserialize::<zbus::OwnedVariant>()?.try_into()?;
     if is_terminal(&AppId(name.clone())) || DESKTOP.contains(&name.as_str()) {
         return Ok(name);
     }

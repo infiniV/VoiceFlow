@@ -107,7 +107,7 @@ async fn load(conn: &Connection, front: &Shared) -> Result<()> {
     let me = conn.unique_name().context("no address on the bus")?;
     let dir = std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?;
     let file = std::path::Path::new(&dir).join(format!("{name}.js"));
-    tokio::fs::write(&file, SCRIPT.replace("ME", me.as_str())).await?;
+    std::fs::write(&file, SCRIPT.replace("ME", me.as_str()))?;
 
     let scripting = Some(SCRIPTING);
     // One from an earlier run of this profile.
