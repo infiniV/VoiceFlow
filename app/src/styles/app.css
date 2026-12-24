@@ -586,14 +586,6 @@
     grid-column: 1 / -1;
     padding: var(--s2) 0;
   }
-  details.more {
-    margin-top: var(--s6);
-    border-top: 1px solid var(--rule);
-  }
-  details.more summary {
-    padding: var(--s4) 0;
-    font: var(--t-head);
-  }
   .empty {
     display: grid;
     gap: var(--s3);

@@ -191,10 +191,11 @@ fn card(
     app: Option<&AppId>,
     out: &Output,
     reached: Reached,
+    fix: Option<Chord>,
     mic: impl FnOnce() -> Option<String>,
 ) -> Option<Pill> {
-    // The fix key opens a page that cannot try a take again yet, so no key is named.
-    let no_text = |kept| Pill::NoText { kept, retry: None };
+    // The fix key opens the Dictation page on a take like this with Try again ready (`wantsRetry` in takes.ts).
+    let no_text = |kept| Pill::NoText { kept, retry: fix.filter(|_| kept) };
     Some(match outcome {
         Outcome::Delivered => match delivery {
             Delivery::Pasted { .. } => Pill::Sent,
@@ -255,7 +256,9 @@ pub fn heard(core: &Core, s: SessionId, voice: bool) {
 
 pub fn ended(core: &Core, s: SessionId, outcome: &Outcome, row: &DictationRecord, out: &Output, reached: Reached) {
     let mic = || lock(&core.mic).as_ref().map(|m| m.info().name.clone());
-    let card = card(outcome, &row.delivery, row.app.as_ref(), out, reached, mic);
+    // A take that has text opens for a correction instead.
+    let fix = core.settings().hotkeys.fix_last.filter(|_| row.pasted.is_empty());
+    let card = card(outcome, &row.delivery, row.app.as_ref(), out, reached, fix, mic);
     update(core, |state| state.end(s, card));
 }
 
@@ -406,9 +409,11 @@ mod tests {
 
     #[test]
     fn every_outcome_has_its_card() {
+        let key = || Some(Chord(vec![Key::F(8)]));
         let show = |outcome: Outcome, delivery: Delivery, reached| {
-            card(&outcome, &delivery, None, &Output::default(), reached, || Some("Blue Yeti".into()))
+            card(&outcome, &delivery, None, &Output::default(), reached, key(), || Some("Blue Yeti".into()))
         };
+        let try_again = || Some(Pill::NoText { kept: true, retry: key() });
         let pasted = || Delivery::Pasted { method: InjectMethod::VirtualKeyboard };
         let on_clipboard = || Delivery::Copied { reason: String::new() };
         let empty = |why| show(Outcome::Empty { why }, on_clipboard(), Reached::Audio);
@@ -420,8 +425,11 @@ mod tests {
         ));
         assert_eq!(empty(Empty::NoSpeech), Some(Pill::NothingHeard));
         assert_eq!(empty(Empty::DeadMic), Some(Pill::Silent { mic: Some("Blue Yeti".into()) }));
-        assert_eq!(empty(Empty::MissedSpeech), Some(no_text()));
-        assert_eq!(failed(Reached::Audio), Some(no_text()));
+        assert_eq!(empty(Empty::MissedSpeech), try_again());
+        assert_eq!(failed(Reached::Audio), try_again());
+        let missed = Outcome::Empty { why: Empty::MissedSpeech };
+        let no_key = card(&missed, &on_clipboard(), None, &Output::default(), Reached::Audio, None, || None);
+        assert_eq!(no_key, Some(no_text()));
         assert_eq!(failed(Reached::NoAudio), Some(Pill::NoText { kept: false, retry: None }));
         assert_eq!(failed(Reached::NoMic), Some(Pill::NoMic));
         assert_eq!(show(Outcome::TooShort, on_clipboard(), Reached::Audio), Some(Pill::NothingHeard));
