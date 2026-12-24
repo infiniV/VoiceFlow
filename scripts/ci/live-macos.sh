@@ -39,7 +39,8 @@ pnpm -C app exec tauri build --debug --bundles app --features e2e
 app=$PWD/${CARGO_TARGET_DIR:-target}/debug/bundle/macos/VoiceFlow.app
 vf=$app/Contents/MacOS/voiceflow
 plutil -extract LSUIElement raw "$app/Contents/Info.plist" | grep -qx true && echo "PASS no Dock icon in the plist" || { echo "FAIL LSUIElement"; bad=1; }
-export VOICEFLOW_DATA_DIR=$(mktemp -d)
+VOICEFLOW_DATA_DIR=$(mktemp -d)
+export VOICEFLOW_DATA_DIR
 python3 scripts/ci/pill_picture.py wav "$out/tone.wav"
 "$vf" doctor >"$out/doctor.json"
 grep -q '"MacEventTap"' "$out/doctor.json" && echo "PASS doctor" || { echo "FAIL doctor"; bad=1; }

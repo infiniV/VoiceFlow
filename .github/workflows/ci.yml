@@ -38,6 +38,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends rpm rpm2cpio cpio squashfs-tools desktop-file-utils
       - run: python3 scripts/release/test_release.py
       - run: python3 scripts/ci/pill_picture.py test
+      - run: python3 scripts/release/runtime-dlls.py --test
 
   linux:
     name: check (ubuntu-24.04)
