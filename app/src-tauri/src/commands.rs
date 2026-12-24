@@ -749,17 +749,34 @@ pub async fn recording_export(app: AppHandle, id: RecordingId, format: ExportFor
 #[tauri::command]
 pub async fn recording_import(app: AppHandle, path: PathBuf) -> Res<Recording> {
     let core = core::get(&app);
-    let info = vf_meetings::read_wav_info(&path)?;
     let now = now_iso();
-    let file = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| "import.wav".into());
-    let dest = core.paths.recordings.join(format!("import-{}-{}", core::file_name_safe(&now), file));
-    std::fs::copy(&path, &dest).map_err(|e| anyhow::anyhow!("copying {}: {e}", path.display()))?;
-    let channels = info.channels.min(2) as u8;
+    let (dest, channels, duration_ms) = match vf_meetings::read_wav_info(&path) {
+        Ok(info) if info.sample_rate == vf_core::SAMPLE_RATE => {
+            let file =
+                path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| "import.wav".into());
+            let dest = core.paths.recordings.join(format!("import-{}-{}", core::file_name_safe(&now), file));
+            std::fs::copy(&path, &dest).map_err(|e| anyhow::anyhow!("copying {}: {e}", path.display()))?;
+            (dest, info.channels.min(2) as u8, info.frames_on_disk() * 1000 / info.sample_rate.max(1) as u64)
+        }
+        _ => {
+            let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "import".into());
+            let dest = core.paths.recordings.join(format!(
+                "import-{}-{}.wav",
+                core::file_name_safe(&now),
+                core::file_name_safe(&stem)
+            ));
+            let (src, out) = (path.clone(), dest.clone());
+            let info = tokio::task::spawn_blocking(move || vf_audio::decode::decode_to_wav(&src, &out))
+                .await
+                .map_err(|e| anyhow::anyhow!("decode task: {e}"))??;
+            (dest, info.channels as u8, info.duration_ms)
+        }
+    };
     let mut rec = Recording {
         id: RecordingId(0),
         title: path.file_stem().map(|s| s.to_string_lossy().into_owned()),
         audio_path: dest,
-        duration_ms: info.frames_on_disk() * 1000 / info.sample_rate.max(1) as u64,
+        duration_ms,
         channels,
         sources: if channels == 2 { vec![DeviceKind::Mic, DeviceKind::Loopback] } else { vec![DeviceKind::Mic] },
         state: RecordingState::Finished,

@@ -5,6 +5,7 @@ pub mod core;
 mod e2e;
 pub mod events;
 mod runtime;
+pub mod transcribe_cli;
 mod tray;
 mod windows;
 
@@ -111,7 +112,7 @@ fn handle_cli(app: &tauri::AppHandle, cli: Cli) {
         }
         #[cfg(feature = "e2e")]
         Cli::E2eCall { command, args, out } => e2e::call(app, command, args, out),
-        Cli::Doctor { .. } | Cli::SttWorker => {}
+        Cli::Doctor { .. } | Cli::SttWorker | Cli::Transcribe { .. } => {}
     }
 }
 
