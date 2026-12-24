@@ -301,9 +301,7 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
         let core = core.clone();
         tauri::async_runtime::spawn_blocking(move || {
             reopen_mic(&core);
-            if !headless() {
-                core.mics.follow();
-            }
+            core.mics.follow();
         });
     }
     {
