@@ -1,5 +1,7 @@
 //! Live check: `deliver -- [--inject vk,uinput,xtest,wtype] [--chord shift-insert|ctrl-v|ctrl-shift-v]
-//! [--bench N] [--hold MS] TEXT`. Prints the delivery, both selections before and 2 s after, and timings.
+//! [--bench N] [--hold MS] [--type] [--dry-run] TEXT`. Prints the delivery, both selections before and 2 s after,
+//! and timings. `--type` delivers in "Type it out" mode; `--dry-run` only prints the typing keymaps and key codes,
+//! sending nothing.
 
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -65,6 +67,8 @@ fn main() -> anyhow::Result<()> {
     let mut hold = 2000u64;
     let mut text = None;
     let mut expect: Option<String> = None;
+    let mut mode = vf_core::OutputMode::Paste;
+    let mut dry_run = false;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--inject" => {
@@ -90,11 +94,23 @@ fn main() -> anyhow::Result<()> {
             }
             "--bench" => bench = args.next().and_then(|n| n.parse().ok()).unwrap_or(20),
             "--expect-addr" => expect = args.next(),
+            "--type" => mode = vf_core::OutputMode::Type,
+            "--dry-run" => dry_run = true,
             "--hold" => hold = args.next().and_then(|n| n.parse().ok()).unwrap_or(2000),
             _ => text = Some(a),
         }
     }
     let text = text.expect("usage: deliver [options] TEXT");
+    if dry_run {
+        #[cfg(target_os = "linux")]
+        for (i, chunk) in vf_output::typing_plan(&text).iter().enumerate() {
+            println!("chunk {i}: {} keys, evdev codes {:?}\n{}", chunk.keysyms.len(), chunk.keys, chunk.keymap);
+        }
+        #[cfg(not(target_os = "linux"))]
+        println!("typing keymaps are Linux-only");
+        println!("dry run: no keys sent");
+        return Ok(());
+    }
     let caps = Capabilities {
         os: vf_core::Os::Linux,
         session: Session::Wayland { compositor: Compositor::Hyprland },
@@ -106,7 +122,7 @@ fn main() -> anyhow::Result<()> {
         tray: true,
         loopback: true,
     };
-    let settings = vf_core::Output { chord, ..Default::default() };
+    let settings = vf_core::Output { chord, mode, ..Default::default() };
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     rt.block_on(async {
         let t = Instant::now();

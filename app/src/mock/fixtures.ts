@@ -35,7 +35,7 @@ export function settingsFixture(): Settings_Serialize {
       scratch_that: true,
       cleanup: { enabled: false, provider: null, model: "", style: "Natural" },
     },
-    output: { mode: "Paste", chord: "Auto", restore_clipboard: true, prepend_space: false, per_app: [] },
+    output: { mode: "Paste", chord: "Auto", restore_clipboard: true, prepend_space: false, append_space: false, per_app: [] },
     ui: { theme: "System", overlay: true, overlay_position: "Bottom", reduced_motion: false },
     history: { retention: "Days90", keep_audio: false },
     meetings: {

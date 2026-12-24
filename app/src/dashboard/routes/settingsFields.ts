@@ -77,6 +77,7 @@ export const fields: Field[] = [
   },
   { path: "output.restore_clipboard", section: "output", label: "Restore clipboard after paste", kind: bool },
   { path: "output.prepend_space", section: "output", label: "Add a leading space", kind: bool },
+  { path: "output.append_space", section: "output", label: "Add a trailing space", help: "Lets back-to-back dictations flow.", kind: bool },
   { path: "output.per_app", section: "output", label: "Per-app overrides", help: "Different paste shortcut, cleanup or style for one app.", kind: { type: "perApp" } },
 
   { path: "ui.theme", section: "ui", label: "Theme", kind: { type: "enum", options: opts(["System", "System"], ["Dark", "Dark"], ["Light", "Light"]) } },

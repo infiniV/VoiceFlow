@@ -602,6 +602,8 @@ export type Output_Deserialize = {
 	chord?: PasteChord,
 	restore_clipboard?: boolean,
 	prepend_space?: boolean,
+	/**  Adds one trailing space so back-to-back dictations flow. */
+	append_space?: boolean,
 	per_app?: AppOverride_Deserialize[],
 };
 
@@ -610,6 +612,8 @@ export type Output_Serialize = {
 	chord: PasteChord,
 	restore_clipboard: boolean,
 	prepend_space: boolean,
+	/**  Adds one trailing space so back-to-back dictations flow. */
+	append_space: boolean,
 	per_app: AppOverride_Serialize[],
 };
 

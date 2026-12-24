@@ -14,7 +14,9 @@ use std::time::Duration;
 
 use vf_core::{AppId, Capabilities, Delivery, PasteChord, Result};
 
-pub use pipeline::{ClipboardSink, Injector, ModifierProbe};
+#[cfg(target_os = "linux")]
+pub use linux::typing::{Chunk as TypingChunk, plan as typing_plan};
+pub use pipeline::{ClipboardSink, Injector, ModifierProbe, Typer};
 
 /// Grace after the hotkey's modifiers are released, before the chord is sent.
 pub const MODIFIER_GRACE: Duration = Duration::from_millis(150);
@@ -32,6 +34,7 @@ impl Output {
             inner: Arc::new(pipeline::Pipeline {
                 clipboard,
                 injectors,
+                typer: platform_typer(caps),
                 probe: None,
                 grace: MODIFIER_GRACE,
                 platform_block: platform_block(),
@@ -58,7 +61,8 @@ impl Output {
     }
 
     /// Sets CLIPBOARD and PRIMARY, waits for modifiers to be released, sends the paste chord through the first
-    /// working injector, then restores the previous clipboard. Never sends Enter (R17).
+    /// working injector, then restores the previous clipboard. In `OutputMode::Type` it types the text instead and
+    /// pastes only if no typing method works. Never sends Enter (R17).
     pub async fn deliver(&self, text: &str, app: Option<&AppId>, settings: &vf_core::Output) -> Result<Delivery> {
         let inner = self.inner.clone();
         let text = text.to_owned();
@@ -125,6 +129,21 @@ fn platform_parts(_caps: &Capabilities) -> (Arc<dyn ClipboardSink>, Vec<Arc<dyn 
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 fn platform_parts(_caps: &Capabilities) -> (Arc<dyn ClipboardSink>, Vec<Arc<dyn Injector>>) {
     (Arc::new(arboard_clip::ArboardClipboard::new()), vec![])
+}
+
+/// Types text for `OutputMode::Type`; `None` where no typing method is built.
+fn platform_typer(caps: &Capabilities) -> Option<Arc<dyn Typer>> {
+    #[cfg(target_os = "linux")]
+    return Some(Arc::new(linux::typing::LinuxTyper::new(caps)));
+    #[cfg(target_os = "macos")]
+    return Some(Arc::new(macos::CgEventTyper));
+    #[cfg(target_os = "windows")]
+    return Some(Arc::new(windows::SendInputTyper));
+    #[allow(unreachable_code)]
+    {
+        let _ = caps;
+        None
+    }
 }
 
 /// A reason the foreground window cannot receive injected keys (Windows UIPI).

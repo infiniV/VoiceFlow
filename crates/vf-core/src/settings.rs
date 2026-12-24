@@ -112,6 +112,8 @@ pub struct Output {
     pub chord: PasteChord,
     pub restore_clipboard: bool,
     pub prepend_space: bool,
+    /// Adds one trailing space so back-to-back dictations flow.
+    pub append_space: bool,
     pub per_app: Vec<AppOverride>,
 }
 
@@ -270,6 +272,7 @@ impl Default for Output {
             chord: PasteChord::Auto,
             restore_clipboard: true,
             prepend_space: false,
+            append_space: false,
             per_app: Vec::new(),
         }
     }
@@ -376,6 +379,7 @@ mod tests {
                 chord: PasteChord::CtrlShiftV,
                 restore_clipboard: false,
                 prepend_space: true,
+                append_space: true,
                 per_app: vec![AppOverride {
                     app: AppId("foot".into()),
                     chord: Some(PasteChord::ShiftInsert),
