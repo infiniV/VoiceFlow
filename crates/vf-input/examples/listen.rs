@@ -1,4 +1,4 @@
-//! `cargo run -p vf-input --example listen -- [portal|evdev|x11] [seconds]`
+//! `cargo run -p vf-input --example listen -- [portal|evdev|x11|mac|win] [seconds]`
 //!
 //! Registers Hold = Ctrl+Super and Toggle = Super+F9 on one backend, prints what the backend
 //! bound, the Hyprland lines that route keys to it, and every event until the timeout.
@@ -16,6 +16,8 @@ async fn main() -> anyhow::Result<()> {
         "portal" => HotkeyMethod::Portal,
         "evdev" => HotkeyMethod::Evdev,
         "x11" => HotkeyMethod::X11,
+        "mac" => HotkeyMethod::MacEventTap,
+        "win" => HotkeyMethod::WinHook,
         other => anyhow::bail!("unknown method {other}"),
     };
     let secs: u64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(30);

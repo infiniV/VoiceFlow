@@ -1,3 +1,4 @@
+import type { Take } from "@/dashboard/takes";
 import type {
   CapabilityReport_Serialize,
   DeviceInfo,
@@ -30,7 +31,7 @@ export function settingsFixture(): Settings_Serialize {
       method: "Auto",
     },
     audio: { input: null, cues: true },
-    stt: { model: "parakeet-tdt-0.6b-v3", language: "Auto", compute: "Auto", alt_language: { Code: "en" }, unload_after: "Min15" },
+    stt: { model: "cohere-2-nano-q8", language: "Auto", compute: "Auto", alt_language: { Code: "en" }, unload_after: "Min15" },
     text: {
       fillers: true,
       spoken_punctuation: false,
@@ -61,12 +62,12 @@ export function settingsFixture(): Settings_Serialize {
 
 const delivery = { Pasted: { method: "VirtualKeyboard" as const } };
 
-function record(
+export function record(
   id: number,
   minutesAgo: number,
   pasted: string,
-  extra: Partial<DictationRecord_Serialize> = {},
-): DictationRecord_Serialize {
+  extra: Partial<Take> = {},
+): Take {
   return {
     id,
     created_at: at(minutesAgo),
@@ -75,6 +76,7 @@ function record(
     after_rules: pasted,
     after_llm: null,
     pasted,
+    pauses: [],
     fin: null,
     edit_rate: null,
     audio_ms: 4200,
@@ -94,7 +96,7 @@ function record(
   };
 }
 
-export function historyFixture(): DictationRecord_Serialize[] {
+export function historyFixture(): Take[] {
   return [
     record(12, 4, "Can you deploy the cooper net ease cluster before the standup tomorrow?", { app: "slack" }),
     record(11, 22, "The quarterly numbers look good, let's ship the release notes on Friday.", { app: "thunderbird" }),
@@ -111,6 +113,41 @@ export function historyFixture(): DictationRecord_Serialize[] {
     record(8, 60 * 27, "Wayland layer shell keeps the overlay above full screen apps.", { app: "obsidian" }),
   ];
 }
+
+/** A long prompt with three pauses, the way the speech worker hands it over: pieces of text and when each one starts. */
+const LONG: [number, string][] = [
+  [0, "The upload queue in parcel-tracker loses jobs when the laptop goes to sleep. I think the worker holds the lease in memory, so when it wakes up it believes it still owns the job, but the server has already given it to somebody else."],
+  [31_000, "Before you change anything, write a test that fails. Start the worker, take one job, move the clock forward two minutes, and check that the job is picked up exactly once. Put it next to the other tests in queue_lease_test.go."],
+  [64_000, "Then fix it by storing the lease expiry in the jobs table, not in the worker. Don't add a new dependency, and leave the retry logic in backoff.go alone. It's ugly, but it works and people rely on the timing."],
+  [97_000, "When you're done, show me the test output and tell me what you were unsure about."],
+];
+
+function longTake(id: number, minutesAgo: number): Take {
+  let word = 0;
+  const pauses = LONG.map(([at_ms, text]) => {
+    const p = { word, at_ms };
+    word += text.split(" ").length;
+    return p;
+  }).slice(1);
+  return record(id, minutesAgo, LONG.map(([, text]) => text).join(" "), { app: "Claude Code", audio_ms: 108_000, pauses });
+}
+
+const failed = (id: number, minutesAgo: number) =>
+  record(id, minutesAgo, "", { app: "Claude Code", audio_ms: 41_000, outcome: { Failed: { error: "the speech worker stopped" } } });
+
+/** Histories for the browser mock (`?history=long`) and the tests. */
+export const histories = {
+  long: () => [
+    longTake(24, 1),
+    record(23, 12, "Look at the failing build first. It says the migration ran twice on the staging database, which should not be possible, because we take a lock before we start. Check whether the lock is released when the first run times out. If that's it, I want the smallest fix you can find, and a note in the changelog. If it's something else, stop and tell me what you found before you touch any code.", { app: "Claude Code", audio_ms: 47_000 }),
+    record(22, 46, "", { app: "Codex", audio_ms: 9_000, outcome: { Empty: { why: "DeadMic" } } }),
+    record(21, 47, "Rename pendingUploads to queuedUploads everywhere, including the tests, and run them.", { app: "Codex", audio_ms: 9_000 }),
+    record(20, 90, "Can we move the review to Thursday? I'd rather show you something that works.", { app: "slack", audio_ms: 8_000 }),
+    ...historyFixture().slice(3),
+  ],
+  failed: () => [failed(31, 1), ...historyFixture()],
+  empty: () => [] as Take[],
+};
 
 /**
  * Stats and learning metrics are computed from the mock history, so the
@@ -208,30 +245,39 @@ const spec = (
   bytes: bytesSize,
   sha256: "0".repeat(64),
   languages,
-  vocabulary: family !== "Parakeet",
+  vocabulary: false,
   word_timestamps: true,
   role,
   gpu_recommended: false,
   ...extra,
 });
 
+const COHERE = ["en", "fr", "de", "it", "es", "pt", "el", "nl", "pl", "zh", "ja", "ko", "vi", "ar"];
+const PARAKEET = ["bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "ru", "sk", "sl", "es", "sv", "uk"];
+const QWEN = ["zh", "en", "yue", "ar", "de", "fr", "es", "pt", "id", "it", "ko", "ru", "th", "vi", "ja", "tr", "hi", "ms", "nl", "sv", "da", "fi", "pl", "cs", "fil", "fa", "el", "ro", "hu", "mk"];
+const WHISPER = [...PARAKEET, ...COHERE, "cy", "gl", "hi", "id", "is", "ka", "sw", "ta", "th", "tr", "ur"];
+
+/** Names, sizes and roles from crates/vf-stt/catalog.json. The states are made up. */
 export function modelsFixture(): ModelRow_Serialize[] {
+  const missing = { status: "Missing" as const, selected: false };
   return [
-    { spec: spec("parakeet-tdt-0.6b-v3", "Parakeet TDT 0.6B v3", "Parakeet", 640_000_000, "Default", ["en", "de", "fr", "es", "+21"]), status: "Ready", selected: true },
-    { spec: spec("whisper-base-en", "Whisper Base (English)", "Whisper", 148_000_000, "LowRam", ["en"]), status: "Missing", selected: false },
-    { spec: spec("whisper-large-v3-turbo", "Whisper Large v3 Turbo", "Whisper", 1_620_000_000, "Multilingual", ["99 languages"], { gpu_recommended: true }), status: { Downloading: { done: 712_000_000, total: 1_620_000_000, bps: 18_400_000 } }, selected: false },
-    { spec: spec("cohere-transcribe-2b", "Cohere Transcribe 2B", "CohereTranscribe", 2_100_000_000, "Accurate", ["en", "+13"], { gpu_recommended: true }), status: "Missing", selected: false },
-    { spec: spec("qwen3-asr-0.6b-q8", "Qwen3-ASR 0.6B", "Qwen3Asr", 850_000_000, "Multilingual", ["zh", "en", "+28"]), status: "Missing", selected: false },
-    { spec: spec("whisper-small", "Whisper Small", "Whisper", 488_000_000, "Dictionary", ["99 languages"]), status: { Failed: { error: "checksum mismatch" } }, selected: false },
-    { spec: spec("silero-vad-5", "Silero VAD 5", "Vad", 2_300_000, "Aux", []), status: "Ready", selected: false },
+    { spec: spec("cohere-2-nano-q8", "Cohere Transcribe 2 Nano", "CohereTranscribe", 527_797_280, "Default", COHERE), status: "Ready", selected: true },
+    { spec: spec("cohere-2-nano-q4", "Cohere Transcribe 2 Nano (small)", "CohereTranscribe", 334_728_224, "LowRam", COHERE), ...missing },
+    { spec: spec("parakeet-v3-q8", "Parakeet TDT 0.6B v3", "Parakeet", 739_508_576, "Dictionary", PARAKEET, { vocabulary: true }), status: "Ready", selected: false },
+    { spec: spec("parakeet-110m-q8", "Parakeet TDT-CTC 110M", "Parakeet", 135_373_280, "LowEnd", ["en"], { vocabulary: true }), ...missing },
+    { spec: spec("cohere-2-q4", "Cohere Transcribe 2", "CohereTranscribe", 1_404_711_296, "Accurate", COHERE, { gpu_recommended: true }), status: { Downloading: { done: 604_000_000, total: 1_404_711_296, bps: 18_400_000 } }, selected: false },
+    { spec: spec("whisper-turbo-q4", "Whisper large-v3-turbo", "Whisper", 536_069_696, "Multilingual", [...new Set(WHISPER)]), ...missing },
+    { spec: spec("qwen3-asr-0.6b-q8", "Qwen3-ASR 0.6B", "Qwen3Asr", 850_423_456, "Multilingual", QWEN, { vocabulary: true }), status: { Failed: { error: "the file did not match its checksum" } }, selected: false },
+    { spec: spec("gigaam-v4-q8", "GigaAM v4 (Russian)", "GigaAm", 255_076_352, "Multilingual", ["ru", "en"]), ...missing },
   ];
 }
 
+/** The presets of vf-llm. Ollama and OpenAI name no default model there, so the page has to find one. */
 export function providersFixture(): ProviderRow_Serialize[] {
   return [
-    { provider: { id: "ollama", kind: "OpenAiCompatible", name: "Ollama (local)", base_url: "http://127.0.0.1:11434/v1", default_model: "qwen3:4b" }, has_key: false, preset: true },
-    { provider: { id: "openai", kind: "OpenAiCompatible", name: "OpenAI", base_url: "https://api.openai.com/v1", default_model: "gpt-5-mini" }, has_key: true, preset: true },
-    { provider: { id: "anthropic", kind: "Anthropic", name: "Anthropic", base_url: "https://api.anthropic.com", default_model: null }, has_key: false, preset: true },
+    { provider: { id: "ollama", kind: "OpenAiCompatible", name: "Ollama", base_url: "http://localhost:11434/v1", default_model: null }, has_key: false, preset: true },
+    { provider: { id: "openai", kind: "OpenAiCompatible", name: "OpenAI", base_url: "https://api.openai.com/v1", default_model: null }, has_key: true, preset: true },
+    { provider: { id: "anthropic", kind: "Anthropic", name: "Anthropic", base_url: "https://api.anthropic.com/v1", default_model: "claude-haiku-5-5" }, has_key: false, preset: true },
   ];
 }
 
@@ -313,53 +359,34 @@ export function capabilitiesFixture(): CapabilityReport_Serialize {
       inject: ["VirtualKeyboard", "WtypeBin"],
       clipboard: ["DataControl"],
       overlay: "LayerShell",
-      tray: true,
+      tray: false,
       loopback: true,
     },
+    // What crates/vf-platform/src/report.rs says on Hyprland, on a computer without a tray.
     rows: [
       {
         capability: "hotkey",
         method: "Portal",
         state: "Degraded",
-        why: "Hyprland lets the user, not the app, bind the key: add these lines to the Hyprland config",
+        why: "On Hyprland you connect the key yourself. Add these lines to your Hyprland settings file.",
         fix: {
           Snippet: {
             label: "Add to ~/.config/hypr/bindings.lua",
-            text: 'hl.bind("CTRL + SUPER + Super_L", hl.dsp.global("io.github.infiniv.VoiceFlow:hold"), { description = "VoiceFlow: hold to dictate" })\nhl.bind("CTRL + SUPER + Super_L", hl.dsp.global("io.github.infiniv.VoiceFlow:hold"), { release = true, description = "VoiceFlow: release" })',
+            text: "hl.bind(\"SUPER + Control_L\", hl.dsp.global(\"io.github.infiniv.VoiceFlow:hold\"), { description = \"VoiceFlow: dictate (tap or hold)\" })\nhl.bind(\"CTRL + Super_L\", hl.dsp.global(\"io.github.infiniv.VoiceFlow:hold\"), { description = \"VoiceFlow: dictate (tap or hold)\" })\nhl.bind(\"Control_L\", hl.dsp.global(\"io.github.infiniv.VoiceFlow:hold\"), { release = true, ignore_mods = true, non_consuming = true, transparent = true, description = \"VoiceFlow: dictation key up\" })\nhl.bind(\"Super_L\", hl.dsp.global(\"io.github.infiniv.VoiceFlow:hold\"), { release = true, ignore_mods = true, non_consuming = true, transparent = true, description = \"VoiceFlow: dictation key up\" })\n",
           },
         },
       },
-      { capability: "Paste", method: "VirtualKeyboard", state: "Ok", why: "Hyprland supports zwp_virtual_keyboard_v1.", fix: null },
-      { capability: "Clipboard", method: "DataControl", state: "Ok", why: "wlr-data-control is available.", fix: null },
+      { capability: "paste", method: "VirtualKeyboard", state: "Ok", why: "Works.", fix: null },
+      { capability: "clipboard", method: "DataControl", state: "Ok", why: "Works.", fix: null },
+      { capability: "overlay", method: "LayerShell", state: "Ok", why: "Works. It never takes clicks or typing from other apps.", fix: null },
       {
-        capability: "Overlay",
-        method: "LayerShell",
-        state: "Degraded",
-        why: "Layer shell works, but click-through needs a window rule on Hyprland.",
-        fix: { Snippet: { label: "Add to hyprland.conf", text: "windowrule = nofocus, class:^(voiceflow-overlay)$\nwindowrule = pin, class:^(voiceflow-overlay)$" } },
-      },
-      {
-        capability: "Uinput fallback",
+        capability: "tray",
         method: null,
         state: "Missing",
-        why: "/dev/uinput is not writable, so the last-resort typing path is off.",
-        fix: { Command: { label: "Grant uinput access", cmd: "sudo usermod -aG input $USER && echo 'KERNEL==\"uinput\", GROUP=\"input\", MODE=\"0660\"' | sudo tee /etc/udev/rules.d/80-uinput.rules", needs_root: true } },
+        why: "This desktop has no tray, so there is no VoiceFlow icon.",
+        fix: { Snippet: { label: "Use a bar with a tray. In waybar, add this", text: '"modules-right": ["tray"]' } },
       },
-      { capability: "System audio", method: "PipeWire", state: "Ok", why: "Monitor sources found for Meeting Mode.", fix: null },
-      {
-        capability: "Cleanup",
-        method: null,
-        state: "Missing",
-        why: "No LLM provider has a key yet, so AI cleanup is off.",
-        fix: { OpenSettings: { label: "Add a provider", pane: "providers" } },
-      },
-      {
-        capability: "Autostart",
-        method: null,
-        state: "Degraded",
-        why: "The XDG autostart entry is missing.",
-        fix: { Link: { label: "How autostart works", url: "https://github.com/infiniV/VoiceFlow/wiki/Autostart" } },
-      },
+      { capability: "loopback", method: null, state: "Ok", why: "Works. Meetings can record what the computer plays.", fix: null },
     ],
   };
 }

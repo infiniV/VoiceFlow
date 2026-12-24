@@ -143,3 +143,39 @@ Notes on U8 and U22:
 - "No text came back" names no retry key until U10 gives the fix key a page that can retry. The wording is built.
 - Nothing rebuilds the overlay window if its web process dies.
 - `scripts/check.sh` runs the pill check on Linux, so CI needs a Chromium there.
+
+| Unit | Commit | Verdict | Evidence |
+|---|---|---|---|
+| U11 Linux packages and CI | merge: v2n-u11-linux | VERIFIED on Ubuntu 24.04; Debian 12 build, container installs, real desktops and every workflow NOT VERIFIED (`LAPTOP-CHECKS.md`) | A deb and an rpm of 34.9 MB and an AppImage of 108 MB from one run of `build-linux.sh`. `verify-linux.sh` passes 86 rules on them, with the glibc limit raised to 2.39 for this machine, and refuses 48 broken stand-ins. All three start headless. `scripts/check.sh` exit 0, `scripts/agent-e2e.sh` PASS, `shipped-features.sh` exit 0. The merge has the same tree. |
+
+Notes on U11:
+- Licences, one uinput rule and the portal's desktop file are packaged. AppImage tools, actions and Chromium are pinned by hash.
+- Release and Promote start by hand only. The operator's steps are in `packaging/README.md`.
+- CI runs on pull requests and `main`. A push to `v2` alone does not start it. `live-desktop.yml` runs weekly once it is on `main`; it publishes nothing.
+- The first report said the release config had lost the tray library. That was wrong: Tauri adds it, and the stand-in packages did not model it.
+- `check-isolation.sh` is not wired in. It waits for the dev profile in U6.
+- 25 dependencies publish no licence file. The list names their licence.
+
+| Unit | Commit | Verdict | Evidence |
+|---|---|---|---|
+| U10 Dictation page | merge: v2n-u10-dictation | VERIFIED headless and in Chromium; WebKitGTK and real sound NOT VERIFIED (`LAPTOP-CHECKS.md`) | The latest take in full with paragraph times; search, Play, Try again and Fix a word on every take; a sentence for every ending. 25 of 30 page tests failed before. A version 3 database keeps every row; pauses and loudness survive a reopen. e2e: 66 words of real speech give 3 pauses. `scripts/check.sh` exit 0, `scripts/agent-e2e.sh` PASS. The merge has the same tree. |
+| Build speed | in the U10 merge | VERIFIED on this machine | The e2e steps select library features the way the other steps do, so about 80 crates no longer compile twice. No gate was dropped. `check.sh` took 207 s cold and 26 s warm, `agent-e2e.sh` 163 s with its build, on a loaded machine. `check.sh` prints a note if the reuse breaks. |
+
+Notes on U10:
+- A new paragraph needs a pause of 500 ms and at least 8 s since the last one. It can miss a longer pause just after a break.
+- After M1, a take under 28 s is one paragraph.
+- Statistics are off the page. Their commands remain and no page uses them.
+- Loudness per take is stored. No command reads it yet, so the light does not show a take's own shape.
+- Builders share compiled libraries through a local cache in `~/.cache/voiceflow-tools`. It never holds our own crates or a test result.
+
+| Unit | Commit | Verdict | Evidence |
+|---|---|---|---|
+| U13 Settings | merge: v2n-u13-settings | VERIFIED headless and in Chromium; WebKitGTK, real microphone and keys NOT VERIFIED (`LAPTOP-CHECKS.md`) | 13 rows, search and one talk key; Speech model and This computer inside Settings. Every field is shown, automatic or removed, and a `vf-core` test fails if one is forgotten. An old file with every field changed keeps its choices. `scripts/check.sh` exit 0, `scripts/agent-e2e.sh` PASS. The merge has the same tree. |
+
+Notes on U13:
+- Hidden choices from an older version still apply. Settings lists them, and "Let VoiceFlow decide" resets them, with Undo.
+- Learning is always on and always asks. A stored "off" is ignored.
+- Summarize sends the transcript to the Rewrite with AI service when no separate one was stored, and only when pressed.
+- Opening Settings never opens the microphone. The strip shows while Test is on.
+- An e2e run failed once because the script took the last take's end event for its own. The script is fixed and the race is in Known failure modes.
+- With the compile cache filled, the first full build took 57 s and `check.sh` 33 s. 2,213 of 2,217 compiles were reused.

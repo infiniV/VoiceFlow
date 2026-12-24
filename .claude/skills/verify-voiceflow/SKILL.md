@@ -21,7 +21,7 @@ Toolchain on this machine (see `docs/v2/LOG.md` item 10):
 cd <repo or worktree>
 export CARGO_TARGET_DIR=/data/voiceflow-v2/target/<your-dir> CARGO_BUILD_JOBS=8
 export PATH=/home/infiniv/.local/share/mise/installs/node/24.14.0/bin:$PATH
-scripts/vf-agent build                 # cargo build -p voiceflow --features e2e (dev profile), prints BIN=
+scripts/vf-agent build                 # builds the app with the e2e feature (dev profile), prints BIN=
 scripts/vf-agent start                 # prints DATA=/tmp/vf-agent.XXXXXX and the ready line
 export VF_AGENT_DATA=/tmp/vf-agent.XXXXXX   # the DATA= value; every later command reads it
 ```
@@ -127,6 +127,7 @@ Each row is a mistake this project already made, with the check that catches it.
 | **`t_tail_ms = 0` is valid** (VAD already decoded the last segment during the hold); a `> 0` predicate failed good runs. | Predicates check `t_tail_ms` is an integer; so is `t_paste_ms`; only `audio_ms` must be > 0. |
 | **transcribe-cpp's VAD file must sit beside the model.** Without it `select_model` silently starts a network download instead of loading. | `ls $VF_AGENT_DATA/models` shows both `cohere-transcribe-2.0-nano-Q4_K_M.gguf` and `silero-vad-v6.2-F32.gguf` before `select_model`; the reply must arrive with `stt model loaded:` in `app.log`. |
 | **Two runs at once took the same broadway display** and the second died at launch. The socket is abstract, so testing for a file always said "free". | `vf-agent start` goes on only when its own `broadwayd` holds the listening socket (`owns_display`), and tries the next display otherwise. Two starts at once must print different `display` values in `doctor`. |
+| **A take read as unfinished** (`outcome=null`): the take before it announced its end late, and `wait TakeEvent --since` took that event for its own. | Set the mark right before `ptt stop`, not before `ptt start` (`take` in `scripts/agent-e2e.sh`). |
 | **Idle RSS counts the model mmap**: a 704 MB VmRSS was 157 MB anon + 335 MB model file pages. | Split: `grep -E 'RssAnon|RssFile|VmHWM' /proc/<pid>/status` for the app and each `stt_worker_pids` PID; judge RssAnon. |
 | **Windows CI unused-variable from cfg-gated code** (`ac0f7dd`): Linux clippy never sees non-Linux cfgs. | Any value used only under `#[cfg(target_os = …)]` gets `let _ = x;` or `cfg_attr(..., allow(...))`. The e2e socket is `#[cfg(unix)]` with a non-unix stub. CI on all three OSes is the real check. |
 | **macOS runner not picked up**: the job is cancelled with no steps after 15 min. | `gh run view <id> --json jobs --jq '.jobs[]|{name,conclusion,steps:(.steps|length)}'`: zero steps = runner infra, report it, not a code failure. |

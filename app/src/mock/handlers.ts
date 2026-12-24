@@ -1,4 +1,5 @@
 import { events } from "@/lib/bindings";
+import { marks, textOf } from "@/dashboard/takes";
 import { deepMerge } from "@/lib/merge";
 import type {
   DictionaryEntry_Serialize,
@@ -38,13 +39,13 @@ export function learnFromEdit(before: string, after: string, nextId: () => numbe
   return [{ id: nextId(), entry: nextId(), heard, term }];
 }
 
-export type MockOptions = { live?: boolean; onboarded?: boolean; modelReady?: boolean };
+export type MockOptions = { live?: boolean; onboarded?: boolean; modelReady?: boolean; history?: ReturnType<typeof historyFixture> };
 
 export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandHandlers> {
   const live = opts.live ?? false;
   let settings: Settings_Serialize = settingsFixture();
   if (opts.onboarded === false) settings.general.onboarding_done = false;
-  let history = historyFixture();
+  let history = opts.history ?? historyFixture();
   let dictionary = dictionaryFixture();
   let suggestions = suggestionsFixture();
   let models: ModelRow_Serialize[] = modelsFixture();
@@ -162,8 +163,8 @@ export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandH
       return row;
     },
     historyList: ({ query }) => {
-      const q = query.search?.toLowerCase().trim();
-      const hits = q ? history.filter((h) => (h.fin ?? h.pasted).toLowerCase().includes(q)) : history;
+      const terms = query.search?.trim().split(/\s+/).filter(Boolean) ?? [];
+      const hits = history.filter((h) => terms.every((q) => marks(textOf(h), q).some((m) => m.hit)));
       return { items: hits.slice(query.offset, query.offset + query.limit), total: hits.length };
     },
     historyEdit: ({ id, fin }) => {
@@ -236,7 +237,7 @@ export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandH
       return null;
     },
     providerTest: () => 182,
-    providerModels: ({ id }) => (id === "ollama" ? ["qwen3:4b", "llama3.2:3b"] : ["gpt-5-mini", "gpt-5"]),
+    providerModels: ({ id }) => (id === "ollama" ? ["qwen3:4b", "llama3.2:3b"] : id === "anthropic" ? ["claude-haiku-5-5"] : ["gpt-5-mini", "gpt-5"]),
     meetingSources: () => devicesFixture(),
     meetingStart: ({ mic, loopback }) => {
       const id = nextId();

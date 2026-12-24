@@ -27,42 +27,42 @@
       "capability": "hotkey",
       "method": "Portal",
       "state": "Ok",
-      "why": "Desktop global shortcut",
+      "why": "Works. Tap it or hold it.",
       "fix": null
     },
     {
       "capability": "paste",
       "method": "Uinput",
       "state": "Ok",
-      "why": "Kernel virtual keyboard (/dev/uinput)",
+      "why": "Works.",
       "fix": null
     },
     {
       "capability": "clipboard",
       "method": "DataControl",
       "state": "Ok",
-      "why": "Wayland data-control, no focus needed",
+      "why": "Works.",
       "fix": null
     },
     {
       "capability": "overlay",
       "method": "LayerShell",
       "state": "Ok",
-      "why": "Layer-shell overlay, click-through, never focused",
+      "why": "Works. It never takes clicks or typing from other apps.",
       "fix": null
     },
     {
       "capability": "tray",
       "method": "StatusNotifierItem",
       "state": "Ok",
-      "why": "Tray host present",
+      "why": "Works.",
       "fix": null
     },
     {
       "capability": "loopback",
       "method": null,
       "state": "Ok",
-      "why": "System audio can be recorded for meetings",
+      "why": "Works. Meetings can record what the computer plays.",
       "fix": null
     }
   ]

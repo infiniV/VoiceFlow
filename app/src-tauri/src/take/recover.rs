@@ -1,13 +1,12 @@
 //! What happens to takes nobody is recording: a take the last run left behind is transcribed into history at the next
 //! start, and audio older than a day is deleted.
 
-use super::audio::Heard;
 use super::{audio_path, blank_row, decode, finish_row, samples_ms};
 use crate::core::{Core, now_iso};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
-use vf_core::{Channel, DictationRecord, Empty, Kept, MIN_TAKE_MS, ModelStatus, Outcome, SAMPLE_RATE};
+use vf_core::{DictationRecord, Empty, Kept, MIN_TAKE_MS, ModelStatus, Outcome, SAMPLE_RATE};
 use vf_store::NewTake;
 
 const SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
@@ -96,10 +95,14 @@ async fn transcribe(core: &Core, rec: &mut DictationRecord) -> anyhow::Result<Ou
     if !there {
         rec.stt_model = s.stt.model.clone();
     }
+    let heard = decode::listen(&wav).await?;
+    if let Err(e) = core.store.set_levels(id, &heard.levels()) {
+        log::warn!("saving a dictation's loudness: {e:#}");
+    }
     let opts = decode::options(core, rec, &s);
     let mut r = decode::redo(core, &wav, &rec.stt_model, s.stt.compute, opts.clone()).await?;
     if r.text.trim().is_empty() {
-        let why = sounded_like(wav.clone()).await?;
+        let why = heard.nothing();
         if why == Empty::MissedSpeech {
             r = decode::ungated(core, &wav, &rec.stt_model, s.stt.compute, opts).await?;
         }
@@ -109,21 +112,11 @@ async fn transcribe(core: &Core, rec: &mut DictationRecord) -> anyhow::Result<Ou
     }
     let (text, _) = decode::after_rules(core, &s, rec.app.as_ref(), &r.text);
     rec.t_stt_ms = r.timings.decode_ms;
-    decode::set_text(rec, &r.text, &text);
+    decode::set_text(rec, &r, &text, &heard.quiet());
     if text.trim().is_empty() {
         return Ok(Outcome::Empty { why: Empty::NoSpeech });
     }
     Ok(Outcome::Kept { why: Kept::Restart })
-}
-
-async fn sounded_like(wav: PathBuf) -> anyhow::Result<Empty> {
-    tokio::task::spawn_blocking(move || {
-        let pcm = vf_stt::worker::read_wav(&wav, Channel::Mono).map_err(|e| anyhow::anyhow!(e.message))?;
-        let mut heard = Heard::default();
-        heard.feed(&pcm);
-        Ok(heard.nothing())
-    })
-    .await?
 }
 
 /// Deletes what is due now and then every hour: rows past the history setting, and audio past its day.

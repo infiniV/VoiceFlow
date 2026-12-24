@@ -7,6 +7,7 @@ import { deepMerge } from "@/lib/merge";
 import type { Theme } from "@/lib/aurora";
 import { useToast } from "@/dashboard/components/ui";
 
+/** `save` takes only what changes. */
 type Ctx = { settings: Settings_Serialize | null; theme: Theme; save: (next: Settings_Deserialize) => Promise<Settings_Serialize | null> };
 
 const SettingsContext = createContext<Ctx>({ settings: null, theme: "light", save: async () => null });
@@ -24,28 +25,29 @@ export function useSettings(): Ctx {
 export function SettingsProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<Settings_Serialize | null>(null);
   const toast = useToast();
-  const current = useRef<Settings_Serialize | null>(null);
-  const apply = useCallback((s: Settings_Serialize) => {
-    current.current = s;
-    setSettings(s);
-  }, []);
   useEffect(() => {
-    commands.getSettings().then(apply, (e) => toast.push(`Could not load settings: ${errorMessage(e)}`, { tone: "error" }));
-  }, [toast, apply]);
+    commands.getSettings().then(setSettings, (e) => toast.push(`Your settings couldn't be opened: ${errorMessage(e)}`, { tone: "error" }));
+  }, [toast]);
+  const last = useRef<Promise<unknown>>(Promise.resolve());
   const save = useCallback(
-    async (patch: Settings_Deserialize) => {
-      const base = current.current;
-      if (!base) return null;
-      try {
-        const saved = await commands.setSettings(deepMerge(base, patch));
-        apply(saved);
-        return saved;
-      } catch (e) {
-        toast.push(`Not saved: ${errorMessage(e)}`, { tone: "error" });
-        return null;
-      }
+    (patch: Settings_Deserialize) => {
+      const run = async () => {
+        try {
+          // The backend takes the whole document and changes it too (picking a speech model does), so the patch goes on
+          // what it has now, and one save waits for the one before it.
+          const saved = await commands.setSettings(deepMerge(await commands.getSettings(), patch));
+          setSettings(saved);
+          return saved;
+        } catch (e) {
+          toast.push(`Not saved: ${errorMessage(e)}`, { tone: "error" });
+          return null;
+        }
+      };
+      const done = last.current.then(run);
+      last.current = done;
+      return done;
     },
-    [toast, apply],
+    [toast],
   );
   const systemDark = useSyncExternalStore(watchSystem, () => darkQuery.matches);
   const chosen = settings?.ui.theme ?? "System";

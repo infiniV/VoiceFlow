@@ -5,14 +5,14 @@ import type { ModelRow_Serialize } from "@/lib/bindings";
 import { Logo, ToastProvider } from "@/dashboard/components/ui";
 import { SettingsProvider, useSettings } from "@/dashboard/settings";
 import { useLoad } from "@/dashboard/hooks";
-import { HomePage } from "@/dashboard/routes/Home";
+import { DictationPage } from "@/dashboard/routes/Dictation";
 import { DictionaryPage } from "@/dashboard/routes/Dictionary";
 import { MeetingsListPage } from "@/dashboard/routes/meetings/MeetingsList";
 import { MeetingRecorderPage } from "@/dashboard/routes/meetings/MeetingRecorder";
 import { MeetingDetailPage } from "@/dashboard/routes/meetings/MeetingDetail";
-import { ModelsPage } from "@/dashboard/routes/Models";
 import { SettingsPage } from "@/dashboard/routes/Settings";
-import { SystemPage } from "@/dashboard/routes/System";
+import { SpeechModelPage } from "@/dashboard/routes/SpeechModel";
+import { ThisComputerPage } from "@/dashboard/routes/ThisComputer";
 import { OnboardingPage } from "@/dashboard/routes/Onboarding";
 import { Light } from "@/dashboard/components/Light";
 
@@ -23,7 +23,7 @@ const nav = [
   { to: "/settings", label: "Settings" },
 ];
 
-/** Addresses the app has used before. The fix-last key still opens /fix from Rust. */
+/** Addresses the app has used before. The fix key opens /fix from Rust. */
 const moved = { fix: "/?fix", dictionary: "/words", models: "/settings/model", system: "/settings/computer" };
 
 /** True when dictation cannot work: the selected speech model is neither ready nor on its way. */
@@ -84,14 +84,14 @@ export function AppRoutes() {
     <Routes>
       <Route path="/onboarding" element={<OnboardingPage />} />
       <Route element={<Shell />}>
-        <Route index element={<HomePage />} />
+        <Route index element={<DictationPage />} />
         <Route path="words" element={<DictionaryPage />} />
         <Route path="meetings" element={<MeetingsListPage />} />
         <Route path="meetings/record" element={<MeetingRecorderPage />} />
         <Route path="meetings/:id" element={<MeetingDetailPage />} />
         <Route path="settings" element={<SettingsPage />} />
-        <Route path="settings/model" element={<ModelsPage />} />
-        <Route path="settings/computer" element={<SystemPage />} />
+        <Route path="settings/model" element={<SpeechModelPage />} />
+        <Route path="settings/computer" element={<ThisComputerPage />} />
         {Object.entries(moved).map(([from, to]) => (
           <Route key={from} path={from} element={<Navigate to={to} replace />} />
         ))}

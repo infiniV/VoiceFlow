@@ -346,6 +346,8 @@ export type DictationRecord_Deserialize = {
 	ended_at?: string | null,
 	/**  The audio can be played and tried again. */
 	has_audio?: boolean,
+	/**  Where the speaker paused, for paragraphs. Empty for rows from before schema 4. */
+	pauses?: Pause[],
 };
 
 export type DictationRecord_Serialize = {
@@ -375,6 +377,8 @@ export type DictationRecord_Serialize = {
 	ended_at: string | null,
 	/**  The audio can be played and tried again. */
 	has_audio: boolean,
+	/**  Where the speaker paused, for paragraphs. Empty for rows from before schema 4. */
+	pauses: Pause[],
 };
 
 export type DictionaryEntry = DictionaryEntry_Serialize | DictionaryEntry_Deserialize;
@@ -779,6 +783,14 @@ export type Paths = {
 	takes: string,
 	exports: string,
 	logs: string,
+};
+
+/**  A pause in a take. */
+export type Pause = {
+	/**  How many words of `DictationRecord::raw` were said before it. */
+	word: number,
+	/**  When the voice came back, from the start of the audio. */
+	at_ms: number,
 };
 
 /**  What the pill and the tray show, derived from [`Machine`]. A take that is recording hides one still in the pipeline. */
