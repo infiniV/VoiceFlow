@@ -2,7 +2,7 @@
 //! [`Msg`]; each answer names its take.
 
 use super::audio::{self, Recording, record};
-use super::{Msg, audio_path, blank_row, cues, decode, finish_row, samples_ms, when_closed};
+use super::{Msg, audio_path, blank_row, cues, decode, finish_row, mic, samples_ms, when_closed};
 use crate::core::{Core, lock, now_iso};
 use crate::events::{DeliveredEvent, PhaseEvent, TakeEvent};
 use crate::pill::{self, Reached};
@@ -14,17 +14,22 @@ use std::time::{Duration, Instant};
 use tauri_specta::Event as _;
 use tokio::sync::mpsc;
 use vf_core::{
-    AppId, CaptureSource, Decode, Delivery, DictationRecord, Effect, Empty, Event, Heard, Machine, Outcome, OutputMode,
-    PcmChunk, Phase, SAMPLE_RATE, SessionId, Settings, SttOptions, TalkKey,
+    AppId, Cue, Decode, Delivery, DictationRecord, Effect, Empty, Event, Heard, Machine, Outcome, OutputMode, PcmChunk,
+    Phase, SAMPLE_RATE, SessionId, Settings, SttOptions, TalkKey,
 };
 use vf_store::NewTake;
 
 const BUSY_TICK: Duration = Duration::from_millis(200);
 /// Often enough to notice that the speech model has been idle.
 const IDLE_TICK: Duration = Duration::from_secs(30);
+/// The microphone goes on this long after the key comes up: the last sound is still on its way through the device. The
+/// paste waits longer than this for the hand to leave the keys, counted from the same moment.
+const TAIL: Duration = Duration::from_millis(80);
+/// Our own sounds are over by then. One that plays when the key goes down could pass for a first word.
+const SOUND_OVER: Duration = Duration::from_millis(1_500);
 
 enum Capture {
-    Mic,
+    Mic(u64),
     File(Arc<AtomicBool>),
 }
 
@@ -40,6 +45,10 @@ struct Take {
     opts: SttOptions,
     hits: Vec<i64>,
     capture: Option<Capture>,
+    /// What this take can say about closing the microphone when idle.
+    judged: Option<vf_audio::Judged>,
+    /// One of our own sounds may still have played when the key went down.
+    after_sound: bool,
     recording: Option<Recording>,
     live: Option<decode::Live>,
     released: Instant,
@@ -58,6 +67,9 @@ struct Actor {
     shown: Phase,
     epoch: Instant,
     last_use: Instant,
+    /// The take whose last sound is still coming in, and our sounds that wait for it: the open microphone would hear them.
+    tail: Option<(SessionId, Vec<Cue>)>,
+    last_sound: Option<Instant>,
 }
 
 pub fn spawn(core: Arc<Core>, mut rx: mpsc::UnboundedReceiver<Msg>) {
@@ -72,6 +84,8 @@ pub fn spawn(core: Arc<Core>, mut rx: mpsc::UnboundedReceiver<Msg>) {
             shown: Phase::Idle,
             epoch: now,
             last_use: now,
+            tail: None,
+            last_sound: None,
         };
         let mut ticked = now;
         loop {
@@ -83,6 +97,10 @@ pub fn spawn(core: Arc<Core>, mut rx: mpsc::UnboundedReceiver<Msg>) {
                     ticked = Instant::now();
                     actor.handle(Event::Tick.into());
                     actor.unload_if_idle();
+                    actor.core.mics.tick(ticked);
+                    if actor.machine.is_idle() {
+                        mic::tell_skipped(&actor.core);
+                    }
                 }
             }
         }
@@ -110,8 +128,14 @@ impl Actor {
     fn handle(&mut self, msg: Msg) {
         let event = match msg {
             Msg::Event(e) => Some(e),
-            Msg::MicReady(s) => {
-                self.start_capture(s, false);
+            Msg::TailOver(s) => {
+                self.end_capture(s);
+                None
+            }
+            Msg::StartSound(s) => {
+                if matches!(self.machine.phase(), Phase::Recording { s: now, .. } if now == s) {
+                    self.play(Cue::Start);
+                }
                 None
             }
             Msg::Decoded { s, how, at, result } => self.decoded(s, how, at, result),
@@ -156,22 +180,59 @@ impl Actor {
     fn run(&mut self, effect: Effect) {
         match effect {
             Effect::Begin { s, key } => self.begin(s, key),
-            Effect::OpenMic(s) => self.start_capture(s, true),
+            Effect::OpenMic(s) => self.start_capture(s),
             Effect::Seal(s) => self.seal(s),
             Effect::Decode { s, how } => self.decode(s, how),
             Effect::Polish { s, text } => self.polish(s, text),
             Effect::Deliver { s, text } => self.deliver(s, text),
             Effect::Finish { s, outcome } => self.finish(s, outcome),
-            Effect::Cue(cue) => {
-                if self.core.settings().audio.cues && !crate::core::headless() {
-                    cues::play(cue);
-                }
-            }
+            Effect::Cue(Cue::Start) => self.start_sound(),
+            Effect::Cue(cue) => match &mut self.tail {
+                Some((_, waiting)) => waiting.push(cue),
+                None => self.play(cue),
+            },
         }
+    }
+
+    fn play(&mut self, cue: Cue) {
+        if !self.core.settings().audio.cues {
+            return;
+        }
+        #[cfg(feature = "e2e")]
+        crate::e2e::events::note("Cue", serde_json::json!(format!("{cue:?}")));
+        if !crate::core::headless() {
+            self.last_sound = Some(Instant::now());
+            cues::play(cue);
+        }
+    }
+
+    /// Plays the start sound now, or as soon as it cannot pass for the first word of the take.
+    fn start_sound(&mut self) {
+        let Phase::Recording { s, .. } = self.machine.phase() else { return };
+        let wait = match self.takes.get(&s).and_then(|t| t.capture.as_ref()) {
+            Some(Capture::Mic(id)) => self.core.mics.quiet_for(*id),
+            _ => Duration::ZERO,
+        };
+        if wait.is_zero() {
+            return self.play(Cue::Start);
+        }
+        self.after(wait, Msg::StartSound(s));
+    }
+
+    fn after(&self, wait: Duration, msg: Msg) {
+        let core = self.core.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(wait).await;
+            core.send(msg);
+        });
     }
 
     fn begin(&mut self, s: SessionId, key: TalkKey) {
         let core = &self.core;
+        // First of all: a closed microphone needs every millisecond.
+        if lock(&core.pending_audio).is_none() {
+            core.mics.press(Instant::now());
+        }
         let settings = core.settings();
         let app = core.output.focused().and_then(|w| w.app);
         let vocabulary = match core.model(&settings.stt.model) {
@@ -209,6 +270,8 @@ impl Actor {
             opts,
             hits: Vec::new(),
             capture: None,
+            judged: None,
+            after_sound: self.last_sound.is_some_and(|t| t.elapsed() < SOUND_OVER),
             recording: None,
             live: None,
             released: Instant::now(),
@@ -217,48 +280,33 @@ impl Actor {
         self.takes.insert(s, take);
     }
 
-    /// Connects the microphone to the take's file. With `reopen`, a microphone that is not open is opened first, which
-    /// answers with [`Msg::MicReady`].
-    fn start_capture(&mut self, s: SessionId, reopen: bool) {
+    /// Connects the microphone to the take's file. One that is still opening follows by itself, and [`record`] says when.
+    fn start_capture(&mut self, s: SessionId) {
         if !self.machine.is_opening(s) {
             return;
         }
         let core = self.core.clone();
         // No file means the take has already failed; `JournalFailed` is in the queue.
         let Some(take) = self.takes.get_mut(&s).filter(|t| t.wav.is_some()) else { return };
+        let Some(wav) = take.wav.take() else { return };
         let (tx, rx) = mpsc::channel::<PcmChunk>(2048);
-        let capture = if let Some(path) = lock(&core.pending_audio).take() {
+        let mut mic = None;
+        take.capture = Some(if let Some(path) = lock(&core.pending_audio).take() {
             let stop = Arc::new(AtomicBool::new(false));
             audio::feed_file(path, tx, stop.clone());
-            Ok(Capture::File(stop))
+            Capture::File(stop)
         } else {
-            match lock(&core.mic).as_mut() {
-                Some(mic) => mic.start(tx).map(|()| Capture::Mic),
-                None if reopen && !crate::core::headless() => {
-                    let core = core.clone();
-                    tauri::async_runtime::spawn_blocking(move || {
-                        crate::core::reopen_mic(&core);
-                        core.send(Msg::MicReady(s));
-                    });
-                    return;
-                }
-                None => Err(anyhow::anyhow!("no microphone")),
-            }
-        };
-        let capture = match capture {
-            Ok(c) => c,
-            Err(e) => {
-                log::error!("starting the microphone: {e:#}");
-                return self.queue.push_back(Event::MicFailed(s, format!("{e:#}")));
-            }
-        };
-        take.capture = Some(capture);
-        let Some(wav) = take.wav.take() else { return };
+            let c = core.mics.start(tx);
+            mic = Some(c);
+            Capture::Mic(c.id)
+        });
         let (to_stt, from_mic) = mpsc::unbounded_channel();
-        take.recording = Some(record(core.clone(), s, wav, rx, to_stt));
+        take.recording = Some(record(core.clone(), s, mic, wav, rx, to_stt));
         let (model, compute) = (take.row.stt_model.clone(), take.settings.stt.compute);
         take.live = Some(decode::live(core, s, model, compute, take.opts.clone(), from_mic));
-        self.queue.push_back(Event::MicOpened(s));
+        if mic.is_none_or(|m| m.live) {
+            self.queue.push_back(Event::MicOpened(s));
+        }
     }
 
     fn seal(&mut self, s: SessionId) {
@@ -272,17 +320,42 @@ impl Actor {
         if let Some(r) = &take.recording {
             r.sealed.store(true, Ordering::Release);
         }
-        match take.capture.take() {
-            Some(Capture::Mic) => {
-                if let Some(mic) = lock(&self.core.mic).as_mut()
-                    && let Err(e) = mic.stop()
-                {
-                    log::warn!("mic stop: {e:#}");
-                }
-            }
-            Some(Capture::File(stop)) => stop.store(true, Ordering::Relaxed),
-            None => {}
+        if take.capture.is_some() {
+            self.tail = Some((s, Vec::new()));
+            self.after(TAIL, Msg::TailOver(s));
         }
+    }
+
+    /// Lets go of the microphone and plays the sounds that waited for it. The stop sound is left out when the next take is
+    /// already listening.
+    fn end_capture(&mut self, s: SessionId) {
+        if let Some(take) = self.takes.get_mut(&s) {
+            if let Some(r) = &take.recording {
+                r.sealed.store(true, Ordering::Release);
+            }
+            match take.capture.take() {
+                Some(Capture::Mic(id)) => take.judged = self.core.mics.stop(id),
+                Some(Capture::File(stop)) => stop.store(true, Ordering::Relaxed),
+                None => {}
+            }
+        }
+        let Some((_, waiting)) = self.tail.take_if(|(t, _)| *t == s) else { return };
+        let listening = matches!(self.machine.phase(), Phase::Starting { .. } | Phase::Recording { .. });
+        for cue in waiting {
+            if cue != Cue::Stop || !listening {
+                self.play(cue);
+            }
+        }
+    }
+
+    /// Whether this take's first word would have been, or was, clipped by a microphone that closes when idle.
+    fn judge_first_word(&self, take: &Take) {
+        let (Some(judged), Some(r)) = (&take.judged, &take.recording) else { return };
+        if take.after_sound {
+            return;
+        }
+        let early = judged.early(&lock(&r.heard).voice);
+        self.core.mics.judge(judged, !take.row.raw.is_empty(), early);
     }
 
     fn decode(&mut self, s: SessionId, how: Decode) {
@@ -423,7 +496,12 @@ impl Actor {
     }
 
     fn finish(&mut self, s: SessionId, outcome: Outcome) {
+        // A cancelled take, or one whose microphone never opened, still holds it.
+        self.end_capture(s);
         let Some(mut take) = self.takes.remove(&s) else { return };
+        if outcome != Outcome::TooShort {
+            self.judge_first_word(&take);
+        }
         let core = &self.core;
         if let Some(live) = take.live.take() {
             live.cancel();
@@ -433,10 +511,11 @@ impl Actor {
             let heard = lock(&r.heard);
             (heard.samples, heard.levels())
         });
-        let reached = match (&take.recording, &take.wav) {
-            (None, Some(_)) => Reached::NoMic,
-            _ if samples == 0 => Reached::NoAudio,
-            _ => Reached::Audio,
+        let reached = match &take.recording {
+            // The file could not be made.
+            None => Reached::NoAudio,
+            Some(_) if samples == 0 => Reached::NoMic,
+            Some(_) => Reached::Audio,
         };
         pill::ended(core, s, &outcome, &take.row, &take.settings.output, reached);
         // Closes the file of a take whose microphone never opened.

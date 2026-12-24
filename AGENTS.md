@@ -11,10 +11,10 @@
 
 A build is "VoiceFlow Dev" unless it was built with `VOICEFLOW_CHANNEL=release`. Dev has its own data folder, ids, keys and tray colour and never starts at login; with `VOICEFLOW_DATA_DIR` any build is a test build in that folder. The table is in `docs/v2/CONTRACTS.md` section 2, the code in `crates/vf-core/src/profile.rs`.
 
-To run a checkout as the real app on purpose, on the user's own history and keys. Only the user does this, after making a copy (`docs/v2/LAPTOP-CHECKS.md`, first U6 row):
+To run a checkout as the real app on purpose, on the user's own history and keys. Only the user does this, after making a copy (`docs/v2/LAPTOP-CHECKS.md`, first U6 row, which also says what `$T` is):
 
 ```bash
-pnpm -C app install && pnpm -C app build && VOICEFLOW_CHANNEL=release CARGO_TARGET_DIR=target/vulkan cargo build -p voiceflow --features custom-protocol,layer-shell,vulkan
+pnpm -C app install && pnpm -C app build && VOICEFLOW_CHANNEL=release CARGO_TARGET_DIR="$T" cargo build -p voiceflow --features custom-protocol,layer-shell,vulkan
 ```
 
 ## Checks
@@ -32,6 +32,7 @@ Each gate exists because an agent made the mistake once.
 | damaged data (Linux) | a bad settings value or row, a newer or damaged database, a failed or killed migration, a read-only folder that stops the start or loses the rest | `scripts/e2e-data.sh`, run by `agent-e2e.sh` |
 | release profile | a package or installer built without `VOICEFLOW_CHANNEL=release` | `scripts/release/is-release.sh` |
 | pill check (Linux, needs a Chromium) | two pill states that look alike in greyscale, wrong or cut-off words, text under 4.5:1, a page loaded during a take that misses it, motion while hidden or with reduced motion, more than 30 frames a second | `scripts/pill-check.mjs` |
+| cue sounds (Linux, needs numpy) | a sound that `scripts/gen-cues.py` does not make byte for byte, or a file nobody made | `scripts/gen-cues.py --check` |
 | setup pictures (by hand, needs a Chromium) | in any state of setup, light, dark or small: a missing light, sideways scrolling, a cut or wrapped button, words on the light | `scripts/setup-shots.mjs <dir>` |
 | contrast test | text under 4.5:1 or a control edge under 3:1, light or dark, also over the aurora | `app/src/styles/contrast.test.ts` |
 | bindings drift | hand-edited or stale `bindings.ts`, including commands the `e2e` feature would add | `scripts/check.sh` |

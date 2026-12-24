@@ -906,27 +906,31 @@ export type Pill_Deserialize = "Hidden" |
 	latched: boolean,
 	quiet: boolean,
 	finish: Chord,
-} }) & { Copied?: never; Kept?: never; NoText?: never; Rest?: never; Silent?: never } | "Writing" | "Sent" | 
+} }) & { Copied?: never; Kept?: never; NoText?: never; OtherMic?: never; Rest?: never; Silent?: never } | "Writing" | "Sent" | 
 /**  The text is on the clipboard. `failed`: it should have been pasted. */
 ({ Copied: {
 	press: PasteChord,
 	failed: boolean,
-} }) & { Kept?: never; NoText?: never; Recording?: never; Rest?: never; Silent?: never } | 
+} }) & { Kept?: never; NoText?: never; OtherMic?: never; Recording?: never; Rest?: never; Silent?: never } | 
 /**  The first parts of a long text were pasted, and the rest is on the clipboard. */
 ({ Rest: {
 	press: PasteChord,
-} }) & { Copied?: never; Kept?: never; NoText?: never; Recording?: never; Silent?: never } | 
+} }) & { Copied?: never; Kept?: never; NoText?: never; OtherMic?: never; Recording?: never; Silent?: never } | 
 /**  `retry`: the key that tries again. */
 ({ NoText: {
 	kept: boolean,
 	retry?: Chord | null,
-} }) & { Copied?: never; Kept?: never; Recording?: never; Rest?: never; Silent?: never } | 
+} }) & { Copied?: never; Kept?: never; OtherMic?: never; Recording?: never; Rest?: never; Silent?: never } | 
 /**  The take ended by itself, so its text went to history only. */
 ({ Kept: {
 	why: Kept,
-} }) & { Copied?: never; NoText?: never; Recording?: never; Rest?: never; Silent?: never } | ({ Silent: {
+} }) & { Copied?: never; NoText?: never; OtherMic?: never; Recording?: never; Rest?: never; Silent?: never } | ({ Silent: {
 	mic?: string | null,
-} }) & { Copied?: never; Kept?: never; NoText?: never; Recording?: never; Rest?: never } | "NothingHeard" | "NoMic";
+} }) & { Copied?: never; Kept?: never; NoText?: never; OtherMic?: never; Recording?: never; Rest?: never } | "NothingHeard" | "NoMic" | 
+/**  The system's microphone is a headset's, and this one is used instead. */
+({ OtherMic: {
+	using: string,
+} }) & { Copied?: never; Kept?: never; NoText?: never; Recording?: never; Rest?: never; Silent?: never };
 
 export type Pill_Serialize = "Hidden" | 
 /**  `latched`: a tap started it, so pressing `finish` ends it. `quiet`: no voice for a minute. */
@@ -935,27 +939,31 @@ export type Pill_Serialize = "Hidden" |
 	latched: boolean,
 	quiet: boolean,
 	finish: Chord,
-} }) & { Copied?: never; Kept?: never; NoText?: never; Rest?: never; Silent?: never } | "Writing" | "Sent" | 
+} }) & { Copied?: never; Kept?: never; NoText?: never; OtherMic?: never; Rest?: never; Silent?: never } | "Writing" | "Sent" | 
 /**  The text is on the clipboard. `failed`: it should have been pasted. */
 ({ Copied: {
 	press: PasteChord,
 	failed: boolean,
-} }) & { Kept?: never; NoText?: never; Recording?: never; Rest?: never; Silent?: never } | 
+} }) & { Kept?: never; NoText?: never; OtherMic?: never; Recording?: never; Rest?: never; Silent?: never } | 
 /**  The first parts of a long text were pasted, and the rest is on the clipboard. */
 ({ Rest: {
 	press: PasteChord,
-} }) & { Copied?: never; Kept?: never; NoText?: never; Recording?: never; Silent?: never } | 
+} }) & { Copied?: never; Kept?: never; NoText?: never; OtherMic?: never; Recording?: never; Silent?: never } | 
 /**  `retry`: the key that tries again. */
 ({ NoText: {
 	kept: boolean,
 	retry: Chord | null,
-} }) & { Copied?: never; Kept?: never; Recording?: never; Rest?: never; Silent?: never } | 
+} }) & { Copied?: never; Kept?: never; OtherMic?: never; Recording?: never; Rest?: never; Silent?: never } | 
 /**  The take ended by itself, so its text went to history only. */
 ({ Kept: {
 	why: Kept,
-} }) & { Copied?: never; NoText?: never; Recording?: never; Rest?: never; Silent?: never } | ({ Silent: {
+} }) & { Copied?: never; NoText?: never; OtherMic?: never; Recording?: never; Rest?: never; Silent?: never } | ({ Silent: {
 	mic: string | null,
-} }) & { Copied?: never; Kept?: never; NoText?: never; Recording?: never; Rest?: never } | "NothingHeard" | "NoMic";
+} }) & { Copied?: never; Kept?: never; NoText?: never; OtherMic?: never; Recording?: never; Rest?: never } | "NothingHeard" | "NoMic" | 
+/**  The system's microphone is a headset's, and this one is used instead. */
+({ OtherMic: {
+	using: string,
+} }) & { Copied?: never; Kept?: never; NoText?: never; Recording?: never; Rest?: never; Silent?: never };
 
 export type Provider = Provider_Serialize | Provider_Deserialize;
 
