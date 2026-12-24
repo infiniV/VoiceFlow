@@ -15,6 +15,9 @@ lands, in the right window, and none of it leaves the machine.
   storage also pass `scripts/agent-e2e.sh`.
 - **devbox** checks run headless on the build server. **laptop** checks need Hyprland, a GPU, a microphone, sound, the tray,
   the pill on a real screen, or a real paste. They stay NOT VERIFIED until someone runs them there.
+- The build server's disk is shared. At most two target folders exist at once, the main checkout's included, so a third builder does
+  work that needs no compiler until a slot is free. `df -h ~` before every build; below 15 GB free, clean our own folders first.
+  `cargo clean` in a worktree as soon as its branch is merged, and in the main checkout when its target passes 15 GB.
 - A file has one owner per wave. `app/src/lib/bindings.ts` is generated, so whoever merges second regenerates it.
 
 ## Order
