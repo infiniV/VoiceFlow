@@ -29,6 +29,7 @@ struct Session {
     pump: Option<JoinHandle<u64>>,
     draft: Arc<Mutex<DictationRecord>>,
     rule_hits: Arc<Mutex<Vec<i64>>>,
+    pcm: Arc<Mutex<Vec<f32>>>,
 }
 
 struct Actor {
@@ -76,6 +77,7 @@ fn empty_draft(model: ModelId, app: Option<AppId>) -> DictationRecord {
         t_llm_ms: None,
         t_paste_ms: 0,
         delivery: Delivery::Copied { reason: "not delivered".into() },
+        saved: false,
     }
 }
 
@@ -155,7 +157,11 @@ impl Actor {
                 let Some(sess) = self.session.take().filter(|x| x.s == s) else { return };
                 let draft = lock(&sess.draft).clone();
                 let hits = lock(&sess.rule_hits).clone();
-                match core.store.insert_dictation(&draft, None) {
+                let pcm = std::mem::take(&mut *lock(&sess.pcm));
+                let audio = (!pcm.is_empty())
+                    .then(|| crate::history_audio::write_wav(&core.paths.audio, &draft.created_at, &pcm))
+                    .and_then(|r| r.map_err(|e| log::warn!("saving dictation audio: {e:#}")).ok());
+                match core.store.insert_dictation(&draft, audio.as_deref()) {
                     Ok(id) => log::info!(
                         "dictation {} saved: audio_ms={} t_stt_ms={} t_tail_ms={} t_rules_ms={} t_llm_ms={:?} t_paste_ms={}",
                         id.0,
@@ -237,7 +243,8 @@ impl Actor {
             },
         };
         log::info!("session {} begins (app {:?}, {} vocab terms)", s.0, app, vocabulary.len());
-        let pump = tokio::spawn(pump(core.clone(), s, opts, rx));
+        let pcm = Arc::new(Mutex::new(Vec::new()));
+        let pump = tokio::spawn(pump(core.clone(), s, opts, rx, settings.history.keep_audio.then(|| pcm.clone())));
         let draft = Arc::new(Mutex::new(empty_draft(settings.stt.model, app.clone())));
         self.session = Some(Session {
             s,
@@ -247,6 +254,7 @@ impl Actor {
             pump: Some(pump),
             draft,
             rule_hits: Arc::new(Mutex::new(Vec::new())),
+            pcm,
         });
     }
 
@@ -317,7 +325,14 @@ fn stop_capture(core: &Core, capture: &Capture) {
     }
 }
 
-async fn pump(core: Arc<Core>, s: SessionId, opts: SttOptions, mut rx: mpsc::Receiver<PcmChunk>) -> u64 {
+/// `pcm` is `Some` when "Keep dictation audio" was on at `begin`; it collects the session's audio (capped).
+async fn pump(
+    core: Arc<Core>,
+    s: SessionId,
+    opts: SttOptions,
+    mut rx: mpsc::Receiver<PcmChunk>,
+    pcm: Option<Arc<Mutex<Vec<f32>>>>,
+) -> u64 {
     crate::idle::ensure_loaded(&core).await;
     let began = core.stt.begin(s, opts).await;
     if let Err(e) = &began {
@@ -327,6 +342,9 @@ async fn pump(core: Arc<Core>, s: SessionId, opts: SttOptions, mut rx: mpsc::Rec
     let mut samples = 0u64;
     while let Some(chunk) = rx.recv().await {
         samples += chunk.samples.len() as u64;
+        if let Some(pcm) = &pcm {
+            crate::history_audio::keep(&mut lock(pcm), &chunk.samples);
+        }
         if let Some(rms) = meter.feed(&chunk.samples, std::time::Instant::now()) {
             LevelEvent { rms }.emit(&core.app).ok();
         }

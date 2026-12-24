@@ -130,4 +130,7 @@ pub struct DictationRecord {
     pub t_llm_ms: Option<u64>,
     pub t_paste_ms: u64,
     pub delivery: Delivery,
+    /// Starred in history; the retention sweep keeps it.
+    #[serde(default)]
+    pub saved: bool,
 }

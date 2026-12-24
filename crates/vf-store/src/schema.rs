@@ -2,7 +2,7 @@ use anyhow::{Context, bail};
 use rusqlite::Connection;
 use vf_core::Result;
 
-const MIGRATIONS: &[&str] = &[V1];
+const MIGRATIONS: &[&str] = &[V1, V2];
 
 pub const VERSION: i64 = MIGRATIONS.len() as i64;
 
@@ -58,6 +58,9 @@ CREATE TABLE recording_segments (
 CREATE INDEX recording_segments_recording ON recording_segments(recording_id, start_ms);
 "#;
 
+/// Starred ("saved") dictations survive the retention sweep.
+const V2: &str = "ALTER TABLE dictations ADD COLUMN saved INTEGER NOT NULL DEFAULT 0;";
+
 pub fn migrate(conn: &mut Connection) -> Result<()> {
     let current: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if current > VERSION {
@@ -72,4 +75,32 @@ pub fn migrate(conn: &mut Connection) -> Result<()> {
         log::info!("store migrated to schema {to}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migration_v2_adds_saved_column() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v1.db");
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch(V1).unwrap();
+            c.pragma_update(None, "user_version", 1).unwrap();
+            c.execute(
+                "INSERT INTO dictations (created_at, raw, after_rules, pasted, words, chars, audio_ms, stt_model, delivery) \
+                 VALUES ('2026-12-01T00:00:00Z', 'hi', 'hi', 'hi', 1, 2, 0, 'm', '\"x\"')",
+                [],
+            )
+            .unwrap();
+        }
+        let store = crate::Store::open(&path).unwrap();
+        drop(store);
+        let c = Connection::open(&path).unwrap();
+        let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        let saved: i64 = c.query_row("SELECT saved FROM dictations", [], |r| r.get(0)).unwrap();
+        assert_eq!((v, saved), (2, 0));
+    }
 }

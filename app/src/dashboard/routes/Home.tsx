@@ -1,15 +1,55 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
-import { Check, Copy, Pencil, Search, Trash2 } from "lucide-react";
+import { Check, Copy, Pencil, Play, RefreshCw, Search, Star, Trash2 } from "lucide-react";
 import { commands } from "@/lib/bindings";
-import type { DictationRecord_Serialize } from "@/lib/bindings";
+import type { DictationRecord_Serialize, ModelRow_Serialize } from "@/lib/bindings";
 import { dayLabel, deliveryLabel, timeOfDay, words } from "@/lib/format";
-import { copyText, errorMessage } from "@/lib/platform";
-import { Badge, Button, Empty, IconButton, PageHeader, Panel, useToast } from "@/dashboard/components/ui";
+import { copyText, errorMessage, fileSrc } from "@/lib/platform";
+import { Badge, Button, Empty, IconButton, PageHeader, Panel, Select, useToast } from "@/dashboard/components/ui";
 import { LearnedToast } from "@/dashboard/components/LearnedToast";
 import { useLoad } from "@/dashboard/hooks";
 
 const PAGE = 50;
+
+type DiffPart = { text: string; kind: "same" | "add" | "del" };
+
+/** Word-level diff (LCS) from `a` to `b`. */
+export function wordDiff(a: string, b: string): DiffPart[] {
+  const x = a.split(/\s+/).filter(Boolean);
+  const y = b.split(/\s+/).filter(Boolean);
+  const lcs = Array.from({ length: x.length + 1 }, () => new Array<number>(y.length + 1).fill(0));
+  for (let i = x.length - 1; i >= 0; i--) for (let j = y.length - 1; j >= 0; j--) lcs[i][j] = x[i] === y[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+  const out: DiffPart[] = [];
+  const push = (text: string, kind: DiffPart["kind"]) => {
+    const last = out[out.length - 1];
+    if (last && last.kind === kind) last.text += ` ${text}`;
+    else out.push({ text, kind });
+  };
+  let i = 0;
+  let j = 0;
+  while (i < x.length || j < y.length) {
+    if (i < x.length && j < y.length && x[i] === y[j]) {
+      push(x[i], "same");
+      i++;
+      j++;
+    } else if (j < y.length && (i >= x.length || lcs[i][j + 1] >= lcs[i + 1][j])) push(y[j++], "add");
+    else push(x[i++], "del");
+  }
+  return out;
+}
+
+function Diff({ before, after }: { before: string; after: string }) {
+  return (
+    <p data-testid="retranscribe-diff" className="text-[15px] leading-relaxed">
+      {wordDiff(before, after).map((p, k) => (
+        <span key={k}>
+          {k > 0 && " "}
+          {p.kind === "same" ? p.text : p.kind === "add" ? <ins className="rounded bg-accent/15 text-accent no-underline">{p.text}</ins> : <del className="text-muted">{p.text}</del>}
+        </span>
+      ))}
+    </p>
+  );
+}
 
 function Stat({ label, value, sub, accent }: { label: string; value: string; sub?: string; accent?: boolean }) {
   return (
@@ -79,6 +119,18 @@ export function HomePage() {
       }
     } catch (e) {
       toast.push(`Could not save: ${errorMessage(e)}`, { tone: "error" });
+    }
+  };
+
+  const setSaved = async (rec: DictationRecord_Serialize, saved: boolean) => {
+    if (rec.id == null) return;
+    const flip = (v: boolean) => history.setData((page) => page && { ...page, items: page.items.map((h) => (h.id === rec.id ? { ...h, saved: v } : h)) });
+    flip(saved);
+    try {
+      await commands.historySetSaved(rec.id, saved);
+    } catch (e) {
+      flip(!saved);
+      toast.push(errorMessage(e), { tone: "error" });
     }
   };
 
@@ -179,6 +231,7 @@ export function HomePage() {
                   onCancel={() => setEditing(null)}
                   onSave={(fin) => saveEdit(rec, fin)}
                   onDelete={() => remove(rec)}
+                  onStar={() => setSaved(rec, !rec.saved)}
                   onCopy={() => copyText(rec.fin ?? rec.pasted).then(() => toast.push("Copied"))}
                 />
               ))}
@@ -204,6 +257,7 @@ function HistoryRow({
   onSave,
   onDelete,
   onCopy,
+  onStar,
 }: {
   rec: DictationRecord_Serialize;
   editing: boolean;
@@ -212,9 +266,42 @@ function HistoryRow({
   onSave: (fin: string) => void;
   onDelete: () => void;
   onCopy: () => void;
+  onStar: () => void;
 }) {
+  const toast = useToast();
   const text = rec.fin ?? rec.pasted;
   const [draft, setDraft] = useState(text);
+  const [audio, setAudio] = useState<string | null>(null);
+  const [redo, setRedo] = useState<{ models: ModelRow_Serialize[]; model: string; busy: boolean; result: string | null } | null>(null);
+  const play = async () => {
+    if (rec.id == null) return;
+    try {
+      const path = await commands.historyAudio(rec.id);
+      if (path) setAudio(fileSrc(path));
+      else toast.push("No audio was kept for this dictation. Turn on “Keep dictation audio” in Settings.");
+    } catch (e) {
+      toast.push(errorMessage(e), { tone: "error" });
+    }
+  };
+  const openRedo = async () => {
+    try {
+      const models = (await commands.listModels()).filter((m) => m.status === "Ready" && m.spec.family !== "Vad" && m.spec.family !== "Diarization");
+      setRedo({ models, model: models.some((m) => m.spec.id === rec.stt_model) ? rec.stt_model : (models[0]?.spec.id ?? ""), busy: false, result: null });
+    } catch (e) {
+      toast.push(errorMessage(e), { tone: "error" });
+    }
+  };
+  const runRedo = async () => {
+    if (rec.id == null || !redo) return;
+    setRedo({ ...redo, busy: true, result: null });
+    try {
+      const result = await commands.historyRetranscribe(rec.id, redo.model || null);
+      setRedo((r) => r && { ...r, busy: false, result });
+    } catch (e) {
+      setRedo((r) => r && { ...r, busy: false });
+      toast.push(errorMessage(e), { tone: "error" });
+    }
+  };
   const startEdit = () => {
     setDraft(text);
     onEdit();
@@ -259,9 +346,58 @@ function HistoryRow({
           <span>· {deliveryLabel(rec.delivery)}</span>
           {rec.fin != null && <Badge>edited</Badge>}
         </div>
+        {audio !== null && <audio className="mt-2 h-8 w-full max-w-md" controls autoPlay src={audio} aria-label="Dictation audio" />}
+        {redo && (
+          <div className="mt-3 space-y-2 rounded-md border border-line p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <Select aria-label="Re-transcribe model" value={redo.model} onChange={(e) => setRedo({ ...redo, model: e.target.value, result: null })} className="max-w-64">
+                {redo.models.length === 0 && <option value="">No downloaded models</option>}
+                {redo.models.map((m) => (
+                  <option key={m.spec.id} value={m.spec.id}>
+                    {m.spec.name}
+                  </option>
+                ))}
+              </Select>
+              <Button size="sm" disabled={redo.busy || !redo.model} onClick={() => void runRedo()}>
+                {redo.busy ? "Transcribing…" : "Transcribe"}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setRedo(null)}>
+                Close
+              </Button>
+            </div>
+            {redo.result != null &&
+              (redo.result.trim() === text ? (
+                <p className="text-sm text-muted">Same text as before.</p>
+              ) : (
+                <>
+                  <Diff before={text} after={redo.result} />
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={!redo.result.trim()}
+                    onClick={() => {
+                      onSave(redo.result!.trim());
+                      setRedo(null);
+                    }}
+                  >
+                    <Check size={14} /> Use this
+                  </Button>
+                </>
+              ))}
+          </div>
+        )}
       </div>
       {!editing && (
         <div className="flex items-start gap-0.5 opacity-60 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+          <IconButton label={rec.saved ? "Unstar" : "Star"} aria-pressed={rec.saved} onClick={onStar} className={rec.saved ? "text-accent" : ""}>
+            <Star size={15} fill={rec.saved ? "currentColor" : "none"} />
+          </IconButton>
+          <IconButton label="Play audio" onClick={() => void play()}>
+            <Play size={15} />
+          </IconButton>
+          <IconButton label="Re-transcribe" onClick={() => void openRedo()}>
+            <RefreshCw size={15} />
+          </IconButton>
           <IconButton label="Copy" onClick={onCopy}>
             <Copy size={15} />
           </IconButton>

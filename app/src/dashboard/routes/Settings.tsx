@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useLocation } from "react-router";
 import { Plus, Trash2, Zap } from "lucide-react";
 import { commands } from "@/lib/bindings";
-import type { AppOverride_Serialize, Chord, DeviceInfo, Key, Language, ModelRow_Serialize, ProviderKind, ProviderRow_Serialize, Settings_Serialize } from "@/lib/bindings";
+import type { AppOverride_Serialize, Chord, DeviceInfo, Key, Language, ModelRow_Serialize, ProviderKind, ProviderRow_Serialize, Retention, Settings_Serialize } from "@/lib/bindings";
 import { chordLabel } from "@/lib/format";
 import { getPath, setPath } from "@/lib/merge";
 import { errorMessage } from "@/lib/platform";
@@ -330,6 +330,24 @@ function KeyInput({ onSave }: { onSave: (key: string) => void }) {
   );
 }
 
+const RETENTION_DAYS: Record<Retention, number> = { Days7: 7, Days30: 30, Days90: 90, Forever: Infinity };
+
+function RetentionConfirm({ count, onConfirm, onCancel }: { count: number; onConfirm: () => void; onCancel: () => void }) {
+  return (
+    <div role="alert" className="flex flex-wrap items-center gap-2 rounded-md border border-danger/40 px-3 py-2 text-sm">
+      <span>
+        This will delete {count} {count === 1 ? "entry" : "entries"} now. Starred entries are kept.
+      </span>
+      <Button size="sm" variant="danger" onClick={onConfirm}>
+        Delete {count}
+      </Button>
+      <Button size="sm" variant="ghost" onClick={onCancel}>
+        Cancel
+      </Button>
+    </div>
+  );
+}
+
 function DangerZone() {
   const toast = useToast();
   const [confirm, setConfirm] = useState("");
@@ -362,6 +380,8 @@ export function SettingsPage() {
   const devices = useLoad(async () => [...(await commands.listDevices()), ...(await commands.meetingSources().catch(() => [] as DeviceInfo[]))]);
   const models = useLoad(() => commands.listModels());
   const providers = useLoad(() => commands.providersList());
+  const toast = useToast();
+  const [pendingRetention, setPendingRetention] = useState<{ value: Retention; count: number } | null>(null);
   const lookups: Lookups = {
     devices: (devices.data ?? []).filter((d, i, all) => all.findIndex((x) => x.key === d.key) === i),
     models: models.data ?? [],
@@ -375,7 +395,15 @@ export function SettingsPage() {
 
   if (!settings) return <p className="text-sm text-muted">Loading settings…</p>;
 
-  const change = (path: string, v: unknown) => void save(setPath(settings, path, v));
+  const commit = (path: string, v: unknown) => void save(setPath(settings, path, v));
+  const change = (path: string, v: unknown) => {
+    setPendingRetention(null);
+    if (path !== "history.retention" || RETENTION_DAYS[v as Retention] >= RETENTION_DAYS[settings.history.retention]) return commit(path, v);
+    commands.historyRetentionPreview(v as Retention).then(
+      (count) => (count > 0 ? setPendingRetention({ value: v as Retention, count }) : commit(path, v)),
+      (e) => toast.push(`Could not count entries: ${errorMessage(e)}`, { tone: "error" }),
+    );
+  };
 
   return (
     <>
@@ -403,7 +431,19 @@ export function SettingsPage() {
                       <p className="text-sm font-medium">{f.label}</p>
                       {f.help && <p className="mt-0.5 text-[13px] text-muted">{f.help}</p>}
                     </div>
-                    <Control field={f} settings={settings} lookups={lookups} onChange={(v) => change(f.path, v)} />
+                    <div className="flex flex-col items-end gap-2">
+                      <Control field={f} settings={settings} lookups={lookups} onChange={(v) => change(f.path, v)} />
+                      {f.path === "history.retention" && pendingRetention && (
+                        <RetentionConfirm
+                          count={pendingRetention.count}
+                          onConfirm={() => {
+                            commit(f.path, pendingRetention.value);
+                            setPendingRetention(null);
+                          }}
+                          onCancel={() => setPendingRetention(null)}
+                        />
+                      )}
+                    </div>
                   </div>
                 ))}
             </div>

@@ -220,6 +220,7 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
     });
     app.manage(core.clone());
     recover_recordings(&core);
+    crate::history_audio::sweep(&core);
     crate::runtime::spawn(core.clone(), input_rx);
     spawn_job_updates(core.clone(), job_rx);
     spawn_partials(core.clone());

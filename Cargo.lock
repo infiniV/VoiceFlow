@@ -6079,6 +6079,7 @@ version = "2.0.0"
 dependencies = [
  "anyhow",
  "dirs 6.0.0",
+ "hound",
  "log",
  "serde",
  "serde_json",
@@ -6091,6 +6092,7 @@ dependencies = [
  "tauri-plugin-log",
  "tauri-plugin-single-instance",
  "tauri-specta",
+ "tempfile",
  "time",
  "tokio",
  "transcribe-cpp",

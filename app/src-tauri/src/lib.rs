@@ -4,6 +4,7 @@ pub mod core;
 #[cfg(feature = "e2e")]
 mod e2e;
 pub mod events;
+mod history_audio;
 mod idle;
 mod media;
 mod runtime;
@@ -65,6 +66,10 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             recording_export,
             recording_import,
             fix_last_apply,
+            history_set_saved,
+            history_retention_preview,
+            history_retranscribe,
+            history_audio,
             open_dashboard,
             quit,
         ])

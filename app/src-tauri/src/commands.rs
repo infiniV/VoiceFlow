@@ -837,6 +837,35 @@ pub async fn fix_last_apply(app: AppHandle, id: DictationId, fin: String) -> Res
     Ok(promoted)
 }
 
+#[tauri::command]
+pub async fn history_set_saved(app: AppHandle, id: DictationId, saved: bool) -> Res<()> {
+    core::get(&app).store.set_saved(id, saved)?;
+    Ok(())
+}
+
+/// How many dictations `retention` would delete now (starred rows are never counted).
+#[tauri::command]
+pub async fn history_retention_preview(app: AppHandle, retention: vf_core::Retention) -> Res<u32> {
+    Ok(core::get(&app).store.retention_preview(retention, &now_iso())?)
+}
+
+/// Transcribes the dictation's saved audio again and returns the new after-rules text without saving it.
+#[tauri::command]
+pub async fn history_retranscribe(app: AppHandle, id: DictationId, model: Option<ModelId>) -> Res<String> {
+    use crate::history_audio::Retranscribed;
+    crate::history_audio::retranscribe(&core::get(&app), id, model).await.map_err(|e| match e.downcast_ref() {
+        Some(Retranscribed::NotFound) => not_found("dictation"),
+        Some(r @ Retranscribed::NoAudio) => AppError::new("no_audio", r.to_string()),
+        Some(r @ Retranscribed::ModelMissing(_)) => AppError::new("model_missing", r.to_string()),
+        None => e.into(),
+    })
+}
+
+/// The dictation's saved WAV, if it still exists on disk.
+#[tauri::command]
+pub async fn history_audio(app: AppHandle, id: DictationId) -> Res<Option<PathBuf>> {
+    Ok(core::get(&app).store.dictation_audio(id)?.filter(|p| p.is_file()))
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -867,6 +896,7 @@ mod tests {
                     t_llm_ms: None,
                     t_paste_ms: 1,
                     delivery: Delivery::Pasted { method: InjectMethod::VirtualKeyboard },
+                    saved: false,
                 },
                 None,
             )
