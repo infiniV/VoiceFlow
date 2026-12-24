@@ -419,6 +419,8 @@ export type Hotkeys_Deserialize = {
 	toggle?: Chord | null,
 	fix_last?: Chord | null,
 	paste_last?: Chord | null,
+	/**  Second hold key that dictates in `stt.alt_language`. */
+	language_hold?: Chord | null,
 	method?: MethodPref<HotkeyMethod>,
 };
 
@@ -427,6 +429,8 @@ export type Hotkeys_Serialize = {
 	toggle: Chord | null,
 	fix_last: Chord | null,
 	paste_last: Chord | null,
+	/**  Second hold key that dictates in `stt.alt_language`. */
+	language_hold: Chord | null,
 	method: MethodPref<HotkeyMethod>,
 };
 
@@ -821,6 +825,8 @@ export type Stt_Deserialize = {
 	language?: Language,
 	compute?: ComputePref,
 	incremental?: boolean,
+	/**  Language forced while the `hotkeys.language_hold` key is held. */
+	alt_language?: Language,
 };
 
 export type Stt_Serialize = {
@@ -828,6 +834,8 @@ export type Stt_Serialize = {
 	language: Language,
 	compute: ComputePref,
 	incremental: boolean,
+	/**  Language forced while the `hotkeys.language_hold` key is held. */
+	alt_language: Language,
 };
 
 export type Style = "Natural" | "Formal" | "Casual" | "Code";

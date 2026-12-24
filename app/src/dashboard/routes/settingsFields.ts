@@ -42,6 +42,7 @@ export const fields: Field[] = [
   { path: "hotkeys.toggle", section: "hotkeys", label: "Toggle recording", help: "Press once to start, again to stop.", kind: { type: "chord" } },
   { path: "hotkeys.fix_last", section: "hotkeys", label: "Fix last dictation", help: "Opens the last text for a quick correction.", kind: { type: "chord" } },
   { path: "hotkeys.paste_last", section: "hotkeys", label: "Paste last again", kind: { type: "chord" } },
+  { path: "hotkeys.language_hold", section: "hotkeys", label: "Hold to talk in your second language", help: "Records like Hold to talk, with the second language forced.", kind: { type: "chord" } },
   {
     path: "hotkeys.method",
     section: "hotkeys",
@@ -57,6 +58,7 @@ export const fields: Field[] = [
   { path: "stt.language", section: "stt", label: "Language", kind: { type: "language" } },
   { path: "stt.compute", section: "stt", label: "Compute", kind: { type: "enum", options: opts(["Auto", "Auto"], ["Cpu", "CPU"], ["Gpu", "GPU"]) } },
   { path: "stt.incremental", section: "stt", label: "Decode while you speak", help: "Transcribes finished phrases while the key is held, so release-to-paste is near instant.", kind: bool },
+  { path: "stt.alt_language", section: "stt", label: "Second language", help: "Used while the second-language hold key is down.", kind: { type: "language" } },
 
   { path: "text.fillers", section: "text", label: "Remove filler words", help: "um, uh, you know", kind: bool },
   { path: "text.spoken_punctuation", section: "text", label: "Spoken punctuation", help: "Say “comma”, “period”, “new line”.", kind: bool },

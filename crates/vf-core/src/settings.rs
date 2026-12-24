@@ -37,6 +37,8 @@ pub struct Hotkeys {
     pub toggle: Option<Chord>,
     pub fix_last: Option<Chord>,
     pub paste_last: Option<Chord>,
+    /// Second hold key that dictates in `stt.alt_language`.
+    pub language_hold: Option<Chord>,
     pub method: MethodPref<HotkeyMethod>,
 }
 
@@ -61,6 +63,8 @@ pub struct Stt {
     pub language: Language,
     pub compute: ComputePref,
     pub incremental: bool,
+    /// Language forced while the `hotkeys.language_hold` key is held.
+    pub alt_language: Language,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, specta::Type)]
@@ -235,6 +239,7 @@ impl Default for Hotkeys {
             toggle: None,
             fix_last: None,
             paste_last: None,
+            language_hold: None,
             method: MethodPref::Auto,
         }
     }
@@ -253,6 +258,7 @@ impl Default for Stt {
             language: Language::Auto,
             compute: ComputePref::Auto,
             incremental: true,
+            alt_language: Language::Code("en".into()),
         }
     }
 }
@@ -313,6 +319,7 @@ impl Settings {
             ("hotkeys.toggle", &mut h.toggle),
             ("hotkeys.fix_last", &mut h.fix_last),
             ("hotkeys.paste_last", &mut h.paste_last),
+            ("hotkeys.language_hold", &mut h.language_hold),
         ] {
             let Some(chord) = slot.take() else { continue };
             match chord.normalize() {
@@ -351,6 +358,7 @@ mod tests {
                 toggle: Some("Ctrl+Shift+F9".parse().unwrap()),
                 fix_last: Some("Super+F".parse().unwrap()),
                 paste_last: Some("Super+V".parse().unwrap()),
+                language_hold: Some("Ctrl+Alt".parse().unwrap()),
                 method: MethodPref::Force(HotkeyMethod::Portal),
             },
             audio: Audio { input: Some(DeviceKey("usb-mic".into())), cues: false },
@@ -359,6 +367,7 @@ mod tests {
                 language: Language::Code("de".into()),
                 compute: ComputePref::Gpu,
                 incremental: false,
+                alt_language: Language::Code("fr".into()),
             },
             text: Text {
                 fillers: false,
@@ -435,6 +444,15 @@ mod tests {
         let errs = s.validate().unwrap_err();
         assert_eq!(errs.len(), 1);
         assert_eq!(errs[0].field, "hotkeys.toggle");
+    }
+
+    #[test]
+    fn duplicate_language_hold_rejected() {
+        let mut s = Settings::default();
+        s.hotkeys.language_hold = Some(Chord(vec![Key::Super, Key::Ctrl]));
+        let errs = s.validate().unwrap_err();
+        assert_eq!(errs.len(), 1);
+        assert_eq!(errs[0].field, "hotkeys.language_hold");
     }
 
     #[test]

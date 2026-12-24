@@ -63,6 +63,8 @@ pub struct Core {
     pub hotkeys: tokio::sync::Mutex<Option<vf_input::HotkeyHandle>>,
     pub hotkey_error: Mutex<Option<String>>,
     pub hold_down: Arc<AtomicBool>,
+    /// Set by the language hold key; the next session takes `stt.alt_language` and clears it.
+    pub lang_override: Arc<AtomicBool>,
     pub meeting: Mutex<Option<ActiveMeeting>>,
     pub jobs: JobQueue,
     /// `e2e`: the WAV the next session reads instead of the mic.
@@ -214,6 +216,7 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
         hotkeys: tokio::sync::Mutex::new(None),
         hotkey_error: Mutex::new(None),
         hold_down,
+        lang_override: Arc::new(AtomicBool::new(false)),
         meeting: Mutex::new(None),
         jobs,
         pending_audio: Mutex::new(None),
@@ -357,6 +360,17 @@ async fn start_hotkeys(core: Arc<Core>) {
                 core.send(Input::HoldDown);
             }
             HotkeyEvent::Released(Action::Hold) => {
+                core.hold_down.store(false, Ordering::Relaxed);
+                core.send(Input::HoldUp);
+            }
+            HotkeyEvent::Pressed(Action::LanguageHold) => {
+                // Only a press that can start a session arms the override.
+                if !core.hold_down.swap(true, Ordering::Relaxed) {
+                    core.lang_override.store(true, Ordering::Relaxed);
+                }
+                core.send(Input::HoldDown);
+            }
+            HotkeyEvent::Released(Action::LanguageHold) => {
                 core.hold_down.store(false, Ordering::Relaxed);
                 core.send(Input::HoldUp);
             }

@@ -75,7 +75,7 @@ fn lines(bindings: &Hotkeys, target: BindTarget) -> Vec<(Line, Vec<Trigger>)> {
             (BindTarget::Exec(_), Action::Hold) => &[(false, "start"), (true, "stop")],
             (BindTarget::Exec(_), Action::Toggle) => &[(false, "toggle")],
             (BindTarget::Exec(_), _) => &[],
-            (BindTarget::Global(_), Action::Hold) => &[(false, ""), (true, "")],
+            (BindTarget::Global(_), Action::Hold | Action::LanguageHold) => &[(false, ""), (true, "")],
             (BindTarget::Global(_), _) => &[(false, "")],
         };
         for &(release, verb) in edges {
@@ -105,6 +105,8 @@ fn description(l: &Line) -> String {
         (Action::Toggle, _) => "toggle dictation",
         (Action::FixLast, _) => "fix last dictation",
         (Action::PasteLast, _) => "paste last dictation",
+        (Action::LanguageHold, false) => "start second-language dictation (hold)",
+        (Action::LanguageHold, true) => "stop second-language dictation (release)",
     };
     format!("VoiceFlow: {what}")
 }
@@ -236,6 +238,7 @@ mod tests {
             toggle: Some("Super+F9".parse().unwrap()),
             fix_last: Some("Super+Shift+F".parse().unwrap()),
             paste_last: Some("Fn+V".parse().unwrap()),
+            language_hold: None,
             method: MethodPref::Auto,
         }
     }
@@ -276,6 +279,18 @@ mod tests {
     }
 
     #[test]
+    fn hyprland_language_hold_golden() {
+        let b = Hotkeys { language_hold: Some("Ctrl+Alt".parse().unwrap()), ..bindings() };
+        let app = "io.github.infiniv.VoiceFlow";
+        let conf = hyprland_snippet(&b, BindTarget::Global(app), HyprSyntax::Conf).unwrap();
+        let lua = hyprland_snippet(&b, BindTarget::Global(app), HyprSyntax::Lua).unwrap();
+        golden("hyprland-language-hold.txt", &format!("{conf}\n{lua}"));
+        // The CLI has no language flag, so exec binds leave the language key out.
+        let exec = compositor_snippet(&Compositor::Hyprland, &b, Path::new(EXE)).unwrap();
+        assert_eq!(exec, compositor_snippet(&Compositor::Hyprland, &bindings(), Path::new(EXE)).unwrap());
+    }
+
+    #[test]
     fn sway_golden() {
         let s = compositor_snippet(&Compositor::Sway, &bindings(), Path::new(EXE)).unwrap();
         golden("sway.txt", &s);
@@ -306,7 +321,14 @@ mod tests {
         for c in [Compositor::Gnome, Compositor::Kde, Compositor::Cosmic, Compositor::Other("xfwm4".into())] {
             assert_eq!(compositor_snippet(&c, &bindings(), Path::new(EXE)), None);
         }
-        let empty = Hotkeys { hold: None, toggle: None, fix_last: None, paste_last: None, method: MethodPref::Auto };
+        let empty = Hotkeys {
+            hold: None,
+            toggle: None,
+            fix_last: None,
+            paste_last: None,
+            language_hold: None,
+            method: MethodPref::Auto,
+        };
         assert_eq!(compositor_snippet(&Compositor::Sway, &empty, Path::new(EXE)), None);
     }
 }

@@ -27,10 +27,13 @@ pub enum Action {
     Toggle,
     FixLast,
     PasteLast,
+    /// A second hold key that forces `stt.alt_language` for its session.
+    LanguageHold,
 }
 
 impl Action {
-    pub const ALL: [Action; 4] = [Action::Hold, Action::Toggle, Action::FixLast, Action::PasteLast];
+    pub const ALL: [Action; 5] =
+        [Action::Hold, Action::Toggle, Action::FixLast, Action::PasteLast, Action::LanguageHold];
 
     /// Stable shortcut id, used for portal shortcuts and Hyprland `global` binds.
     pub fn id(self) -> &'static str {
@@ -39,6 +42,7 @@ impl Action {
             Action::Toggle => "toggle",
             Action::FixLast => "fix-last",
             Action::PasteLast => "paste-last",
+            Action::LanguageHold => "hold-language",
         }
     }
 
@@ -59,6 +63,7 @@ pub(crate) fn bindings_of(b: &Hotkeys) -> impl Iterator<Item = (Action, &Chord)>
         (Action::Toggle, &b.toggle),
         (Action::FixLast, &b.fix_last),
         (Action::PasteLast, &b.paste_last),
+        (Action::LanguageHold, &b.language_hold),
     ]
     .into_iter()
     .filter_map(|(a, c)| c.as_ref().map(|c| (a, c)))
@@ -270,6 +275,7 @@ mod tests {
             toggle: None,
             fix_last: None,
             paste_last: None,
+            language_hold: None,
             method: MethodPref::Auto,
         }
     }
