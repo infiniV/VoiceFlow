@@ -43,3 +43,17 @@ export function useEvent<T>(event: Listenable<T>, cb: (payload: T) => void) {
     };
   }, [event]);
 }
+
+/** Gives the keyboard to the first element that matches a selector, once a render has drawn it. */
+export function useFocusNext(): (selector: string) => void {
+  const next = useRef<string | null>(null);
+  useEffect(() => {
+    const el = next.current && document.querySelector<HTMLElement>(next.current);
+    if (!el) return;
+    next.current = null;
+    el.focus();
+  });
+  return useCallback((selector: string) => {
+    next.current = selector;
+  }, []);
+}

@@ -205,8 +205,16 @@ describe("fixing a word", () => {
     expect(await latest()).toHaveTextContent(FIXED);
   });
 
-  it("the fix key skips a take that has no text", async () => {
-    renderRoute("/fix", { history: histories.failed() });
+  it("the fix key opens a take that failed with Try again ready", async () => {
+    const { calls } = renderRoute("/fix", { history: histories.failed() });
+    const again = button(await latest(), "Try again");
+    await waitFor(() => expect(document.activeElement).toBe(again));
+    expect(screen.queryByLabelText("Fix this dictation")).not.toBeInTheDocument();
+    expect(callsOf(calls, "historyRetranscribe")).toHaveLength(0);
+  });
+
+  it("the fix key skips a cancelled take", async () => {
+    renderRoute("/fix", { history: [{ ...histories.failed()[0], outcome: "Cancelled" }, ...historyFixture()] });
     expect((await screen.findByLabelText<HTMLTextAreaElement>("Fix this dictation")).value).toBe(LAST);
   });
 
@@ -278,7 +286,7 @@ describe("older takes", () => {
 
   it("opens and closes a long one", async () => {
     renderRoute("/", { history: histories.long() });
-    const show = await screen.findByRole("button", { name: "Show all 72 words" });
+    const show = await screen.findByRole("button", { name: "Show all 74 words" });
     expect(show).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(show);
     expect(screen.getByRole("button", { name: "Show less" })).toHaveAttribute("aria-expanded", "true");

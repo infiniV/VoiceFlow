@@ -1,3 +1,4 @@
+import type { Take } from "@/dashboard/takes";
 import type {
   CapabilityReport_Serialize,
   DeviceInfo,
@@ -59,17 +60,14 @@ export function settingsFixture(): Settings_Serialize {
   };
 }
 
-/** Remove `pauses` here once bindings.ts has it. */
-type TakeRecord = DictationRecord_Serialize & { pauses?: { word: number; at_ms: number }[] };
-
 const delivery = { Pasted: { method: "VirtualKeyboard" as const } };
 
 export function record(
   id: number,
   minutesAgo: number,
   pasted: string,
-  extra: Partial<TakeRecord> = {},
-): TakeRecord {
+  extra: Partial<Take> = {},
+): Take {
   return {
     id,
     created_at: at(minutesAgo),
@@ -97,7 +95,7 @@ export function record(
   };
 }
 
-export function historyFixture(): DictationRecord_Serialize[] {
+export function historyFixture(): Take[] {
   return [
     record(12, 4, "Can you deploy the cooper net ease cluster before the standup tomorrow?", { app: "slack" }),
     record(11, 22, "The quarterly numbers look good, let's ship the release notes on Friday.", { app: "thunderbird" }),
@@ -123,7 +121,7 @@ const LONG: [number, string][] = [
   [97_000, "When you're done, show me the test output and tell me what you were unsure about."],
 ];
 
-function longTake(id: number, minutesAgo: number): TakeRecord {
+function longTake(id: number, minutesAgo: number): Take {
   let word = 0;
   const pauses = LONG.map(([at_ms, text]) => {
     const p = { word, at_ms };
@@ -147,7 +145,7 @@ export const histories = {
     ...historyFixture().slice(3),
   ],
   failed: () => [failed(31, 1), ...historyFixture()],
-  empty: () => [] as TakeRecord[],
+  empty: () => [] as Take[],
 };
 
 /**
