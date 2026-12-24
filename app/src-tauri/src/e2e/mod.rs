@@ -152,9 +152,16 @@ pub async fn dispatch(app: AppHandle, command: &str, args: &Value) -> Result<Val
             let mics = &crate::core::get(&app).mics;
             Ok(json!({ "open": mics.is_open(), "proofs": mics.proofs() }))
         }
-        "stt_worker_pids" => {
-            let core = crate::core::get(&app);
-            Ok(json!({ "dictation": core.stt.worker_pid().await, "meetings": core.meet_stt.worker_pid().await }))
+        "stt_worker" => {
+            let stt = &crate::core::get(&app).stt;
+            let model = stt.info().map(|i| i.model);
+            Ok(json!({ "pid": stt.worker_pid(), "restarts": stt.restarts(), "model": model }))
+        }
+        "unload_after_ms" => {
+            crate::idle::TEST_LIMIT_MS.store(arg(args, "ms")?, std::sync::atomic::Ordering::Release);
+            // The actor waits for its next look at the clock; this makes it choose the wait again.
+            crate::core::get(&app).send(vf_core::Event::Tick);
+            Ok(Value::Null)
         }
         "quit" => ok(commands::quit(a).await),
         other => Err(AppError::new("unknown_command", other.to_string())),

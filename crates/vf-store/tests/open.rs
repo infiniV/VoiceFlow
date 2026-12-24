@@ -350,6 +350,7 @@ fn erasing_everything_erases_the_copies_and_nothing_outside() {
     }
     std::fs::write(&theirs, "x").unwrap();
     let s = Store::open(&path).unwrap();
+    #[cfg_attr(not(unix), allow(unused_mut, clippy::useless_vec, reason = "a link is added on Unix"))]
     let mut paths = vec![theirs.clone(), dir.path().join(&up), up];
     #[cfg(unix)]
     {

@@ -1,3 +1,4 @@
+use crate::pieces::{Of, Pieces};
 use crate::transcript::{channels_for, merge_channels, tag};
 use anyhow::{Context, bail};
 use std::collections::VecDeque;
@@ -8,8 +9,8 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 use vf_core::{
-    JobKind, JobState, LlmRequest, MeetingSegment, RecordingId, Result, Speaker, SpeechEngine, SttOptions, SttResult,
-    TextGenerator, TimedText,
+    ComputePref, FileJob, JobKind, JobState, LlmRequest, MeetingSegment, ModelSpec, Piece, RecordingId, Result,
+    Speaker, SpeechEngine, SttOptions, TextGenerator,
 };
 
 const PROGRESS_EVERY: Duration = Duration::from_millis(500);
@@ -31,10 +32,21 @@ pub struct Job {
     pub audio_path: PathBuf,
     pub channels: u8,
     pub opts: SttOptions,
+    /// For `Transcribe`: what to do it with.
+    pub speech: Option<Speech>,
     /// For `Summarize`: the transcript to summarize.
     pub transcript: Option<String>,
     pub summary_prompt: Option<String>,
     pub want_title: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Speech {
+    pub model: ModelSpec,
+    pub model_path: PathBuf,
+    pub compute: ComputePref,
+    /// The folder where the pieces of an unfinished transcript wait. Call [`crate::forget_pieces`] when it is saved.
+    pub pieces: PathBuf,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -53,7 +65,7 @@ pub struct JobUpdate {
 }
 
 enum Cmd {
-    Enqueue(Job),
+    Enqueue(Box<Job>),
     Cancel(RecordingId),
 }
 
@@ -133,7 +145,7 @@ impl JobQueue {
         accept()?;
         active.push((job.id, job.kind));
         drop(active);
-        let _ = self.cmds.send(Cmd::Enqueue(job));
+        let _ = self.cmds.send(Cmd::Enqueue(Box::new(job)));
         Ok(true)
     }
 
@@ -192,7 +204,7 @@ impl Worker {
             Cmd::Enqueue(job) => {
                 let (id, kind) = (job.id, job.kind);
                 // `JobQueue::enqueue` already refused a duplicate of a queued or running job.
-                self.queue.push_back(job);
+                self.queue.push_back(*job);
                 self.count(running.is_some());
                 self.emit(id, kind, JobState::Queued, None).await;
                 false
@@ -278,20 +290,53 @@ async fn execute(
 }
 
 async fn transcribe(job: &Job, engine: &dyn SpeechEngine, progress: mpsc::Sender<f32>) -> Result<JobOutput> {
+    let speech = job.speech.as_ref().context("no speech model was given")?;
+    let of = Of {
+        audio: job.audio_path.clone(),
+        bytes: std::fs::metadata(&job.audio_path).map_or(0, |m| m.len()),
+        model: speech.model.id.clone(),
+        language: job.opts.language.clone(),
+    };
+    let mut saved = Pieces::open(&speech.pieces, job.id, &of);
     let channels = channels_for(job.channels);
     let n = channels.len() as f32;
     let mut results = Vec::new();
     for (i, ch) in channels.into_iter().enumerate() {
-        let (tx, mut rx) = mpsc::channel::<f32>(64);
-        let forward = progress.clone();
-        let relay = tokio::spawn(async move {
-            while let Some(p) = rx.recv().await {
-                let _ = forward.try_send((i as f32 + p.clamp(0.0, 1.0)) / n);
+        let mut side = saved.side(ch);
+        if !side.done {
+            let (tx, mut rx) = mpsc::unbounded_channel::<Piece>();
+            let file = FileJob {
+                model: speech.model.clone(),
+                model_path: speech.model_path.clone(),
+                compute: speech.compute,
+                wav: job.audio_path.clone(),
+                ch,
+                opts: job.opts.clone(),
+                from: side.upto,
+            };
+            let mut keep = |p: Piece| {
+                let _ = progress.try_send((i as f32 + p.progress.clamp(0.0, 1.0)) / n);
+                if p.upto > side.upto {
+                    saved.add(ch, &p);
+                    side.upto = p.upto;
+                    side.segments.extend(p.segments);
+                }
+            };
+            let mut work = engine.transcribe_file(file, tx);
+            let result = loop {
+                tokio::select! {
+                    biased;
+                    Some(p) = rx.recv() => keep(p),
+                    result = &mut work => break result,
+                }
+            };
+            while let Ok(p) = rx.try_recv() {
+                keep(p);
             }
-        });
-        let result = engine.transcribe_file(&job.audio_path, ch, job.opts.clone(), tx).await;
-        let _ = relay.await;
-        results.push(timed(result.with_context(|| format!("transcribing the {ch:?} channel"))?));
+            result.with_context(|| format!("transcribing the {ch:?} channel"))?;
+            saved.done(ch, side.upto);
+        }
+        results.push(side.segments);
     }
     let segments = match &results[..] {
         [left, right] => merge_channels(left, right),
@@ -299,13 +344,6 @@ async fn transcribe(job: &Job, engine: &dyn SpeechEngine, progress: mpsc::Sender
         _ => Vec::new(),
     };
     Ok(JobOutput::Transcript(segments))
-}
-
-fn timed(r: SttResult) -> Vec<TimedText> {
-    if r.segments.is_empty() && !r.text.trim().is_empty() {
-        return vec![TimedText { start_ms: 0, end_ms: r.timings.audio_ms, text: r.text }];
-    }
-    r.segments
 }
 
 async fn summarize(

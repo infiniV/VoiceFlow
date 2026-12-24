@@ -113,10 +113,8 @@ pub enum TalkKey {
 pub enum Decode {
     /// Finish the transcript the speech worker started while the user talked.
     Live,
-    /// From the audio file, on the CPU, in another worker: the first one failed or hangs.
+    /// From the audio file, on the CPU: the first one failed or hangs.
     Again,
-    /// From the audio file without the voice gate, which may have dropped quiet speech.
-    Ungated,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -449,9 +447,6 @@ impl Machine {
                 }
             }
             _ if how != asked => {}
-            Ok(Heard::Nothing(Empty::MissedSpeech)) if how != Decode::Ungated => {
-                self.decode_again(Decode::Ungated, now, fx)
-            }
             Ok(Heard::Nothing(why)) => self.finish(Outcome::Empty { why }, now, fx),
             Err(error) => self.decode_failed(how, error, now, fx),
         }
@@ -459,9 +454,13 @@ impl Machine {
 
     fn decode_failed(&mut self, how: Decode, error: String, now: Ms, fx: &mut Vec<Effect>) {
         match how {
-            Decode::Live => self.decode_again(Decode::Again, now, fx),
+            Decode::Live => {
+                if let Pipe::Busy { job, stage, due, .. } = &mut self.pipe {
+                    (*stage, *due) = (Stage::Decoding(Decode::Again), decode_due(*job, now));
+                    fx.push(Effect::Decode { s: job.s, how: Decode::Again });
+                }
+            }
             Decode::Again => self.finish(Outcome::Failed { error }, now, fx),
-            Decode::Ungated => self.finish(Outcome::Empty { why: Empty::MissedSpeech }, now, fx),
         }
     }
 
@@ -495,13 +494,6 @@ impl Machine {
     fn decode(&mut self, job: Job, waiting: VecDeque<Job>, now: Ms, fx: &mut Vec<Effect>) {
         self.pipe = Pipe::Busy { job, stage: Stage::Decoding(Decode::Live), due: decode_due(job, now), waiting };
         fx.push(Effect::Decode { s: job.s, how: Decode::Live });
-    }
-
-    fn decode_again(&mut self, how: Decode, now: Ms, fx: &mut Vec<Effect>) {
-        if let Pipe::Busy { job, stage, due, .. } = &mut self.pipe {
-            (*stage, *due) = (Stage::Decoding(how), decode_due(*job, now));
-            fx.push(Effect::Decode { s: job.s, how });
-        }
     }
 
     fn ready(&mut self, text: String, now: Ms, fx: &mut Vec<Effect>) {
@@ -723,31 +715,12 @@ mod tests {
     }
 
     #[test]
-    fn missed_speech_is_decoded_again_without_the_voice_gate() {
-        let missed = || Ok(Heard::Nothing(Empty::MissedSpeech));
-        let mut m = after(vec![(0, DOWN), (2_000, UP)]);
-        let ungated = [Effect::Decode { s: S, how: Decode::Ungated }];
-        assert_eq!(m.step(heard(S, Decode::Live, missed()), 2_100), ungated);
-        let mut found = m.clone();
-        let text = Heard::Text { text: "quiet".into(), polish: false };
-        assert_eq!(found.step(heard(S, Decode::Ungated, Ok(text)), 2_200), [deliver(S, "quiet")]);
-        for answer in [missed(), Err("boom".into())] {
-            let fx = m.clone().step(heard(S, Decode::Ungated, answer), 2_200);
-            assert_eq!(
-                fx,
-                [Effect::Cue(Cue::Error), finish(S, Outcome::Empty { why: Empty::MissedSpeech })],
-                "an empty decode on speech ends as missed speech"
-            );
-        }
-    }
-
-    #[test]
-    fn silence_and_a_dead_microphone_are_different_outcomes_and_are_not_retried() {
-        for why in [Empty::NoSpeech, Empty::DeadMic] {
+    fn a_take_without_words_says_why_and_is_not_retried() {
+        for why in [Empty::NoSpeech, Empty::DeadMic, Empty::MissedSpeech] {
             let mut m = after(vec![(0, DOWN), (2_000, UP)]);
             let fx = m.step(heard(S, Decode::Live, Ok(Heard::Nothing(why))), 2_100);
             assert_eq!(fx.last(), Some(&finish(S, Outcome::Empty { why })));
-            assert_eq!(fx.contains(&Effect::Cue(Cue::Error)), why == Empty::DeadMic);
+            assert_eq!(fx.contains(&Effect::Cue(Cue::Error)), why != Empty::NoSpeech);
         }
     }
 
@@ -851,7 +824,7 @@ mod tests {
                 let live = m.next.0.saturating_sub(1);
                 let s = SessionId(if rnd(4) == 0 { rnd(m.next.0 + 1) } else { live.saturating_sub(rnd(2)) });
                 let key = if rnd(4) == 0 { TalkKey::Language } else { TalkKey::Main };
-                let how = [Decode::Live, Decode::Again, Decode::Ungated][rnd(3) as usize];
+                let how = [Decode::Live, Decode::Again][rnd(2) as usize];
                 let e = match rnd(20) {
                     0 | 1 => Event::KeyDown(key),
                     2 | 3 => Event::KeyUp { key, held_ms: rnd(1_000) },

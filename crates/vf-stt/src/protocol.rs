@@ -2,29 +2,104 @@
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
-use vf_core::{Channel, ComputePref, EngineInfo, ModelSpec, SessionId, SttOptions, SttResult};
+use vf_core::{Channel, ComputePref, EngineInfo, ModelId, ModelSpec, Piece, SessionId, SttOptions, SttResult};
 
 /// Frames larger than this are refused as corrupt.
 pub const MAX_FRAME: usize = 256 * 1024 * 1024;
 
+/// A file being written down. Never used twice, so an answer that comes late is known by it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct JobId(pub u64);
+
+/// Who waits for an answer.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Key {
+    Model(ModelId),
+    Take(SessionId),
+    Job(JobId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Lane {
+    /// Someone waits for it at the cursor.
+    Live,
+    /// Stops between two chunks while a take is recorded or decoded.
+    Batch,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum What {
+    /// The recording of one take, decoded the way it would have been while it was recorded.
+    Take,
+    /// One side of a meeting, from sample `from` on. Answers with a `Piece` for every chunk.
+    Meeting { ch: Channel, from: u64 },
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Request {
-    Load { spec: ModelSpec, path: PathBuf, compute: ComputePref },
-    Begin { s: SessionId, opts: SttOptions },
-    Push { s: SessionId, pcm: Vec<f32> },
-    Finish { s: SessionId },
-    Cancel { s: SessionId },
-    File { wav: PathBuf, ch: Channel, opts: SttOptions },
+    /// Models stay beside each other until they are freed. A second load of the same one replaces it.
+    Load {
+        spec: ModelSpec,
+        path: PathBuf,
+        compute: ComputePref,
+    },
+    Free {
+        model: ModelId,
+    },
+    /// One take at a time.
+    Begin {
+        s: SessionId,
+        model: ModelId,
+        opts: SttOptions,
+    },
+    Push {
+        s: SessionId,
+        pcm: Vec<f32>,
+    },
+    Finish {
+        s: SessionId,
+    },
+    Cancel {
+        s: SessionId,
+    },
+    File {
+        job: JobId,
+        model: ModelId,
+        wav: PathBuf,
+        what: What,
+        lane: Lane,
+        opts: SttOptions,
+    },
+    Drop {
+        job: JobId,
+    },
+    /// Answered at once, even in the middle of a decode.
+    Ping,
     Shutdown,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Response {
     Loaded(EngineInfo),
-    Partial { s: SessionId, text: String },
-    Final(SttResult),
-    Progress(f32),
-    Error { message: String, gpu_fault: bool },
+    Partial {
+        s: SessionId,
+        text: String,
+    },
+    /// The end of a take or a file. A meeting has its segments in the pieces and none here.
+    Final {
+        of: Key,
+        result: SttResult,
+    },
+    Piece {
+        job: JobId,
+        piece: Piece,
+    },
+    Failed {
+        of: Key,
+        message: String,
+        gpu_fault: bool,
+    },
+    Pong,
 }
 
 /// Serializes `msg` as one frame: u32 LE length, then the postcard bytes.
@@ -108,28 +183,46 @@ mod tests {
             language: Language::Code("de".into()),
             vocabulary: vec!["Tauri".into()],
             word_timestamps: true,
-            no_vad: true,
+        };
+        let (s, job, model) = (SessionId(7), JobId(3), spec().id);
+        let file = |what, lane| Request::File {
+            job,
+            model: model.clone(),
+            wav: "/r/a.wav".into(),
+            what,
+            lane,
+            opts: opts.clone(),
         };
         let requests = vec![
             Request::Load { spec: spec(), path: "/m/m.gguf".into(), compute: ComputePref::Gpu },
-            Request::Begin { s: SessionId(7), opts: opts.clone() },
-            Request::Push { s: SessionId(7), pcm: vec![0.0, -0.5, 0.25, f32::MIN_POSITIVE] },
-            Request::Finish { s: SessionId(7) },
-            Request::Cancel { s: SessionId(7) },
-            Request::File { wav: "/r/a.wav".into(), ch: Channel::Right, opts },
+            Request::Free { model: model.clone() },
+            Request::Begin { s, model: model.clone(), opts: opts.clone() },
+            Request::Push { s, pcm: vec![0.0, -0.5, 0.25, f32::MIN_POSITIVE] },
+            Request::Finish { s },
+            Request::Cancel { s },
+            file(What::Take, Lane::Live),
+            file(What::Meeting { ch: Channel::Right, from: 1 << 40 }, Lane::Batch),
+            Request::Drop { job },
+            Request::Ping,
             Request::Shutdown,
         ];
+        let segments = vec![TimedText { start_ms: 0, end_ms: 1200, text: "hello world".into() }];
         let responses = vec![
             Response::Loaded(EngineInfo { model: spec().id, backend: "vulkan:RTX 3060".into(), load_ms: 900 }),
-            Response::Partial { s: SessionId(7), text: "hello".into() },
-            Response::Final(SttResult {
-                text: "hello world".into(),
-                language: Some("en".into()),
-                segments: vec![TimedText { start_ms: 0, end_ms: 1200, text: "hello world".into() }],
-                timings: SttTimings { audio_ms: 1200, decode_ms: 300, tail_ms: 120 },
-            }),
-            Response::Progress(0.5),
-            Response::Error { message: "boom".into(), gpu_fault: true },
+            Response::Partial { s, text: "hello".into() },
+            Response::Final {
+                of: Key::Take(s),
+                result: SttResult {
+                    text: "hello world".into(),
+                    language: Some("en".into()),
+                    segments: segments.clone(),
+                    timings: SttTimings { audio_ms: 1200, decode_ms: 300, tail_ms: 120 },
+                },
+            },
+            Response::Piece { job, piece: Piece { upto: 448_000, progress: 0.5, segments } },
+            Response::Failed { of: Key::Model(model.clone()), message: "boom".into(), gpu_fault: true },
+            Response::Failed { of: Key::Job(job), message: "boom".into(), gpu_fault: false },
+            Response::Pong,
         ];
         let mut stream = Vec::new();
         for r in &requests {
