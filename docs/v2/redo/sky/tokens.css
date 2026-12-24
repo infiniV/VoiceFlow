@@ -1,0 +1,55 @@
+/* VoiceFlow design tokens. The source of truth; tokens.json is generated from this file by tools/tokens.py.
+   Rule behind them: the interface is ink on paper. Colour belongs to the voice, so only the aurora has it. */
+@font-face { font-family: "Jost"; font-weight: 500; font-display: block; src: url("fonts/jost-500.woff2") format("woff2"); }
+@font-face { font-family: "Atkinson Hyperlegible Next"; font-weight: 400; font-display: block; src: url("fonts/atkinson-hyperlegible-next-400.woff2") format("woff2"); }
+@font-face { font-family: "Atkinson Hyperlegible Next"; font-weight: 600; font-display: block; src: url("fonts/atkinson-hyperlegible-next-600.woff2") format("woff2"); }
+:root {
+  /* paper: a cold, faintly green white, so the aurora's green reads as light on it and not as a brand button */
+  --paper: #f5f7f5;
+  --raised: #ffffff;
+  --ink: #12201d;
+  --ink-2: #51605c;
+  --rule: #d3dad6;
+  --field: #7c8a85;
+  --blue: #2356ad;
+  --alert: #a52a1f;
+  --select: #cfe0ff;
+  /* aurora, printed on paper */
+  --a-hem: #2f65c3;
+  --a-body: #068a60;
+  --a-tip: #be3a60;
+
+  --display: "Jost", "Futura", sans-serif;
+  --text: "Atkinson Hyperlegible Next", "Noto Sans", system-ui, sans-serif;
+  --code: ui-monospace, "DejaVu Sans Mono", monospace;
+  --t-hero: 500 44px/1.08 var(--display);
+  --t-title: 500 28px/1.15 var(--display);
+  --t-head: 500 19px/1.3 var(--display);
+  --t-take: 400 21px/1.5 var(--text);
+  --t-body: 400 16px/1.5 var(--text);
+  --t-small: 400 14px/1.45 var(--text);
+
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 40px; --s7: 64px;
+  --r: 3px;            /* the logo's bars have near-square ends; only the pill and the dot are round */
+  --hit: 36px;
+  --fast: 120ms; --move: 220ms;
+  --out: cubic-bezier(0.2, 0.7, 0.2, 1);
+  color-scheme: light;
+}
+.dark {
+  --paper: #0c1314;
+  --raised: #141d1e;
+  --ink: #e8efec;
+  --ink-2: #a0afaa;
+  --rule: #26312f;
+  --field: #6d7d78;
+  --blue: #8fb2ff;
+  --alert: #ff9d90;
+  --select: #274274;
+  --a-hem: #5c8eff;
+  --a-body: #4ae8a0;
+  --a-tip: #ff8aa0;
+  color-scheme: dark;
+}
+/* the pill is the same object on every desktop: a small piece of night with a light edge */
+:root { --pill: #0b1213; --pill-ink: #e8efec; --pill-ink-2: #a9b7b2; --pill-edge: #ffffff2e; --pill-shadow: 0 1px 2px #0005, 0 6px 18px #0004; }

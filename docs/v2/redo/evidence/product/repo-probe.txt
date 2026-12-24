@@ -1,0 +1,3 @@
+next           files=301 ls-files=7ms unique "<stem> dot <ext>"=234 (78%)  distinct stems=238 single-word stems=150 (63%)
+VoiceFlow      files=225 ls-files=7ms unique "<stem> dot <ext>"=218 (97%)  distinct stems=213 single-word stems=98 (46%)
+agent processes in a repo: 18 distinct repos: 3

@@ -1,0 +1,6 @@
+test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test core::tests::clean_release_delivers_at_once ... ok
+test core::tests::lost_release_delivers_at_once_when_the_second_press_ends_it ... ok
+test core::tests::doubled_edges_are_one_hold ... ok
+test result: ok. 38 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.30s

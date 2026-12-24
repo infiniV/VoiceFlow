@@ -1,0 +1,13 @@
+first check: 323159 ms exit=0
+no change: 1771 ms exit=0
+vf-text + app: 1577 ms exit=0
+vf-core, all crates: 2779 ms exit=0
+app only: 1479 ms exit=0
+no change: 510 ms exit=0
+vf-text + app: 1379 ms exit=0
+vf-core, all crates: 2505 ms exit=0
+app only: 1382 ms exit=0
+no change: 552 ms exit=0
+vf-text + app: 2009 ms exit=0
+vf-core, all crates: 4058 ms exit=0
+app only: 1341 ms exit=0

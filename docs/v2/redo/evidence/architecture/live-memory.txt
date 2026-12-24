@@ -1,0 +1,7 @@
+live app (vulkan debug build, read-only /proc, 21:30:04); kB
+/data/voiceflow-v2/target/vulkan/debug/voiceflow                      Rss:28928 Pss:11956 Pss_Anon:2812 Pss_File:9093 SwapPss:43456 
+/data/voiceflow-v2/target/vulkan/debug/voiceflow stt-worker           Rss:25292 Pss:13208 Pss_Anon:164 Pss_File:13044 SwapPss:97220 
+/usr/lib/webkit2gtk-4.1/WebKitNetworkProcess 1 50                     Rss:13180 Pss:1006 Pss_Anon:24 Pss_File:982 SwapPss:19480 
+/usr/lib/webkit2gtk-4.1/WebKitWebProcess 4 75                         Rss:37544 Pss:21576 Pss_Anon:384 Pss_File:21184 SwapPss:44680 
+641259, 547 MiB
+744255, 360 MiB

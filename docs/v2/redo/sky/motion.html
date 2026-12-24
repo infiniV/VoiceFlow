@@ -1,0 +1,7 @@
+<!doctype html><html lang="en" class="dark"><head><meta charset="utf-8"><link rel="stylesheet" href="ui.css"><link rel="stylesheet" href="sky.css"><style>html{background:#14181b}body{height:auto;background:#14181b;display:grid;gap:26px;justify-items:center;padding:34px 0 0;width:960px;overflow:hidden}
+.p{width:560px;height:128px;border-radius:64px;overflow:hidden;background:linear-gradient(#0b0a24,#17143f);box-shadow:inset 0 0 0 1px #ffffff2e}.w{width:960px;height:330px;background:linear-gradient(#0c0b2a,#1a1548)}canvas{display:block}</style></head>
+<body><div class="p"><canvas id="a"></canvas></div><div class="w"><canvas id="b"></canvas></div><script src="levels/jfk.js"></script><script src="aurora.js"></script><script>
+const L=VFAurora.levelsOf(VF_LEVELS),a=VFAurora.create(document.querySelector("#a"),{w:560,h:128,res:.7,slope:.06,cy:.6,thin:.26,wide:.5,wave:.13,bend:.62,smooth:.06,speed:140,ends:false}),b=VFAurora.create(document.querySelector("#b"),{w:960,h:330,slope:.17,cy:.52,thin:.27,wide:.26,wave:.12,bend:1.05,seed:.9,speed:110,ends:false});let i=0;
+window.frame=()=>{const v=i<18?0:L[(i-18)%L.length];a.push(v);b.push(v);a.step(1/30);b.step(1/30);i++};
+window.cost=(o,n=90)=>{const c=document.createElement("canvas"),x=VFAurora.create(c,o);const t=performance.now();for(let k=0;k<n;k++){x.push(L[k%L.length]);x.step(1/30)}return +((performance.now()-t)/n).toFixed(2)};
+</script></body></html>

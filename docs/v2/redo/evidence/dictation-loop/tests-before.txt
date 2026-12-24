@@ -1,0 +1,30 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 17.49s
+     Running unittests src/lib.rs (/data/voiceflow-v2/target/next/debug/deps/voiceflow_lib-a560fbcffb2cddd0)
+
+running 3 tests
+test core::tests::doubled_edges_are_one_hold ... FAILED
+test core::tests::clean_release_delivers_at_once ... ok
+test core::tests::lost_release_delivers_at_once_when_the_second_press_ends_it ... FAILED
+
+failures:
+
+---- core::tests::doubled_edges_are_one_hold stdout ----
+
+thread 'core::tests::doubled_edges_are_one_hold' (782401) panicked at app/src-tauri/src/core.rs:661:9:
+[BeginCapture { s: SessionId(1) }, Cue(Start), Emit(Recording { s: SessionId(1), mode: Hold, since_ms: 0 }), EndCapture { s: SessionId(1) }, Cue(Stop), Emit(Transcribing { s: SessionId(1) }), Cue(Busy)]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- core::tests::lost_release_delivers_at_once_when_the_second_press_ends_it stdout ----
+
+thread 'core::tests::lost_release_delivers_at_once_when_the_second_press_ends_it' (782402) panicked at app/src-tauri/src/core.rs:645:9:
+deliver took 2.151657515s
+
+
+failures:
+    core::tests::doubled_edges_are_one_hold
+    core::tests::lost_release_delivers_at_once_when_the_second_press_ends_it
+
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 36 filtered out; finished in 2.16s
+
+error: test failed, to rerun pass `-p voiceflow --lib`
+b5ebd80

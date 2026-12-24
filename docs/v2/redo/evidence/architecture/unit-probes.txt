@@ -1,0 +1,26 @@
+# unit probes on 7b271b0 + probe code (branch q-architecture)
+PROBE model change while held: finish = Err(no session 1)
+PROBE   finish again (is the audio still there?) = Err(no session 1)
+test probe_model_change_while_held ... ok
+PROBE non-GPU decode error on 10 s: Err(decode failed)
+PROBE   finish again = Err(no session 1)
+test probe_plain_decode_error ... ok
+PROBE release while the model loads: finish = Err(no session 1)
+PROBE   the pump then pushes into: Ok(())
+test probe_release_before_the_model_is_loaded ... ok
+PROBE dictation after a cancel during load = Err(unexpected reply to Finish)
+test probe_abort_during_load_then_dictate ... ok
+test result: ok. 4 passed
+PROBE 2 s speech, 600 ms pause, 200 ms word: decoded clips [34656], text "w34656"
+PROBE 200 ms word alone in 1 s: decoded clips [], text ""
+PROBE v1 audio before the v2 retention sweep: exists=true
+PROBE v1 audio after it: exists=false deleted=1
+PROBE t=1s state=Recording elapsed_ms=1000 bytes_on_disk=25580
+PROBE t=2s state=Recording elapsed_ms=2000 bytes_on_disk=57548
+PROBE t=3s state=Recording elapsed_ms=3000 bytes_on_disk=65536
+PROBE t=4s state=Recording elapsed_ms=4000 bytes_on_disk=65536
+PROBE t=5s state=Recording elapsed_ms=5000 bytes_on_disk=65536
+PROBE stop = Err(File too large (os error 27))
+PROBE settings with theme=Sepia (a value from a newer build): Err("parsing stored settings: unknown variant `Sepia`, expected one of `System`, `Dark`, `Light` at line 1 column 732")
+PROBE history of 3 rows, one with an unknown delivery: Err("Conversion error from type Text at index: 17, unknown variant `Handed`, expected one of `Pasted`, `Typed`, `Copied` at line 1 column 9: unknown variant `Handed`, expected one of `Pasted`, `Typed`, `Copied` at line 1 column 9")
+PROBE opening a database one schema newer: Err("database schema version 3 is newer than this build supports (2)")

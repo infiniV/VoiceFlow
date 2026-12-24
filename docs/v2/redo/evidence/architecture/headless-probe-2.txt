@@ -1,0 +1,16 @@
+### dictation alone (n=3)
+  stt done: 109 chars, tail 2 ms, decode 834 ms
+  stt done: 109 chars, tail 6 ms, decode 698 ms
+  stt done: 109 chars, tail 1 ms, decode 703 ms
+### both workers during an 11 min file job (kB: Rss Pss Pss_Anon Pss_File Swap)
+  748614 532192 316801 136256 180545 0 
+  755403 496144 280576 98160 182416 0 
+### dictation while the job runs (n=2)
+  stt done: 109 chars, tail 1565 ms, decode 8714 ms
+  stt done: 109 chars, tail 2907 ms, decode 12058 ms
+  job: {"event":"JobEvent","payload":{"id":1,"kind":"Transcribe","state":{"Running":{"progress":0.24529189}}},"seq":59,"t_ms":67596}
+headless-ready t_ms=161 pid=766930 data=/tmp/vf-agent.H3aaZ7
+### after SIGKILL during the job and a restart
+  transcript state: [{'Running': {'progress': 0.24529188871383667}}]
+  JobEvents since restart: 10
+stopped: app=766930 workers=[766984] session=766922 broadwayd=765350

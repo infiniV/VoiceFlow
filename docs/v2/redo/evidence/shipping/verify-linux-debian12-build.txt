@@ -1,0 +1,14 @@
+PASS deb 34 MB
+FAIL AppImage 124 MB > 120
+PASS needs GLIBC_2.34
+PASS deb declares libgtk-layer-shell0
+PASS deb declares libgtk-3-0
+PASS deb declares libpipewire-0.3-0
+PASS deb declares libasound2
+PASS deb declares libwebkit2gtk-4.1-0
+PASS deb has a description
+PASS deb: one Vulkan backend
+PASS squashfs-root: one Vulkan backend
+PASS AppImage leaves libvulkan.so* to the system
+PASS AppImage leaves libwayland-client.so* to the system
+PASS AppImage leaves libwayland-egl.so* to the system
