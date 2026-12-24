@@ -89,6 +89,19 @@ impl Layout {
     }
 }
 
+/// What one raw key event means to the hotkeys. The events don't carry the modifiers, so the matcher keeps count.
+fn heard(m: &mut Matcher, layout: &Layout, code: u32, down: bool) -> Vec<HotkeyEvent> {
+    let key = match layout.sym(code) {
+        Some(Sym::Mod(x)) => {
+            m.mods.set(x, down);
+            None
+        }
+        Some(Sym::Key(k)) => Some(k),
+        None => return vec![],
+    };
+    m.feed(m.mods, key, down)
+}
+
 /// What the X server itself has down (XQueryKeymap), however many events got lost.
 pub struct Keymap {
     conn: Arc<RustConnection>,
@@ -170,17 +183,8 @@ pub fn spawn(
                     return;
                 }
             };
-            let Some(sym) = layout.sym(code) else { continue };
             let Ok(mut m) = matcher.lock() else { return };
-            let key = match sym {
-                Sym::Mod(x) => {
-                    m.mods.set(x, down);
-                    None
-                }
-                Sym::Key(k) => Some(k),
-            };
-            let mods = m.mods;
-            let out = m.feed(mods, key, down);
+            let out = heard(&mut m, &layout, code, down);
             drop(m);
             for ev in out {
                 if events.send(ev).is_err() {
@@ -207,5 +211,25 @@ mod tests {
         assert_eq!(down_in(&bits, &layout), (mods, vec![Key::F9, Key::A]));
         bits = [0xff; 32];
         assert_eq!(down_in(&bits, &layout).0, mods, "codes outside the layout are nothing");
+    }
+
+    /// XTest and a uinput keyboard come in as raw events like any other.
+    #[test]
+    fn the_apps_own_paste_starts_nothing() {
+        // Keycodes 8 to 10: Control_L, Shift_L, v.
+        let layout = Layout { min: 8, per: 1, keysyms: [0xffe3, 0xffe1, 0x76].into() };
+        let hotkeys = vf_core::Hotkeys {
+            hold: Some("Ctrl+Shift".parse().unwrap()),
+            toggle: None,
+            fix_last: None,
+            paste_last: None,
+            language_hold: None,
+            method: vf_core::MethodPref::Auto,
+        };
+        let mut m = Matcher::new(&hotkeys);
+        let keys = [(8, true), (9, true), (10, true), (10, false), (9, false), (8, false)];
+        let events: Vec<_> = keys.into_iter().flat_map(|(code, down)| heard(&mut m, &layout, code, down)).collect();
+        let edges = crate::hands::echo(&events, "Ctrl+Shift", vf_core::PasteChord::CtrlShiftV, None);
+        assert_eq!(edges, [(2, 0), (2, 2)]);
     }
 }

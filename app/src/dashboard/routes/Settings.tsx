@@ -70,6 +70,7 @@ function Page({ settings: s, save }: { settings: Settings_Serialize; save: (p: S
   const engine = useLoad(() => commands.engineInfo());
   useEvent(events.modelEvent, () => void engine.reload());
   const report = useLoad(() => commands.getCapabilities());
+  useEvent(events.capabilitiesEvent, (r) => report.setData(r));
   const v1 = useLoad(() => commands.v1Waiting());
   const [copying, setCopying] = useState(false);
 
@@ -94,6 +95,8 @@ function Page({ settings: s, save }: { settings: Settings_Serialize; save: (p: S
   const { hold, toggle } = s.hotkeys;
   const { setKey, setTalk } = useKeys(s, save, report.reload);
   const step = report.data?.rows.find((r) => r.capability === "hotkey" && r.state !== "Ok" && r.fix);
+
+  const paste = report.data?.rows.find((r) => r.capability === "paste" && r.state === "Missing");
 
   const setRetention = async (value: Retention) => {
     setShorter(null);
@@ -299,6 +302,11 @@ function Page({ settings: s, save }: { settings: Settings_Serialize; save: (p: S
           if (e.key === "Escape") setQuery("");
         }}
       />
+      {!searching && paste && (
+        <p className="small mt-6">
+          {paste.why} <Link to="/settings/computer">See what to do</Link>
+        </p>
+      )}
       {searching && !rows.some(shown) && (
         <p role="status" className="soft mt-8">
           No setting matches “{query.trim()}”.

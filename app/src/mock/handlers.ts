@@ -126,6 +126,7 @@ export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandH
       return settings;
     },
     getCapabilities: () => capabilitiesFixture(),
+    allowPaste: () => true,
     engineInfo: () => {
       const loaded = models.find((m) => m.selected && m.status === "Ready");
       return loaded ? { model: loaded.spec.id, backend: "vulkan:NVIDIA GeForce RTX 3060 Laptop GPU", load_ms: 812 } : null;

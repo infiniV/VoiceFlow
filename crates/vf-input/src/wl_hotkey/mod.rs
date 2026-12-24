@@ -233,6 +233,8 @@ struct Slot {
     route: Option<Route>,
     /// Ask again when Hyprland reads its settings file again.
     again: bool,
+    /// The file was read again while a question was open. A refusal that comes now may be about the old file.
+    stale: bool,
 }
 
 impl Slot {
@@ -336,6 +338,7 @@ impl Worker {
             for (id, said) in heard.0.drain(..) {
                 self.hear(id, said);
             }
+            self.ask_the_stale(&client);
             self.publish();
             let refused = self.slots.iter().any(|s| s.again);
             if !refused {
@@ -423,13 +426,33 @@ impl Worker {
 
     fn ask_all(&mut self, client: &Client) {
         self.slots = bindings_of(&self.bindings)
-            .map(|(action, chord)| Slot { action, chord: chord.clone(), asked: vec![], route: None, again: false })
+            .map(|(action, chord)| Slot {
+                action,
+                chord: chord.clone(),
+                asked: vec![],
+                route: None,
+                again: false,
+                stale: false,
+            })
             .collect();
         self.ask(client, |_| true);
     }
 
     fn ask_again(&mut self, client: &Client) {
+        for slot in &mut self.slots {
+            slot.stale = slot.again && !slot.asked.is_empty();
+        }
         self.ask(client, |s| s.again);
+    }
+
+    /// Asks once more for what was refused by an answer from before the file was read again.
+    fn ask_the_stale(&mut self, client: &Client) {
+        if self.slots.iter().any(|s| s.stale && s.asked.is_empty()) {
+            self.ask(client, |s| s.stale && s.again);
+            for slot in &mut self.slots {
+                slot.stale = false;
+            }
+        }
     }
 
     fn ask(&mut self, client: &Client, which: impl Fn(&Slot) -> bool) {

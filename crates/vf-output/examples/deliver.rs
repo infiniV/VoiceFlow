@@ -1,4 +1,4 @@
-//! Live check: `deliver [--inject vk,uinput,xtest,wtype] [--chord shift-insert|ctrl-v|ctrl-shift-v] [--bench N]
+//! Live check: `deliver [--inject vk,uinput,portal,xtest,wtype] [--chord shift-insert|ctrl-v|ctrl-shift-v] [--bench N]
 //! [--after MS] TEXT`. Waits, then delivers TEXT to the window that has the focus and prints how it went and how long it
 //! took. `--bench` does it N times and fails unless every one was sent.
 #![allow(clippy::print_stdout, clippy::print_stderr, reason = "command-line example: output is the point")]
@@ -36,6 +36,7 @@ fn main() -> anyhow::Result<()> {
                     .map(|m| match m {
                         "vk" => InjectMethod::VirtualKeyboard,
                         "uinput" => InjectMethod::Uinput,
+                        "portal" => InjectMethod::RemoteDesktop,
                         "xtest" => InjectMethod::XTest,
                         "wtype" => InjectMethod::WtypeBin,
                         other => panic!("unknown injector {other}"),
@@ -73,7 +74,7 @@ fn main() -> anyhow::Result<()> {
         loopback: true,
     };
     let settings = vf_core::Output { chord, ..Default::default() };
-    let output = Output::new(&caps);
+    let output = Output::new(&caps, std::sync::Arc::new(vf_output::Forgets));
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     rt.block_on(async {
         tokio::time::sleep(Duration::from_millis(after)).await;

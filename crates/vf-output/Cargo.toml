@@ -17,13 +17,20 @@ unicode-segmentation = "1.12"
 arboard = { version = "3.7.0", features = ["wayland-data-control"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+serde.workspace = true
 serde_json.workspace = true
 wayland-client = "0.31.15"
 wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
 wayland-protocols-misc = { version = "0.3", features = ["client"] }
 rustix = { version = "1.1.7", features = ["event", "pipe", "fs"] }
 evdev = "0.13.2"
+libc = "0.2"
 x11rb = { version = "0.13.2", features = ["xtest"] }
+# The version vf-input uses for the hotkey portal, and the D-Bus library under it.
+ashpd = { version = "0.14.3", default-features = false, features = ["tokio", "remote_desktop", "screencast"] }
+zbus = { version = "6", default-features = false, features = ["tokio", "proxy", "service"] }
+futures-util = { version = "0.3", default-features = false }
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "macros"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }

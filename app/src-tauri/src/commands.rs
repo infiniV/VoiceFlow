@@ -91,6 +91,18 @@ pub async fn get_capabilities(app: AppHandle) -> Res<CapabilityReport> {
     Ok(core::get(&app).report())
 }
 
+/// Has the desktop ask whether VoiceFlow may paste (GNOME and KDE), and waits for the answer.
+#[tauri::command]
+pub async fn allow_paste(app: AppHandle) -> Res<bool> {
+    let core = core::get(&app);
+    let allowed = core.output.ask_to_paste().await.map_err(|e| {
+        log::warn!("asking for permission to paste: {e:#}");
+        AppError::new("no_question", "The desktop didn't answer. Start VoiceFlow again and try once more")
+    })?;
+    crate::events::CapabilitiesEvent(core.report()).emit(&app).ok();
+    Ok(allowed)
+}
+
 /// The dictation engine as loaded right now: model and backend ("cpu", "vulkan:<GPU name>", "metal"). None when
 /// no model is loaded (not selected yet, or unloaded while idle).
 #[tauri::command]

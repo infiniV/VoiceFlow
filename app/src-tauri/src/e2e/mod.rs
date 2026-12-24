@@ -42,6 +42,18 @@ impl E2eDir {
     }
 }
 
+/// The methods of another desktop, from the facts in `VOICEFLOW_FACTS` (JSON, as `voiceflow doctor` prints them).
+pub fn pretended() -> Option<vf_core::Capabilities> {
+    let facts = std::env::var("VOICEFLOW_FACTS").ok()?;
+    match serde_json::from_str(&facts) {
+        Ok(facts) => Some(vf_platform::capabilities(&facts, false)),
+        Err(e) => {
+            log::error!("VOICEFLOW_FACTS: {e}");
+            None
+        }
+    }
+}
+
 fn arg<T: DeserializeOwned>(args: &Value, name: &str) -> Result<T, AppError> {
     serde_json::from_value(args.get(name).cloned().unwrap_or(Value::Null))
         .map_err(|e| AppError::new("bad_args", format!("{name}: {e}")))
@@ -60,6 +72,7 @@ pub async fn dispatch(app: AppHandle, command: &str, args: &Value) -> Result<Val
         "get_settings" => ok(commands::get_settings(a).await),
         "set_settings" => ok(commands::set_settings(a, arg(args, "settings")?).await),
         "get_capabilities" => ok(commands::get_capabilities(a).await),
+        "allow_paste" => ok(commands::allow_paste(a).await),
         "engine_info" => ok(commands::engine_info(a).await),
         "get_paths" => ok(commands::get_paths(a).await),
         "notices" => ok(commands::notices(a).await),

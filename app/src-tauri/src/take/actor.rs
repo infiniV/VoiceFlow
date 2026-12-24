@@ -323,6 +323,7 @@ impl Actor {
         let Some(take) = self.takes.get_mut(&s) else { return };
         take.released = Instant::now();
         take.target = self.core.output.focused();
+        self.core.output.get_ready();
         // People click into another field while they talk. The rules, the cleanup and the paste follow them.
         if let Some(app) = take.target.as_ref().and_then(|w| w.app.clone()) {
             take.row.app = Some(app);

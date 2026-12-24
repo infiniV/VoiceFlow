@@ -17,7 +17,7 @@
     "clipboard": [
       "X11"
     ],
-    "overlay": "X11OverrideRedirect",
+    "overlay": "None",
     "tray": false,
     "loopback": true
   },
@@ -45,10 +45,15 @@
     },
     {
       "capability": "overlay",
-      "method": "X11OverrideRedirect",
-      "state": "Ok",
-      "why": "Works. It never takes clicks or typing from other apps.",
-      "fix": null
+      "method": "None",
+      "state": "Missing",
+      "why": "This desktop can't show the pill on top of other windows. Dictation works without it.",
+      "fix": {
+        "Link": {
+          "label": "About what the pill needs",
+          "url": "https://github.com/wmww/gtk-layer-shell"
+        }
+      }
     },
     {
       "capability": "tray",

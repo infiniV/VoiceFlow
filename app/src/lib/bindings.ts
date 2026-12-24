@@ -13,6 +13,8 @@ export const commands = {
 	getSettings: (options?: InvokeOptions) => __TAURI_INVOKE<Settings_Serialize>("get_settings", undefined, options),
 	setSettings: (settings: Settings_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Settings_Serialize>("set_settings", { settings }, options),
 	getCapabilities: (options?: InvokeOptions) => __TAURI_INVOKE<CapabilityReport_Serialize>("get_capabilities", undefined, options),
+	/** Has the desktop ask whether VoiceFlow may paste (GNOME and KDE), and waits for the answer. */
+	allowPaste: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("allow_paste", undefined, options),
 	/**
 	 * The dictation engine as loaded right now: model and backend ("cpu", "vulkan:<GPU name>", "metal"). None when
 	 * no model is loaded (not selected yet, or unloaded while idle).
@@ -488,17 +490,21 @@ export type ExportFormat = "Txt" | "Md" | "Srt" | "Json";
 export type Fix = ({ Snippet: {
 	label: string,
 	text: string,
-} }) & { Command?: never; Link?: never; OpenSettings?: never } | ({ Command: {
+} }) & { Allow?: never; Command?: never; Link?: never; OpenSettings?: never } | ({ Command: {
 	label: string,
 	cmd: string,
 	needs_root: boolean,
-} }) & { Link?: never; OpenSettings?: never; Snippet?: never } | ({ Link: {
+} }) & { Allow?: never; Link?: never; OpenSettings?: never; Snippet?: never } | ({ Link: {
 	label: string,
 	url: string,
-} }) & { Command?: never; OpenSettings?: never; Snippet?: never } | ({ OpenSettings: {
+} }) & { Allow?: never; Command?: never; OpenSettings?: never; Snippet?: never } | ({ OpenSettings: {
 	label: string,
 	pane: string,
-} }) & { Command?: never; Link?: never; Snippet?: never };
+} }) & { Allow?: never; Command?: never; Link?: never; Snippet?: never } | 
+/**  A button. The desktop then asks the user whether VoiceFlow may paste. */
+({ Allow: {
+	label: string,
+} }) & { Command?: never; Link?: never; OpenSettings?: never; Snippet?: never };
 
 export type General = General_Serialize | General_Deserialize;
 
@@ -580,7 +586,9 @@ export type Hotkeys_Serialize = {
 	method: MethodPref<HotkeyMethod_Serialize>,
 };
 
-export type InjectMethod = "VirtualKeyboard" | "Uinput" | "XTest" | "WtypeBin" | 
+export type InjectMethod = "VirtualKeyboard" | "Uinput" | 
+/**  The desktop presses the keys, once the user has agreed (GNOME and KDE). */
+"RemoteDesktop" | "XTest" | "WtypeBin" | 
 /**  Hyprland sends the keys to one window, whether or not it has the focus. */
 "HyprlandShortcut" | "MacCgEvent" | "WinSendInput" | 
 /**  Test builds only (`e2e`): the text was appended to a file, nothing reached the desktop. */
@@ -1261,6 +1269,7 @@ export type MockCommandHandlers = {
     getSettings: () => Settings_Serialize | Promise<Settings_Serialize>,
     setSettings: (args: { settings: Settings_Deserialize }) => Settings_Serialize | Promise<Settings_Serialize>,
     getCapabilities: () => CapabilityReport_Serialize | Promise<CapabilityReport_Serialize>,
+    allowPaste: () => boolean | Promise<boolean>,
     engineInfo: () => EngineInfo | null | Promise<EngineInfo | null>,
     getPaths: () => Paths | Promise<Paths>,
     notices: () => string[] | Promise<string[]>,
@@ -1404,6 +1413,7 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): MockC
             case "get_settings": calls.push({ command: "getSettings", args }); return mockCommandHandler(mockHandlers.getSettings, "get_settings", args);
             case "set_settings": calls.push({ command: "setSettings", args }); return mockCommandHandler(mockHandlers.setSettings, "set_settings", args);
             case "get_capabilities": calls.push({ command: "getCapabilities", args }); return mockCommandHandler(mockHandlers.getCapabilities, "get_capabilities", args);
+            case "allow_paste": calls.push({ command: "allowPaste", args }); return mockCommandHandler(mockHandlers.allowPaste, "allow_paste", args);
             case "engine_info": calls.push({ command: "engineInfo", args }); return mockCommandHandler(mockHandlers.engineInfo, "engine_info", args);
             case "get_paths": calls.push({ command: "getPaths", args }); return mockCommandHandler(mockHandlers.getPaths, "get_paths", args);
             case "notices": calls.push({ command: "notices", args }); return mockCommandHandler(mockHandlers.notices, "notices", args);
