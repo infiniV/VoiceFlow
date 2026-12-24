@@ -255,7 +255,7 @@ INSERT INTO recording_segments (recording_id, start_ms, end_ms, speaker, text) V
 "#,
                 )
                 .unwrap();
-                if from == 4 {
+                if from >= 4 {
                     c.execute("UPDATE dictations SET pauses = '[{\"word\":1,\"at_ms\":500}]' WHERE id = 1", [])
                         .unwrap();
                 }
@@ -265,13 +265,15 @@ INSERT INTO recording_segments (recording_id, start_ms, end_ms, speaker, text) V
             assert_eq!((v, VERSION), (6, 6), "from {from}");
             let takes = store.list_dictations(&vf_core::HistoryQuery::default()).unwrap().items;
             assert_eq!(takes.iter().map(|d| d.pasted.as_str()).collect::<Vec<_>>(), ["yo", "hi"], "from {from}");
-            assert_eq!(takes[1].pauses.len(), usize::from(from == 4), "from {from}");
+            assert_eq!(takes[1].pauses.len(), usize::from(from >= 4), "from {from}");
             assert!(takes.iter().all(|d| d.sent_to == vf_core::SentTo::Unknown), "from {from}");
             let terms: Vec<String> = store.dictionary().unwrap().into_iter().map(|e| e.term).collect();
             assert_eq!(terms, ["Tauri", "sig"], "from {from}");
             let mut patterns: Vec<String> = store.rules().unwrap().into_iter().map(|r| r.pattern).collect();
             patterns.sort();
-            assert_eq!(patterns, ["sig", "tory"], "from {from}");
+            // Schema 5 gave every snippet its rule. A database that is there already has them from the app, not from here.
+            let want: &[&str] = if from < 5 { &["sig", "tory"] } else { &["tory"] };
+            assert_eq!(patterns, want, "from {from}");
             let meetings = store.recordings().unwrap();
             assert_eq!(meetings.len(), 1, "from {from}");
             assert_eq!(store.segments(meetings[0].id).unwrap().len(), 1, "from {from}");

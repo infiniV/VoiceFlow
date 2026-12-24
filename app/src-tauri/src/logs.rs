@@ -231,6 +231,8 @@ mod tests {
             .map(|e| e.unwrap().path())
             .filter(|p| p.join("Cargo.toml").is_file())
             .map(|p| p.file_name().unwrap().to_string_lossy().replace('-', "_"))
+            // A tool for us, not a part of the app.
+            .filter(|n| n != "vf_bench")
             .collect();
         names.sort();
         assert_eq!(names, OURS);

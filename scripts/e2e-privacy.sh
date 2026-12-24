@@ -204,7 +204,7 @@ is no_crash_is_told_at_the_first_run "$(call crashed_before | tr -d ' ')" '{"ok"
 stop marked
 start watched
 is the_next_start_tells_of_the_crash "$(call crashed_before | tr -d ' ')" '{"ok":true}'
-call report_save "{\"path\":\"$res/early.txt\"}" | code | grep -qx not_shown && [ ! -e "$res/early.txt" ] && pass "a_report_is_read_first" || fail "a_report_is_read_first"
+is a_report_is_read_first "$(call report_save "{\"path\":\"$res/early.txt\"}" | code) $(ls "$res/early.txt" 2>/dev/null)" "not_shown "
 call report_text | py 'sys.stdout.write(d["ok"])' >"$res/shown.txt"
 call report_save "{\"path\":\"$res/report.txt\"}" >/dev/null
 cmp -s "$res/shown.txt" "$res/report.txt" && pass "the_saved_report_is_the_shown_one" || fail "the_saved_report_is_the_shown_one"
