@@ -23,6 +23,8 @@ export const commands = {
 	dictationStart: (options?: InvokeOptions) => __TAURI_INVOKE<null>("dictation_start", undefined, options),
 	dictationStop: (options?: InvokeOptions) => __TAURI_INVOKE<null>("dictation_stop", undefined, options),
 	dictationCancel: (options?: InvokeOptions) => __TAURI_INVOKE<null>("dictation_cancel", undefined, options),
+	/** What the pill shows now. The overlay page asks when it loads, because it has missed every event before that. */
+	pillState: (options?: InvokeOptions) => __TAURI_INVOKE<PillEvent_Serialize>("pill_state", undefined, options),
 	pasteLast: (options?: InvokeOptions) => __TAURI_INVOKE<null>("paste_last", undefined, options),
 	listDevices: (options?: InvokeOptions) => __TAURI_INVOKE<DeviceInfo[]>("list_devices", undefined, options),
 	micTest: (on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("mic_test", { on }, options),
@@ -97,6 +99,7 @@ export const events = {
 	modelEvent: makeEvent<ModelEvent, ModelEvent>("model-event"),
 	partialEvent: makeEvent<PartialEvent, PartialEvent>("partial-event"),
 	phaseEvent: makeEvent<PhaseEvent, PhaseEvent>("phase-event"),
+	pillEvent: makeEvent<PillEvent_Serialize, PillEvent_Deserialize>("pill-event"),
 	takeEvent: makeEvent<TakeEvent_Serialize, TakeEvent_Deserialize>("take-event"),
 };
 
@@ -798,6 +801,73 @@ export type Phase = "Idle" |
 
 export type PhaseEvent = Phase;
 
+export type Pill = Pill_Serialize | Pill_Deserialize;
+
+/**  What the pill shows, whenever that changes. `still`: the user asked for reduced motion. */
+export type PillEvent = PillEvent_Serialize | PillEvent_Deserialize;
+
+/**  What the pill shows, whenever that changes. `still`: the user asked for reduced motion. */
+export type PillEvent_Deserialize = {
+	pill: Pill_Deserialize,
+	still: boolean,
+};
+
+/**  What the pill shows, whenever that changes. `still`: the user asked for reduced motion. */
+export type PillEvent_Serialize = {
+	pill: Pill_Serialize,
+	still: boolean,
+};
+
+export type Pill_Deserialize = "Hidden" | 
+/**  `latched`: a tap started it, so pressing `finish` ends it. `quiet`: no voice for a minute. */
+({ Recording: {
+	elapsed_ms: number,
+	latched: boolean,
+	quiet: boolean,
+	finish: Chord,
+} }) & { Copied?: never; Kept?: never; NoText?: never; Silent?: never } | "Writing" | "Sent" | 
+/**  The text is on the clipboard. `failed`: it should have been pasted. */
+({ Copied: {
+	press: PasteChord,
+	failed: boolean,
+} }) & { Kept?: never; NoText?: never; Recording?: never; Silent?: never } | 
+/**  `retry`: the key that tries again. */
+({ NoText: {
+	kept: boolean,
+	retry?: Chord | null,
+} }) & { Copied?: never; Kept?: never; Recording?: never; Silent?: never } | 
+/**  The take ended by itself, so its text went to history only. */
+({ Kept: {
+	why: Kept,
+} }) & { Copied?: never; NoText?: never; Recording?: never; Silent?: never } | ({ Silent: {
+	mic?: string | null,
+} }) & { Copied?: never; Kept?: never; NoText?: never; Recording?: never } | "NothingHeard" | "NoMic";
+
+export type Pill_Serialize = "Hidden" | 
+/**  `latched`: a tap started it, so pressing `finish` ends it. `quiet`: no voice for a minute. */
+({ Recording: {
+	elapsed_ms: number,
+	latched: boolean,
+	quiet: boolean,
+	finish: Chord,
+} }) & { Copied?: never; Kept?: never; NoText?: never; Silent?: never } | "Writing" | "Sent" | 
+/**  The text is on the clipboard. `failed`: it should have been pasted. */
+({ Copied: {
+	press: PasteChord,
+	failed: boolean,
+} }) & { Kept?: never; NoText?: never; Recording?: never; Silent?: never } | 
+/**  `retry`: the key that tries again. */
+({ NoText: {
+	kept: boolean,
+	retry: Chord | null,
+} }) & { Copied?: never; Kept?: never; Recording?: never; Silent?: never } | 
+/**  The take ended by itself, so its text went to history only. */
+({ Kept: {
+	why: Kept,
+} }) & { Copied?: never; NoText?: never; Recording?: never; Silent?: never } | ({ Silent: {
+	mic: string | null,
+} }) & { Copied?: never; Kept?: never; NoText?: never; Recording?: never } | "NothingHeard" | "NoMic";
+
 export type Provider = Provider_Serialize | Provider_Deserialize;
 
 export type ProviderId = string;
@@ -1085,6 +1155,7 @@ export type MockCommandHandlers = {
     dictationStart: () => null | Promise<null>,
     dictationStop: () => null | Promise<null>,
     dictationCancel: () => null | Promise<null>,
+    pillState: () => PillEvent_Serialize | Promise<PillEvent_Serialize>,
     pasteLast: () => null | Promise<null>,
     listDevices: () => DeviceInfo[] | Promise<DeviceInfo[]>,
     micTest: (args: { on: boolean }) => null | Promise<null>,
@@ -1224,6 +1295,7 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): MockC
             case "dictation_start": calls.push({ command: "dictationStart", args }); return mockCommandHandler(mockHandlers.dictationStart, "dictation_start", args);
             case "dictation_stop": calls.push({ command: "dictationStop", args }); return mockCommandHandler(mockHandlers.dictationStop, "dictation_stop", args);
             case "dictation_cancel": calls.push({ command: "dictationCancel", args }); return mockCommandHandler(mockHandlers.dictationCancel, "dictation_cancel", args);
+            case "pill_state": calls.push({ command: "pillState", args }); return mockCommandHandler(mockHandlers.pillState, "pill_state", args);
             case "paste_last": calls.push({ command: "pasteLast", args }); return mockCommandHandler(mockHandlers.pasteLast, "paste_last", args);
             case "list_devices": calls.push({ command: "listDevices", args }); return mockCommandHandler(mockHandlers.listDevices, "list_devices", args);
             case "mic_test": calls.push({ command: "micTest", args }); return mockCommandHandler(mockHandlers.micTest, "mic_test", args);

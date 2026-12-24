@@ -5,6 +5,7 @@ use super::audio::{self, Recording, record};
 use super::{Msg, audio_path, blank_row, cues, decode, finish_row, samples_ms, when_closed};
 use crate::core::{Core, lock, now_iso};
 use crate::events::{DeliveredEvent, PhaseEvent};
+use crate::pill::{self, Reached};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -421,6 +422,12 @@ impl Actor {
         }
         let closed = take.recording.as_ref().map(|r| r.closed.clone());
         let samples = take.recording.as_ref().map_or(0, |r| lock(&r.heard).samples);
+        let reached = match (&take.recording, &take.wav) {
+            (None, Some(_)) => Reached::NoMic,
+            _ if samples == 0 => Reached::NoAudio,
+            _ => Reached::Audio,
+        };
+        pill::ended(core, s, &outcome, &take.row, &take.settings.output, reached);
         // Closes the file of a take whose microphone never opened.
         drop(take.wav.take());
         let closed = closed.unwrap_or_else(|| tokio::sync::watch::channel(true).1);

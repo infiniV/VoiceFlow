@@ -1,136 +1,138 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createOverlay, levelToAmp, modelLabel, strand, toneFor } from "./view";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { events, mockCommands } from "@/lib/bindings";
+import type { Pill_Serialize as Pill, PillEvent_Serialize as PillEvent } from "@/lib/bindings";
+import { PILLS } from "@/mock/pill";
+import { connect } from "./connect";
+import { createOverlay } from "./view";
 
-describe("overlay view", () => {
-  let root: HTMLElement;
-  beforeEach(() => {
-    vi.useFakeTimers();
-    document.body.innerHTML = '<div id="root"></div>';
-    root = document.getElementById("root")!;
+const pill = () => document.querySelector<HTMLElement>(".pill")!;
+const said = () => pill().textContent!.replace(/\s+/g, " ").trim();
+const take = PILLS.recording.Recording;
+const ev = (p: Pill, still = false): PillEvent => ({ pill: p, still });
+
+let root: HTMLElement;
+beforeEach(() => {
+  document.body.innerHTML = '<div id="root"></div>';
+  root = document.getElementById("root")!;
+  // jsdom has no canvas; pill-check.mjs looks at the pixels.
+  HTMLCanvasElement.prototype.getContext = () => null;
+});
+
+describe("what the pill says", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  it("shows the time after 20 seconds, and keeps counting", () => {
+    const o = createOverlay(root);
+    o.show(ev({ Recording: { ...take, elapsed_ms: 18_500 } }));
+    expect(said()).toBe("");
+    vi.advanceTimersByTime(1_600);
+    expect(said()).toBe("0:20");
+    vi.advanceTimersByTime(64_000);
+    expect(said()).toBe("1:24");
   });
 
-  it("shows a recording pill with the aurora and partial text", () => {
+  it("names the key as soon as a tap keeps it listening, without starting the light again", () => {
     const o = createOverlay(root);
-    o.setModel("parakeet-tdt-0.6b-v3");
-    o.phase({ Recording: { s: 1, mode: "Hold", since_ms: 0 } });
-    o.level(0.2);
-    o.partial(1, "hello there");
-    expect(o.state()).toBe("recording");
-    expect(root.querySelector(".pill")!.getAttribute("data-state")).toBe("recording");
-    expect(root.querySelector(".label")!.textContent).toBe("pa·v3");
-    expect(root.querySelector(".text")!.textContent).toBe("hello there");
-    expect(root.querySelector("canvas.aurora")).not.toBeNull();
+    o.show(ev({ Recording: take }));
+    const canvas = pill().querySelector("canvas");
+    o.show(ev({ Recording: { ...take, latched: true, finish: ["Ctrl", "Super"] } }));
+    expect(said()).toBe("0:03Tap Ctrl Super to finish");
+    expect([...pill().querySelectorAll("kbd")].map((k) => k.textContent)).toEqual(["Ctrl", "Super"]);
+    expect(pill().querySelector("canvas")).toBe(canvas);
   });
 
-  it("keeps the text when a tap latches, and clears it for a new take", () => {
+  it("does not claim a take is kept, or that a paste failed, when it isn't so", () => {
     const o = createOverlay(root);
-    o.phase({ Recording: { s: 1, mode: "Hold", since_ms: 0 } });
-    o.partial(1, "first words");
-    o.phase({ Recording: { s: 1, mode: "Toggle", since_ms: 0 } });
-    expect(root.querySelector(".text")!.textContent).toBe("first words");
-    o.phase({ Recording: { s: 2, mode: "Hold", since_ms: 0 } });
-    expect(root.querySelector(".text")!.textContent).toBe("");
+    o.show(ev({ NoText: { kept: false, retry: null } }));
+    expect(said()).toBe("No text came backIt wasn't kept. Say it again.");
+    o.show(ev({ NoText: { kept: true, retry: null } }));
+    expect(said()).toBe("No text came backIt's kept in VoiceFlow.");
+    o.show(ev({ Copied: { press: "CmdV", failed: false } }));
+    expect(said()).toBe("It's copiedPress ⌘ V");
+    o.show(ev({ Silent: { mic: null } }));
+    expect(said()).toBe("No sound from the microphoneIs it muted?");
   });
 
-  it("goes busy on transcribing and keeps the partial text", () => {
+  it("gives every state without words a name for a screen reader", () => {
     const o = createOverlay(root);
-    o.phase({ Recording: { s: 1, mode: "Hold", since_ms: 0 } });
-    o.partial(1, "first segment");
-    o.phase({ Transcribing: { s: 1 } });
-    expect(o.state()).toBe("busy");
-    expect(root.querySelector(".text")!.textContent).toBe("first segment");
+    for (const [name, p] of Object.entries(PILLS)) {
+      if (p === "Hidden") continue;
+      o.show(ev(p));
+      expect(said() || pill().getAttribute("aria-label"), name).toBeTruthy();
+    }
   });
 
-  it("shows Copied with a paste hint, then hides", () => {
+  it("puts a microphone's name in as text", () => {
     const o = createOverlay(root);
-    o.delivered({ text: "x", delivery: { Copied: { reason: "no field" } } });
-    expect(o.state()).toBe("copied");
-    expect(root.querySelector(".text")!.textContent).toBe("Copied");
-    expect(root.querySelector(".hint")!.textContent).toBe("Ctrl+V to paste");
-    vi.advanceTimersByTime(4000);
-    expect(o.state()).toBe("hidden");
+    o.show(ev({ Silent: { mic: "<img src=x>" } }));
+    expect(pill().querySelector("img")).toBeNull();
+    expect(said()).toContain("<img src=x>");
   });
 
-  it("stays with the take that is recording while the last one ends", () => {
+  it("leaves nothing running once hidden, even when hidden while recording", () => {
     const o = createOverlay(root);
-    const text = () => root.querySelector(".text")!.textContent;
-    o.phase({ Recording: { s: 1, mode: "Hold", since_ms: 0 } });
-    o.partial(1, "first take");
-    o.phase({ Transcribing: { s: 1 } });
-    o.phase({ Recording: { s: 2, mode: "Hold", since_ms: 0 } });
-    o.partial(2, "second take");
-    o.partial(1, "first take, longer");
-    o.delivered({ text: "x", delivery: { Copied: { reason: "no field" } } });
-    o.notice("Nothing heard");
-    expect([o.state(), text()]).toEqual(["recording", "second take"]);
-    o.phase({ Delivering: { s: 1 } });
-    expect([o.state(), text()]).toEqual(["busy", "Pasting"]);
-    o.phase({ Transcribing: { s: 2 } });
-    expect(text()).toBe("second take");
-  });
-
-  it("shows why nothing was pasted and survives a following Idle", () => {
-    const o = createOverlay(root);
-    o.phase({ Starting: { s: 1 } });
-    o.notice(null);
-    expect([o.state(), root.querySelector(".text")!.textContent]).toEqual(["busy", "Starting"]);
-    o.notice("Microphone unavailable");
-    o.phase("Idle");
-    expect(o.state()).toBe("failed");
-    expect(root.querySelector(".text")!.textContent).toBe("Microphone unavailable");
-    vi.advanceTimersByTime(4000);
-    expect(o.state()).toBe("hidden");
-  });
-
-  it("colours the aurora by phase: red, blue, green", () => {
-    expect(toneFor({ Recording: { s: 1, mode: "Hold", since_ms: 0 } })).toBe("rec");
-    expect(toneFor({ Transcribing: { s: 1 } })).toBe("busy");
-    expect(toneFor({ Cleaning: { s: 1, text: "x" } })).toBe("busy");
-    expect(toneFor({ Delivering: { s: 1 } })).toBe("done");
-    expect(toneFor({ Starting: { s: 1 } })).toBe("busy");
-    expect(toneFor("Idle")).toBeNull();
-    const o = createOverlay(root);
-    o.phase({ Recording: { s: 1, mode: "Hold", since_ms: 0 } });
-    expect(root.querySelector(".pill")!.getAttribute("data-tone")).toBe("rec");
-    o.phase({ Transcribing: { s: 1 } });
-    o.delivered({ text: "x", delivery: { Pasted: { method: "VirtualKeyboard" } } });
-    expect(o.tone()).toBe("done");
-  });
-
-  it("animates only while shown and active, and stops once hidden", () => {
-    const o = createOverlay(root);
-    expect(o.animating()).toBe(false);
-    o.phase({ Recording: { s: 1, mode: "Hold", since_ms: 0 } });
+    o.show(ev({ Recording: take }));
     expect(o.animating()).toBe(true);
-    o.phase("Idle");
-    vi.advanceTimersByTime(2000);
-    expect(o.state()).toBe("hidden");
-    expect(o.animating()).toBe(false);
+    o.show(ev("Hidden"));
+    expect([o.state(), o.animating()]).toEqual(["hidden", false]);
+    vi.advanceTimersByTime(300);
+    expect(pill().dataset.state).toBe("hidden");
+    expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("draws no animation frames with reduced motion", () => {
+  it("a new take during the fade out is shown", () => {
     const o = createOverlay(root);
-    o.setReduced(true);
-    o.phase({ Recording: { s: 1, mode: "Hold", since_ms: 0 } });
-    o.level(0.2);
+    o.show(ev("Sent"));
+    vi.advanceTimersByTime(50);
+    o.show(ev("Hidden"));
+    vi.advanceTimersByTime(100);
+    o.show(ev({ Recording: take }));
+    vi.advanceTimersByTime(1_000);
+    expect([pill().dataset.state, pill().dataset.shown, pill().dataset.leaving]).toEqual(["recording", "true", "false"]);
+  });
+
+  it("does not move with the app's own reduced motion", () => {
+    const o = createOverlay(root);
+    o.show(ev({ Recording: take }, true));
+    o.level(0.3);
     vi.advanceTimersByTime(500);
+    expect([o.state(), o.animating()]).toEqual(["recording", false]);
+    expect(document.documentElement.classList.contains("reduced-motion")).toBe(true);
+    o.show(ev("Hidden"));
+    expect(document.documentElement.classList.contains("reduced-motion")).toBe(false);
+  });
+});
+
+describe("a page that loads late", () => {
+  it("shows the take that is already running", async () => {
+    mockCommands({ pillState: () => ev(PILLS["recording-long"]) });
+    const o = createOverlay(root);
+    await connect(o);
     expect(o.state()).toBe("recording");
-    expect(o.animating()).toBe(false);
+    expect(said()).toBe("1:24");
   });
 
-  it("tapers the ribbon to its ends and widens it with the voice", () => {
-    const quiet = strand(0, 1, 0);
-    const loud = strand(0, 1, 1);
-    expect(quiet[0]).toBeCloseTo(0);
-    expect(loud[loud.length - 1]).toBeCloseTo(0);
-    const span = (ys: number[]) => Math.max(...ys.map(Math.abs));
-    expect(span(loud)).toBeGreaterThan(span(quiet) * 2);
-    expect(span(loud)).toBeLessThanOrEqual(8);
+  it("believes an event over an answer that was already on its way", async () => {
+    let answer: ((e: PillEvent) => void) | undefined;
+    mockCommands({ pillState: () => new Promise<PillEvent>((r) => (answer = r)) });
+    const o = createOverlay(root);
+    const connected = connect(o);
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    await events.pillEvent.emit(ev("Writing"));
+    expect(o.state()).toBe("writing");
+    answer!(ev({ Recording: take }));
+    await connected;
+    expect(o.state()).toBe("writing");
   });
 
-  it("maps levels to amplitude and model ids to labels", () => {
-    expect(levelToAmp(null)).toBe(0);
-    expect(levelToAmp(4)).toBe(1);
-    expect(modelLabel("whisper-large-v3-turbo")).toBe("wh·turbo");
+  it("asks again when the page comes back into sight", async () => {
+    let now: Pill = "Hidden";
+    mockCommands({ pillState: () => ev(now) });
+    const o = createOverlay(root);
+    await connect(o);
+    now = "NoMic";
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.waitFor(() => expect(o.state()).toBe("no-mic"));
   });
 });
