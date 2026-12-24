@@ -2,12 +2,16 @@
 
 pub mod cli;
 pub mod commands;
+pub mod core;
+#[cfg(feature = "e2e")]
+mod e2e;
 pub mod events;
+mod runtime;
 mod tray;
 mod windows;
 
 use cli::Cli;
-use tauri::RunEvent;
+use tauri::{Manager, RunEvent};
 
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     use commands::*;
@@ -79,29 +83,75 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
 
 fn on_forwarded(app: &tauri::AppHandle, argv: Vec<String>) {
     match cli::parse_forwarded(&argv) {
-        Ok(Cli::Gui) => {
+        Ok(cli) => handle_cli(app, cli),
+        Err(e) => log::warn!("bad forwarded argv {argv:?}: {e}"),
+    }
+}
+
+/// A command line from this launch or forwarded from a second one.
+fn handle_cli(app: &tauri::AppHandle, cli: Cli) {
+    use vf_core::Input;
+    let Some(core) = app.try_state::<std::sync::Arc<core::Core>>().map(|s| s.inner().clone()) else {
+        log::warn!("command before startup finished: {cli:?}");
+        return;
+    };
+    match cli {
+        Cli::Gui => {
             if let Err(e) = windows::open_dashboard(app, "") {
                 log::error!("open dashboard: {e}");
             }
         }
-        Ok(other) => log::warn!("forwarded command not wired yet: {other:?}"),
-        Err(e) => log::warn!("bad forwarded argv {argv:?}: {e}"),
+        Cli::Ptt { action, audio_file } => {
+            if let Some(path) = audio_file {
+                *core::lock(&core.pending_audio) = Some(path);
+            }
+            core.send(match action {
+                cli::PttAction::Start => Input::CliStart,
+                cli::PttAction::Stop => Input::CliStop,
+                cli::PttAction::Toggle => Input::CliToggle,
+                cli::PttAction::Cancel => Input::Cancel,
+            });
+        }
+        #[cfg(feature = "e2e")]
+        Cli::E2eCall { command, args, out } => e2e::call(app, command, args, out),
+        Cli::Doctor { .. } | Cli::SttWorker => {}
     }
 }
 
 pub fn run(cli: Cli) {
     let specta = specta_builder();
+    let logs = core::data_dir().join("logs");
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| on_forwarded(app, argv)))
-        .plugin(tauri_plugin_log::Builder::new().level(log::LevelFilter::Info).build())
+        .plugin(
+            tauri_plugin_log::Builder::new()
+                .level(log::LevelFilter::Info)
+                // `VOICEFLOW_LOG=debug` turns on the app's own debug lines (commands, reducer inputs).
+                .level_for(
+                    "voiceflow_lib",
+                    std::env::var("VOICEFLOW_LOG").ok().and_then(|v| v.parse().ok()).unwrap_or(log::LevelFilter::Info),
+                )
+                .targets([
+                    tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Stdout),
+                    tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Folder {
+                        path: logs,
+                        file_name: Some("voiceflow".into()),
+                    }),
+                ])
+                .build(),
+        )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .invoke_handler(specta.invoke_handler())
         .setup(move |app| {
             specta.mount_events(app)?;
-            tray::build(app.handle())?;
+            let handle = app.handle().clone();
+            core::start(&handle).map_err(|e| -> Box<dyn std::error::Error> { format!("{e:#}").into() })?;
+            // 6. tray
+            tray::build(&handle)?;
+            log::info!("tray-ready t_ms={} pid={}", core::since_start_ms(), std::process::id());
             if cli != Cli::Gui {
-                log::warn!("startup command not wired yet: {cli:?}");
+                handle_cli(&handle, cli);
             }
             Ok(())
         })

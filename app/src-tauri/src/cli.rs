@@ -24,6 +24,14 @@ pub enum Cli {
         json: bool,
     },
     SttWorker,
+    /// `voiceflow e2e call <command> '<json args>' --out <file>`: forwarded to the running instance, which runs the
+    /// command's handler and writes `{"ok": ..}` or `{"err": ..}` to `out`.
+    #[cfg(feature = "e2e")]
+    E2eCall {
+        command: String,
+        args: String,
+        out: PathBuf,
+    },
 }
 
 pub fn parse(args: &[String]) -> Result<Cli, String> {
@@ -49,6 +57,10 @@ pub fn parse(args: &[String]) -> Result<Cli, String> {
                 _ => return Err(format!("unexpected arguments: {}", rest.join(" "))),
             };
             Ok(Cli::Ptt { action, audio_file })
+        }
+        #[cfg(feature = "e2e")]
+        ["e2e", "call", command, json, "--out", out] => {
+            Ok(Cli::E2eCall { command: command.to_string(), args: json.to_string(), out: PathBuf::from(out) })
         }
         _ => Err(format!("unknown command: {}", args.join(" "))),
     }
