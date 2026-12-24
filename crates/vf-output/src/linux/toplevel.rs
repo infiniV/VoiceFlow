@@ -23,7 +23,6 @@ struct St {
     toplevels: HashMap<ObjectId, Toplevel>,
 }
 
-/// The activated toplevel's app id through `zwlr_foreign_toplevel_manager_v1`.
 pub(crate) fn focused() -> Option<AppId> {
     let conn = Connection::connect_to_env().ok()?;
     let (globals, mut queue) = registry_queue_init::<St>(&conn).ok()?;

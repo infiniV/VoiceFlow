@@ -79,7 +79,6 @@ impl<T> Pending<T> {
 mod tests {
     use super::*;
 
-    /// A clipboard with two selections whose owner is either the user's app or VoiceFlow's transient text.
     struct FakeClipboard {
         sel: [&'static str; 2],
         pending: Option<Pending<&'static str>>,

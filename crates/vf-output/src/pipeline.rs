@@ -8,7 +8,6 @@ pub type ModifierProbe = Arc<dyn Fn() -> bool + Send + Sync>;
 
 const MODIFIER_WAIT_CAP: Duration = Duration::from_secs(2);
 
-/// The clipboard half of a delivery.
 pub trait ClipboardSink: Send + Sync {
     /// Puts `text` on CLIPBOARD and PRIMARY, marked sensitive. With `restore`, remembers what was there before.
     fn set_transient(&self, text: &str, restore: bool) -> Result<()>;
@@ -21,7 +20,6 @@ pub trait ClipboardSink: Send + Sync {
     fn copy(&self, text: &str) -> Result<()>;
 }
 
-/// One rung of the paste ladder.
 pub trait Injector: Send + Sync {
     fn method(&self) -> InjectMethod;
     /// Sends `chord` (never `Auto`) to the focused window. Only the chord's keys, never Enter.

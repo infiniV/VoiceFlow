@@ -1,5 +1,3 @@
-//! Clipboard, the paste-injector ladder and the focused app.
-
 mod pipeline;
 mod restore;
 
@@ -53,7 +51,6 @@ impl Output {
         Output { inner: Arc::new(p) }
     }
 
-    /// Replaces the 150 ms grace (tests and benchmarks).
     pub fn with_grace(self, grace: Duration) -> Output {
         let mut p = Arc::try_unwrap(self.inner).unwrap_or_else(|a| a.as_ref().clone());
         p.grace = grace;

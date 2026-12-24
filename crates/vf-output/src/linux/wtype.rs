@@ -6,7 +6,6 @@ use vf_core::{InjectMethod, PasteChord, Result};
 use super::keys::{Key, chord_keys};
 use crate::pipeline::Injector;
 
-/// The `wtype` binary, last resort on virtual-keyboard compositors.
 pub(crate) struct Wtype;
 
 impl Wtype {
