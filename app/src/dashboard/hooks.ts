@@ -49,16 +49,17 @@ export function useEvent<T>(event: Listenable<T>, cb: (payload: T) => void) {
   }, [event]);
 }
 
-/** Gives the keyboard to the first element that matches a selector, once a render has drawn it. */
+/** Gives the keyboard to the first element that matches a selector, once a render has drawn it. State, not a ref: the
+ *  effects of the render before could otherwise focus a row that is about to move, and the keyboard is lost with it. */
 export function useFocusNext(): (selector: string) => void {
-  const next = useRef<string | null>(null);
+  const [asked, setAsked] = useState<{ selector: string } | null>(null);
+  const done = useRef(asked);
   useEffect(() => {
-    const el = next.current && document.querySelector<HTMLElement>(next.current);
+    if (!asked || done.current === asked) return;
+    const el = document.querySelector<HTMLElement>(asked.selector);
     if (!el) return;
-    next.current = null;
+    done.current = asked;
     el.focus();
   });
-  return useCallback((selector: string) => {
-    next.current = selector;
-  }, []);
+  return useCallback((selector: string) => setAsked({ selector }), []);
 }
