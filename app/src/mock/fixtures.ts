@@ -59,14 +59,17 @@ export function settingsFixture(): Settings_Serialize {
   };
 }
 
+/** Remove `pauses` here once bindings.ts has it. */
+type TakeRecord = DictationRecord_Serialize & { pauses?: { word: number; at_ms: number }[] };
+
 const delivery = { Pasted: { method: "VirtualKeyboard" as const } };
 
-function record(
+export function record(
   id: number,
   minutesAgo: number,
   pasted: string,
-  extra: Partial<DictationRecord_Serialize> = {},
-): DictationRecord_Serialize {
+  extra: Partial<TakeRecord> = {},
+): TakeRecord {
   return {
     id,
     created_at: at(minutesAgo),
@@ -111,6 +114,41 @@ export function historyFixture(): DictationRecord_Serialize[] {
     record(8, 60 * 27, "Wayland layer shell keeps the overlay above full screen apps.", { app: "obsidian" }),
   ];
 }
+
+/** A long prompt with three pauses, the way the speech worker hands it over: pieces of text and when each one starts. */
+const LONG: [number, string][] = [
+  [0, "The upload queue in parcel-tracker loses jobs when the laptop goes to sleep. I think the worker holds the lease in memory, so when it wakes up it believes it still owns the job, but the server has already given it to somebody else."],
+  [31_000, "Before you change anything, write a test that fails. Start the worker, take one job, move the clock forward two minutes, and check that the job is picked up exactly once. Put it next to the other tests in queue_lease_test.go."],
+  [64_000, "Then fix it by storing the lease expiry in the jobs table, not in the worker. Don't add a new dependency, and leave the retry logic in backoff.go alone. It's ugly, but it works and people rely on the timing."],
+  [97_000, "When you're done, show me the test output and tell me what you were unsure about."],
+];
+
+function longTake(id: number, minutesAgo: number): TakeRecord {
+  let word = 0;
+  const pauses = LONG.map(([at_ms, text]) => {
+    const p = { word, at_ms };
+    word += text.split(" ").length;
+    return p;
+  }).slice(1);
+  return record(id, minutesAgo, LONG.map(([, text]) => text).join(" "), { app: "Claude Code", audio_ms: 108_000, pauses });
+}
+
+const failed = (id: number, minutesAgo: number) =>
+  record(id, minutesAgo, "", { app: "Claude Code", audio_ms: 41_000, outcome: { Failed: { error: "the speech worker stopped" } } });
+
+/** Histories for the browser mock (`?history=long`) and the tests. */
+export const histories = {
+  long: () => [
+    longTake(24, 1),
+    record(23, 12, "Look at the failing build first. It says the migration ran twice on the staging database, which should not be possible, because we take a lock before we start. Check whether the lock is released when the first run times out. If that's it, I want the smallest fix you can find, and a note in the changelog. If it's something else, stop and tell me what you found before you touch any code.", { app: "Claude Code", audio_ms: 47_000 }),
+    record(22, 46, "", { app: "Codex", audio_ms: 9_000, outcome: { Empty: { why: "DeadMic" } } }),
+    record(21, 47, "Rename pendingUploads to queuedUploads everywhere, including the tests, and run them.", { app: "Codex", audio_ms: 9_000 }),
+    record(20, 90, "Can we move the review to Thursday? I'd rather show you something that works.", { app: "slack", audio_ms: 8_000 }),
+    ...historyFixture().slice(3),
+  ],
+  failed: () => [failed(31, 1), ...historyFixture()],
+  empty: () => [] as TakeRecord[],
+};
 
 /**
  * Stats and learning metrics are computed from the mock history, so the

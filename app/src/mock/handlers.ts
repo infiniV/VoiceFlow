@@ -37,13 +37,13 @@ export function learnFromEdit(before: string, after: string, nextId: () => numbe
   return [{ id: nextId(), entry: nextId(), heard, term }];
 }
 
-export type MockOptions = { live?: boolean; onboarded?: boolean; modelReady?: boolean };
+export type MockOptions = { live?: boolean; onboarded?: boolean; modelReady?: boolean; history?: ReturnType<typeof historyFixture> };
 
 export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandHandlers> {
   const live = opts.live ?? false;
   let settings: Settings_Serialize = settingsFixture();
   if (opts.onboarded === false) settings.general.onboarding_done = false;
-  let history = historyFixture();
+  let history = opts.history ?? historyFixture();
   let dictionary = dictionaryFixture();
   let suggestions = suggestionsFixture();
   let models: ModelRow_Serialize[] = modelsFixture();
