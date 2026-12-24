@@ -6,13 +6,13 @@ license.workspace = true
 
 [dependencies]
 vf-core.workspace = true
+vf-net.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 log.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["time"] }
-reqwest = { version = "0.13.5", features = ["json"] }
 keyring = "3"
 
 [target.'cfg(target_os = "linux")'.dependencies]

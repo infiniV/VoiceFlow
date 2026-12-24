@@ -11,6 +11,7 @@ vulkan = ["transcribe-cpp/vulkan", "transcribe-cpp/dynamic-backends"]
 
 [dependencies]
 vf-core.workspace = true
+vf-net.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 log.workspace = true
@@ -20,10 +21,11 @@ tokio = { workspace = true, features = ["process", "io-util", "rt", "time", "fs"
 transcribe-cpp = { version = "0.6.0", default-features = false }
 postcard = { version = "1", features = ["use-std"] }
 hound = "3.5.1"
-reqwest = { version = "0.13.5", features = ["stream"] }
 sha2 = "0.10"
 
 [dev-dependencies]
+# scripts/gen-catalog.rs only: the app goes through vf-net.
+reqwest = "0.13.5"
 tokio = { workspace = true, features = ["process", "io-util", "rt", "rt-multi-thread", "time", "fs", "macros", "net"] }
 
 [[example]]

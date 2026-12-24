@@ -6001,12 +6001,12 @@ dependencies = [
  "async-trait",
  "keyring",
  "log",
- "reqwest",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
  "vf-core",
+ "vf-net",
 ]
 
 [[package]]
@@ -6020,6 +6020,17 @@ dependencies = [
  "serde_json",
  "tokio",
  "vf-core",
+]
+
+[[package]]
+name = "vf-net"
+version = "2.0.0"
+dependencies = [
+ "bytes",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -6090,6 +6101,7 @@ dependencies = [
  "tokio",
  "transcribe-cpp",
  "vf-core",
+ "vf-net",
 ]
 
 [[package]]
@@ -6141,6 +6153,7 @@ dependencies = [
  "vf-input",
  "vf-llm",
  "vf-meetings",
+ "vf-net",
  "vf-output",
  "vf-platform",
  "vf-store",

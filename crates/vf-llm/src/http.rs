@@ -13,6 +13,8 @@ pub enum LlmError {
         message: String,
     },
     Timeout,
+    /// The user turned the network off. Nothing was sent.
+    Offline,
     Network(String),
     /// The provider declined to answer (Anthropic `stop_reason: "refusal"`).
     Refusal,
@@ -25,6 +27,7 @@ impl std::fmt::Display for LlmError {
         match self {
             LlmError::Http { status, message } => write!(f, "HTTP {status}: {message}"),
             LlmError::Timeout => f.write_str("request timed out"),
+            LlmError::Offline => write!(f, "{}", vf_net::Error::Offline),
             LlmError::Network(e) => write!(f, "network error: {e}"),
             LlmError::Refusal => f.write_str("the model declined the request"),
             LlmError::BadResponse(e) => write!(f, "unexpected response: {e}"),
@@ -34,30 +37,30 @@ impl std::fmt::Display for LlmError {
 
 impl std::error::Error for LlmError {}
 
-pub(crate) fn client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .connect_timeout(CONNECT_TIMEOUT)
-        .user_agent(concat!("VoiceFlow/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .unwrap_or_default()
+pub(crate) fn client() -> vf_net::Client {
+    vf_net::Client::new(CONNECT_TIMEOUT, None)
 }
 
 pub(crate) fn join(base_url: &str, path: &str) -> String {
     format!("{}/{}", base_url.trim_end_matches('/'), path.trim_start_matches('/'))
 }
 
-pub(crate) async fn send_json(req: reqwest::RequestBuilder, timeout_ms: u64) -> Result<Value, LlmError> {
-    let resp = req.timeout(Duration::from_millis(timeout_ms.max(1))).send().await.map_err(map_reqwest)?;
+pub(crate) async fn send_json(req: vf_net::Request, timeout_ms: u64) -> Result<Value, LlmError> {
+    let resp = req.timeout(Duration::from_millis(timeout_ms.max(1))).send().await.map_err(map_net)?;
     let status = resp.status();
-    let body = resp.text().await.map_err(map_reqwest)?;
-    if !status.is_success() {
-        return Err(LlmError::Http { status: status.as_u16(), message: error_message(&body) });
+    let body = resp.text().await.map_err(map_net)?;
+    if !(200..300).contains(&status) {
+        return Err(LlmError::Http { status, message: error_message(&body) });
     }
     serde_json::from_str(&body).map_err(|e| LlmError::BadResponse(format!("invalid JSON: {e}")))
 }
 
-fn map_reqwest(e: reqwest::Error) -> LlmError {
-    if e.is_timeout() { LlmError::Timeout } else { LlmError::Network(e.without_url().to_string()) }
+fn map_net(e: vf_net::Error) -> LlmError {
+    match e {
+        vf_net::Error::Offline => LlmError::Offline,
+        e if e.is_timeout() => LlmError::Timeout,
+        e => LlmError::Network(e.without_url().to_string()),
+    }
 }
 
 fn error_message(body: &str) -> String {
