@@ -1,0 +1,50 @@
+import { events } from "@/lib/bindings";
+import type { Pill_Serialize as Pill, PillEvent_Serialize as PillEvent } from "@/lib/bindings";
+
+const take = { elapsed_ms: 3_000, latched: false, quiet: false, finish: [{ F: 9 }] };
+
+/** Every picture the pill has, by the name scripts/pill-check.mjs opens it with: `overlay.html?pill=<name>`. */
+export const PILLS = {
+  hidden: "Hidden",
+  recording: { Recording: take },
+  "recording-long": { Recording: { ...take, elapsed_ms: 84_000 } },
+  "recording-tapped": { Recording: { ...take, elapsed_ms: 84_000, latched: true } },
+  "recording-quiet": { Recording: { ...take, elapsed_ms: 130_000, quiet: true } },
+  "recording-wide": { Recording: { ...take, elapsed_ms: 1_199_000, latched: true, finish: ["Ctrl", "Super"] } },
+  writing: "Writing",
+  sent: "Sent",
+  "not-pasted": { Copied: { press: "CtrlV", failed: true } },
+  "no-text": { NoText: { kept: true, retry: ["Ctrl", "Alt", { Char: "f" }] } },
+  "no-text-kept": { NoText: { kept: true, retry: null } },
+  "no-text-lost": { NoText: { kept: false, retry: null } },
+  "kept-quiet": { Kept: { why: "Quiet" } },
+  "kept-limit": { Kept: { why: "TimeLimit" } },
+  "kept-mic": { Kept: { why: "MicLost" } },
+  "kept-disk": { Kept: { why: "DiskError" } },
+  "kept-restart": { Kept: { why: "Restart" } },
+  silent: { Silent: { mic: "Blue Yeti" } },
+  "silent-wide": { Silent: { mic: "HD Pro Webcam C920 Analog Stereo, back of the desk" } },
+  nothing: "NothingHeard",
+  "no-mic": "NoMic",
+} satisfies Record<string, Pill>;
+
+export type PillName = keyof typeof PILLS;
+
+export const pillFixture = (name: PillName): PillEvent => ({ pill: PILLS[name], still: false });
+
+const query = new URLSearchParams(location.search);
+export const pillShown = (): PillEvent => pillFixture((query.get("pill") as PillName | null) ?? "hidden");
+
+/** The microphone behind `?pill=recording`: phrases with pauses. `&mute` sends nothing. */
+export function playTake(): void {
+  if (query.has("backdrop")) document.body.style.background = query.get("backdrop") === "light" ? "#e6ebee" : "#14181b";
+  Object.assign(window, { pillEvent: (name: PillName) => events.pillEvent.emit(pillFixture(name)) });
+  const quiet = query.get("pill") === "recording-quiet";
+  let i = 60;
+  if (!query.has("mute"))
+    setInterval(() => {
+      i++;
+      const phrase = i % 80 < 62 ? 0.12 + 0.1 * Math.sin(i / 5) + 0.06 * Math.sin(i / 1.7) : 0.004;
+      void events.levelEvent.emit({ rms: quiet ? 0.0005 : phrase });
+    }, 33);
+}

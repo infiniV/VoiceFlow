@@ -19,6 +19,7 @@
         "scope": [
           "$LOCALDATA/VoiceFlow/recordings/**",
           "$LOCALDATA/VoiceFlow/audio/**",
+          "$LOCALDATA/VoiceFlow/takes/**",
           "$HOME/.VoiceFlow/recordings/**"
         ]
       }

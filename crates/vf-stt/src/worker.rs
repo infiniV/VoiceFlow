@@ -416,15 +416,14 @@ pub fn transcribe_file(
     let started = Instant::now();
     let pcm = read_wav(wav, ch)?;
     let max = engine.max_samples();
-    let whole = [(0, pcm.len())];
     let heard = engine.vad_spans(&pcm);
-    let plan = match &heard {
-        // A short file is a take tried again. A long one without a voice is a silent meeting channel.
-        Some(spans) if spans.is_empty() && pcm.len() <= max => whole.to_vec(),
-        Some(spans) => chunks(spans, &pcm, max),
-        None => chunks(&whole, &pcm, max),
+    let voice = heard.as_ref().is_none_or(|spans| !spans.is_empty());
+    // A short file without a voice may be a whispered take. A long one is a silent meeting channel.
+    let whole = opts.no_vad || (!voice && pcm.len() <= max);
+    let plan = match heard {
+        Some(spans) if !whole => chunks(&spans, &pcm, max),
+        _ => chunks(&[(0, pcm.len())], &pcm, max),
     };
-    let voice = heard.is_none_or(|spans| !spans.is_empty());
     let total: usize = plan.iter().map(|(s, e)| e - s).sum::<usize>().max(1);
     let mut done = 0;
     let mut segments = Vec::new();
@@ -563,7 +562,7 @@ mod tests {
     fn a_file_without_a_voice_is_decoded_unless_it_is_long() {
         let dir = std::env::temp_dir().join(format!("vf-stt-whisper-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let text = |level: f32, seconds: usize| {
+        let text = |level: f32, seconds: usize, no_vad: bool| {
             let path = dir.join("a.wav");
             let spec = hound::WavSpec {
                 channels: 1,
@@ -574,11 +573,15 @@ mod tests {
             let mut w = hound::WavWriter::create(&path, spec).unwrap();
             (0..seconds * RATE).for_each(|_| w.write_sample(level).unwrap());
             w.finalize().unwrap();
-            transcribe_file(&mut fake(true), &path, Channel::Mono, &SttOptions::default(), &mut |_| {}).unwrap().text
+            let opts = SttOptions { no_vad, ..Default::default() };
+            transcribe_file(&mut fake(true), &path, Channel::Mono, &opts, &mut |_| {}).unwrap().text
         };
-        assert_eq!(text(SPEECH_LEVEL / 2.0, 5), "w80000", "a whispered take tried again");
-        assert_eq!(text(0.0, 1), "", "an empty one stays empty");
-        assert_eq!(text(SPEECH_LEVEL / 2.0, 60), "", "a silent meeting channel is not decoded");
+        for no_vad in [false, true] {
+            assert_eq!(text(SPEECH_LEVEL / 2.0, 5, no_vad), "w80000", "a whispered take tried again");
+            assert_eq!(text(0.0, 1, no_vad), "", "an empty one stays empty");
+        }
+        assert_eq!(text(SPEECH_LEVEL / 2.0, 60, false), "", "a silent meeting channel is not decoded");
+        assert_eq!(text(SPEECH_LEVEL / 2.0, 60, true).split(' ').count(), 3, "a long whispered take is, in pieces");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

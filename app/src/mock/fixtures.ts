@@ -19,7 +19,7 @@ const at = (minutesAgo: number) => new Date(Date.UTC(2026, 11, 24, 10, 0) - minu
 
 export function settingsFixture(): Settings_Serialize {
   return {
-    version: 1,
+    version: 2,
     general: { onboarding_done: true, launch_at_login: false, learning: true },
     hotkeys: {
       hold: ["Ctrl", "Super"],
@@ -30,7 +30,7 @@ export function settingsFixture(): Settings_Serialize {
       method: "Auto",
     },
     audio: { input: null, cues: true },
-    stt: { model: "parakeet-tdt-0.6b-v3", language: "Auto", compute: "Auto", alt_language: { Code: "en" }, unload_after: "Never" },
+    stt: { model: "parakeet-tdt-0.6b-v3", language: "Auto", compute: "Auto", alt_language: { Code: "en" }, unload_after: "Min15" },
     text: {
       fillers: true,
       spoken_punctuation: false,
@@ -45,7 +45,7 @@ export function settingsFixture(): Settings_Serialize {
     },
     output: { mode: "Paste", chord: "Auto", restore_clipboard: true, prepend_space: false, append_space: false, per_app: [] },
     ui: { theme: "System", overlay: true, overlay_position: "Bottom", reduced_motion: false },
-    history: { retention: "Days90", keep_audio: false },
+    history: { retention: "Days90", keep_audio: true },
     meetings: {
       mic: null,
       loopback: null,
@@ -87,6 +87,9 @@ function record(
     t_paste_ms: 38,
     delivery,
     saved: false,
+    outcome: "Delivered",
+    ended_at: at(minutesAgo),
+    has_audio: minutesAgo < 24 * 60,
     ...extra,
   };
 }
@@ -369,6 +372,7 @@ export function pathsFixture(): Paths {
     models: `${root}/models`,
     recordings: `${root}/recordings`,
     audio: `${root}/audio`,
+    takes: `${root}/takes`,
     exports: `${root}/exports`,
     logs: `${root}/logs`,
   };

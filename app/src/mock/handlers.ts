@@ -23,6 +23,7 @@ import {
   statsFixture,
   suggestionsFixture,
 } from "@/mock/fixtures";
+import { pillShown } from "@/mock/pill";
 
 export function learnFromEdit(before: string, after: string, nextId: () => number): Suggestion[] {
   const a = before.split(/\s+/);
@@ -117,6 +118,7 @@ export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandH
     dictationStop: () => null,
     dictationCancel: () => null,
     pasteLast: () => null,
+    pillState: () => pillShown(),
     listDevices: () => devicesFixture().filter((d) => d.kind === "Mic"),
     micTest: ({ on }) => {
       clearInterval(micTimer);
@@ -362,8 +364,14 @@ export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandH
     historyRetranscribe: ({ id }) => {
       const rec = history.find((h) => h.id === id);
       if (!rec) throw { code: "not_found", message: "dictation not found" };
-      return rec.raw.replace("cooper net ease", "Kubernetes");
+      if (!rec.has_audio) throw { code: "no_audio", message: "this dictation has no saved audio" };
+      const text = rec.raw.replace("cooper net ease", "Kubernetes") || "Text from the second try.";
+      if (!rec.pasted) {
+        const kept = { raw: text, after_rules: text, pasted: text, outcome: { Kept: { why: "Retry" as const } } };
+        history = history.map((h) => (h.id === id ? { ...h, ...kept } : h));
+      }
+      return text;
     },
-    historyAudio: ({ id }) => `${pathsFixture().audio}/dictation-${id}.wav`,
+    historyAudio: ({ id }) => (history.find((h) => h.id === id)?.has_audio ? `${pathsFixture().takes}/${id}.wav` : null),
   };
 }

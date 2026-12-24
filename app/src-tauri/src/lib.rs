@@ -8,9 +8,9 @@ pub mod core;
 #[cfg(feature = "e2e")]
 pub mod e2e;
 pub mod events;
-mod history_audio;
 mod idle;
-mod runtime;
+pub mod pill;
+mod take;
 pub mod transcribe_cli;
 mod tray;
 mod windows;
@@ -32,6 +32,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             dictation_start,
             dictation_stop,
             dictation_cancel,
+            pill_state,
             paste_last,
             list_devices,
             mic_test,
@@ -82,8 +83,10 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .events(tauri_specta::collect_events![
             PhaseEvent,
             LevelEvent,
+            PillEvent,
             PartialEvent,
             DeliveredEvent,
+            TakeEvent,
             ModelEvent,
             MeetingEvent,
             JobEvent,
@@ -102,7 +105,7 @@ fn on_forwarded(app: &tauri::AppHandle, argv: Vec<String>) {
 }
 
 fn handle_cli(app: &tauri::AppHandle, cli: Cli) {
-    use vf_core::Input;
+    use vf_core::Event;
     let Some(core) = app.try_state::<std::sync::Arc<core::Core>>().map(|s| s.inner().clone()) else {
         log::warn!("command before startup finished: {cli:?}");
         return;
@@ -122,10 +125,10 @@ fn handle_cli(app: &tauri::AppHandle, cli: Cli) {
                 core.hands.unseen_key(std::time::Instant::now());
             }
             core.send(match action {
-                cli::PttAction::Start => Input::CliStart,
-                cli::PttAction::Stop => Input::CliStop,
-                cli::PttAction::Toggle => Input::CliToggle,
-                cli::PttAction::Cancel => Input::Cancel,
+                cli::PttAction::Start => Event::CliStart,
+                cli::PttAction::Stop => Event::CliStop,
+                cli::PttAction::Toggle => Event::CliToggle,
+                cli::PttAction::Cancel => Event::Cancel,
             });
         }
         #[cfg(feature = "e2e")]

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use vf_core::{
-    CapabilityReport, Delivery, DictionaryEntry, JobKind, JobState, ModelId, ModelStatus, Phase, RecordingId,
-    RecordingState,
+    CapabilityReport, Delivery, DictationId, DictionaryEntry, JobKind, JobState, ModelId, ModelStatus, Outcome, Phase,
+    RecordingId, RecordingState, SessionId,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type, tauri_specta::Event)]
@@ -13,9 +13,17 @@ pub struct LevelEvent {
     pub rms: f32,
 }
 
+/// What the pill shows, whenever that changes. `still`: the user asked for reduced motion.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type, tauri_specta::Event)]
+pub struct PillEvent {
+    pub pill: crate::pill::Pill,
+    pub still: bool,
+}
+
 /// One per finished VAD segment.
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type, tauri_specta::Event)]
 pub struct PartialEvent {
+    pub s: SessionId,
     pub text: String,
 }
 
@@ -23,6 +31,16 @@ pub struct PartialEvent {
 pub struct DeliveredEvent {
     pub text: String,
     pub delivery: Delivery,
+}
+
+/// A take ended and its row is written. Also sent for a take that the last run left unfinished.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type, tauri_specta::Event)]
+pub struct TakeEvent {
+    /// `None` when the row could not be saved.
+    pub id: Option<DictationId>,
+    pub outcome: Outcome,
+    /// What to tell the user, if they need to know.
+    pub notice: Option<String>,
 }
 
 /// At most 10 Hz.

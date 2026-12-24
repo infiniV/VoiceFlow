@@ -108,6 +108,7 @@ mod tests {
             language: Language::Code("de".into()),
             vocabulary: vec!["Tauri".into()],
             word_timestamps: true,
+            no_vad: true,
         };
         let requests = vec![
             Request::Load { spec: spec(), path: "/m/m.gguf".into(), compute: ComputePref::Gpu },

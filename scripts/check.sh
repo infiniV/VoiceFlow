@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # The gate. Full mode is what CI runs on Linux, macOS and Windows; `--fast` is the agent inner loop.
-#   scripts/check.sh          fmt, repo rules, clippy, all tests, e2e feature (Linux), bindings drift, frontend build
+#   scripts/check.sh          fmt, repo rules, clippy, all tests, e2e feature (Linux), bindings drift, the pill in a
+#                             headless browser (Linux), frontend build
 #   scripts/check.sh --fast   fmt, repo rules, clippy, tests of changed crates, bindings drift if Rust changed,
-#                             frontend typecheck + lint + test
+#                             frontend typecheck + lint + test, the pill (Linux)
 # The Rust and frontend lanes run in parallel; each prints its steps with timings when it finishes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -79,11 +80,16 @@ frontend_lane() {
   local eslint=$!
   ( step "vitest" pnpm -C app test ) >"$logs/fe-vitest" 2>&1 &
   local vitest=$!
+  # Needs a Chromium (VF_CHROMIUM, Playwright's, or one on PATH) and fails without it.
+  local pill=
+  if [ "$(uname -s)" = Linux ]; then ( step "pill check" node scripts/pill-check.mjs ) >"$logs/fe-pill" 2>&1 & pill=$!; fi
   if [ $FAST = 0 ]; then ( step "vite build" pnpm -C app build ) >"$logs/fe-build" 2>&1 || rc=1; fi
   wait $tsc || rc=1
   wait $eslint || rc=1
   wait $vitest || rc=1
+  [ -z "$pill" ] || wait $pill || rc=1
   cat "$logs"/fe-tsc "$logs"/fe-eslint "$logs"/fe-vitest
+  [ -z "$pill" ] || cat "$logs/fe-pill"
   [ $FAST = 1 ] || cat "$logs/fe-build"
   return $rc
 }

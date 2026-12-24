@@ -30,11 +30,11 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
 pub fn set_phase(app: &AppHandle, phase: &Phase) {
     let text = match phase {
         Phase::Idle => "VoiceFlow",
+        Phase::Starting { .. } => "VoiceFlow: starting",
         Phase::Recording { .. } => "VoiceFlow: recording",
         Phase::Transcribing { .. } => "VoiceFlow: transcribing",
         Phase::Cleaning { .. } => "VoiceFlow: cleaning up",
         Phase::Delivering { .. } => "VoiceFlow: pasting",
-        Phase::Failed { .. } => "VoiceFlow: failed",
     };
     if let Some(tray) = app.tray_by_id("main") {
         let _ = tray.set_tooltip(Some(text));

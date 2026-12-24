@@ -6,6 +6,7 @@
 
 pub mod control;
 pub mod events;
+pub mod faults;
 pub mod keys;
 pub mod source;
 
@@ -77,6 +78,7 @@ pub async fn dispatch(app: AppHandle, command: &str, args: &Value) -> Result<Val
         "dictation_start" => ok(commands::dictation_start(a).await),
         "dictation_stop" => ok(commands::dictation_stop(a).await),
         "dictation_cancel" => ok(commands::dictation_cancel(a).await),
+        "pill_state" => ok(commands::pill_state(a).await),
         "paste_last" => ok(commands::paste_last(a).await),
         "list_devices" => ok(commands::list_devices().await),
         "list_models" => ok(commands::list_models(a).await),
@@ -124,6 +126,10 @@ pub async fn dispatch(app: AppHandle, command: &str, args: &Value) -> Result<Val
             arg::<Option<bool>>(args, "heard")?.unwrap_or(true),
             arg(args, "audio")?,
         )),
+        "deafen" => {
+            faults::deafen(arg(args, "decodes")?);
+            Ok(Value::Null)
+        }
         "stt_worker_pids" => {
             let core = crate::core::get(&app);
             Ok(json!({ "dictation": core.stt.worker_pid().await, "meetings": core.meet_stt.worker_pid().await }))

@@ -1,5 +1,5 @@
 use crate::core::{self, ActiveMeeting, Core, lock, now_iso};
-use crate::events::{LearnedEvent, LevelEvent, ModelEvent};
+use crate::events::{LearnedEvent, LevelEvent, ModelEvent, PillEvent};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -7,9 +7,9 @@ use tauri::AppHandle;
 use tauri_specta::Event;
 use vf_core::{
     CapabilityReport, CaptureSource, CorrectionEvent, DeviceInfo, DeviceKey, DeviceKind, DictationId, DictationRecord,
-    DictionaryEntry, EngineInfo, EntryId, EntrySource, EntryStatus, ExportFormat, HistoryQuery, Input, JobKind,
-    JobState, LearningMetrics, ModelId, ModelRow, ModelStatus, Page, Paths, Provider, ProviderId, ProviderRow,
-    Recording, RecordingDetail, RecordingId, RecordingState, Settings, Stage, Stats, SttOptions, Suggestion,
+    DictionaryEntry, EngineInfo, EntryId, EntrySource, EntryStatus, ExportFormat, HistoryQuery, JobKind, JobState,
+    LearningMetrics, ModelId, ModelRow, ModelStatus, Page, Paths, Provider, ProviderId, ProviderRow, Recording,
+    RecordingDetail, RecordingId, RecordingState, Settings, Stage, Stats, SttOptions, Suggestion,
 };
 use vf_meetings::Job;
 
@@ -109,7 +109,8 @@ pub async fn reset_all(app: AppHandle, confirm: String) -> Res<()> {
     let core = core::get(&app);
     let all = HistoryQuery { search: None, offset: 0, limit: 0 };
     for d in core.store.list_dictations(&all)?.items {
-        if let Some(id) = d.id {
+        // A take that is still running would write its row again.
+        if let (Some(id), Some(_)) = (d.id, &d.outcome) {
             core.store.delete_dictation(id)?;
         }
     }
@@ -128,25 +129,32 @@ pub async fn reset_all(app: AppHandle, confirm: String) -> Res<()> {
 
 #[tauri::command]
 pub async fn dictation_start(app: AppHandle) -> Res<()> {
-    core::get(&app).send(Input::CliStart);
+    core::get(&app).send(vf_core::Event::CliStart);
     Ok(())
 }
 #[tauri::command]
 pub async fn dictation_stop(app: AppHandle) -> Res<()> {
-    core::get(&app).send(Input::CliStop);
+    core::get(&app).send(vf_core::Event::CliStop);
     Ok(())
 }
 #[tauri::command]
 pub async fn dictation_cancel(app: AppHandle) -> Res<()> {
-    core::get(&app).send(Input::Cancel);
+    core::get(&app).send(vf_core::Event::Cancel);
     Ok(())
+}
+
+/// What the pill shows now. The overlay page asks when it loads, because it has missed every event before that.
+#[tauri::command]
+pub async fn pill_state(app: AppHandle) -> Res<PillEvent> {
+    Ok(crate::pill::now(&core::get(&app)))
 }
 
 pub async fn paste_last_impl(core: &Core) -> Res<()> {
     let last = core.store.last_dictation()?.ok_or_else(|| not_found("last dictation"))?;
     let text = last.fin.unwrap_or(last.pasted);
     let app = core::focused_app();
-    core.output.deliver(&text, app.as_ref(), &core.settings().output).await?;
+    let delivery = core.output.deliver(&text, app.as_ref(), &core.settings().output).await?;
+    crate::pill::pasted_again(core, &delivery, app.as_ref());
     Ok(())
 }
 
@@ -340,11 +348,16 @@ pub(crate) fn learn_edit(
     Ok(suggested)
 }
 
+fn still_running() -> AppError {
+    AppError::new("busy", "this dictation is still running")
+}
+
+/// Deletes the row and its audio. `busy` while the take is still running.
 #[tauri::command]
 pub async fn history_delete(app: AppHandle, id: DictationId) -> Res<()> {
     let core = core::get(&app);
-    if let Some(p) = core.store.dictation_audio(id)? {
-        let _ = std::fs::remove_file(p);
+    if core.store.dictation(id)?.is_some_and(|d| d.outcome.is_none()) {
+        return Err(still_running());
     }
     core.store.delete_dictation(id)?;
     Ok(())
@@ -352,10 +365,7 @@ pub async fn history_delete(app: AppHandle, id: DictationId) -> Res<()> {
 
 #[tauri::command]
 pub async fn stats(app: AppHandle) -> Res<Stats> {
-    let store = &core::get(&app).store;
-    let now = now_iso();
-    // `Store::stats` counts the UTC day; the user's day is what "today" means.
-    let stats = Stats { words_today: store.words_on_local_day(&now)?, ..store.stats(&now)? };
+    let stats = core::get(&app).store.stats(&now_iso())?;
     log::debug!("stats: {stats:?}");
     Ok(stats)
 }
@@ -654,7 +664,7 @@ pub async fn recording_transcribe(app: AppHandle, id: RecordingId, model: Option
         kind: JobKind::Transcribe,
         audio_path: rec.audio_path.clone(),
         channels: rec.channels,
-        opts: SttOptions { language: s.stt.language.clone(), vocabulary: Vec::new(), word_timestamps: true },
+        opts: SttOptions { language: s.stt.language.clone(), word_timestamps: true, ..Default::default() },
         transcript: None,
         summary_prompt: None,
         want_title: false,
@@ -698,7 +708,7 @@ pub fn summarize_impl(core: &Arc<Core>, id: RecordingId) -> Res<()> {
         kind: JobKind::Summarize,
         audio_path: rec.audio_path.clone(),
         channels: rec.channels,
-        opts: SttOptions { language: s.stt.language.clone(), vocabulary: Vec::new(), word_timestamps: false },
+        opts: SttOptions { language: s.stt.language.clone(), ..Default::default() },
         transcript: Some(transcript),
         summary_prompt: s.meetings.summary_prompt.clone(),
         want_title: s.meetings.auto_title && rec.title.is_none(),
@@ -827,14 +837,18 @@ pub async fn history_retention_preview(app: AppHandle, retention: vf_core::Reten
     Ok(core::get(&app).store.retention_preview(retention, &now_iso())?)
 }
 
-/// Transcribes the dictation's saved audio again and returns the new after-rules text without saving it.
+/// Transcribes the take's saved audio again and returns the new after-rules text. A take that has no text (failed,
+/// empty or cancelled) also keeps it, as `Kept(Retry)`; other takes are left as they are. Pastes nothing. Error codes:
+/// `not_found`, `busy` (still running), `no_audio`, `no_speech`, `model_missing`.
 #[tauri::command]
 pub async fn history_retranscribe(app: AppHandle, id: DictationId, model: Option<ModelId>) -> Res<String> {
-    use crate::history_audio::Retranscribed;
-    crate::history_audio::retranscribe(&core::get(&app), id, model).await.map_err(|e| match e.downcast_ref() {
-        Some(Retranscribed::NotFound) => not_found("dictation"),
-        Some(r @ Retranscribed::NoAudio) => AppError::new("no_audio", r.to_string()),
-        Some(r @ Retranscribed::ModelMissing(_)) => AppError::new("model_missing", r.to_string()),
+    use crate::take::Retry;
+    crate::take::retry(&core::get(&app), id, model).await.map_err(|e| match e.downcast_ref() {
+        Some(Retry::NotFound) => not_found("dictation"),
+        Some(Retry::Running) => still_running(),
+        Some(r @ Retry::NoAudio) => AppError::new("no_audio", r.to_string()),
+        Some(r @ Retry::NoWords) => AppError::new("no_speech", r.to_string()),
+        Some(r @ Retry::ModelMissing(_)) => AppError::new("model_missing", r.to_string()),
         None => e.into(),
     })
 }
@@ -876,6 +890,9 @@ mod tests {
                     t_paste_ms: 1,
                     delivery: Delivery::Pasted { method: InjectMethod::VirtualKeyboard },
                     saved: false,
+                    outcome: Some(vf_core::Outcome::Delivered),
+                    ended_at: None,
+                    has_audio: false,
                 },
                 None,
             )

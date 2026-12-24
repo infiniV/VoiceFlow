@@ -1,31 +1,17 @@
 import "./overlay.css";
-import { commands, events } from "@/lib/bindings";
+import { connect } from "./connect";
 import { createOverlay } from "./view";
 
 async function boot() {
   if (import.meta.env.VITE_MOCK === "1") {
     const { installMocks } = await import("@/mock/install");
     installMocks();
+    const { playTake } = await import("@/mock/pill");
+    playTake();
   }
-  const mac = navigator.userAgent.includes("Mac");
-  const overlay = createOverlay(document.getElementById("root")!, { pasteHint: mac ? "⌘V to paste" : "Ctrl+V to paste" });
-  await Promise.all([
-    events.phaseEvent.listen((e) => overlay.phase(e.payload)),
-    events.levelEvent.listen((e) => overlay.level(e.payload.rms)),
-    events.partialEvent.listen((e) => overlay.partial(e.payload.text)),
-    events.deliveredEvent.listen((e) => overlay.delivered(e.payload)),
-  ]);
-  commands
-    .getSettings()
-    .then((s) => {
-      overlay.setModel(s.stt.model);
-      overlay.setReduced(s.ui.reduced_motion);
-    })
-    .catch(() => {});
-  if (import.meta.env.VITE_MOCK === "1") {
-    const { runDemo } = await import("./demo");
-    runDemo(overlay);
-  }
+  // The pill's first words must not wait for the font.
+  void Promise.all([document.fonts.load("500 15px Jost"), document.fonts.load("600 13px Jost")]);
+  await connect(createOverlay(document.getElementById("root")!));
 }
 
-void boot();
+boot().catch((e) => console.error("overlay", e));

@@ -1,0 +1,442 @@
+//! What the pill shows. This is the one place that decides it: the overlay page draws the last `PillEvent` and has no
+//! timers for an outcome. It asks `pill_state` when it loads, so a page that starts in the middle of a take is right.
+
+use crate::core::{Core, lock};
+use crate::events::PillEvent;
+use serde::{Deserialize, Serialize};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+use tauri_specta::Event;
+use vf_core::{
+    AppId, CaptureSource, Chord, Delivery, DictationRecord, Empty, Hotkeys, Kept, Mode, Outcome, Output, OutputMode,
+    PasteChord, Phase, SessionId,
+};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+pub enum Pill {
+    Hidden,
+    /// `latched`: a tap started it, so pressing `finish` ends it. `quiet`: no voice for a minute.
+    Recording {
+        elapsed_ms: u64,
+        latched: bool,
+        quiet: bool,
+        finish: Chord,
+    },
+    Writing,
+    Sent,
+    /// The text is on the clipboard. `failed`: it should have been pasted.
+    Copied {
+        press: PasteChord,
+        failed: bool,
+    },
+    /// `retry`: the key that tries again.
+    NoText {
+        kept: bool,
+        retry: Option<Chord>,
+    },
+    /// The take ended by itself, so its text went to history only.
+    Kept {
+        why: Kept,
+    },
+    Silent {
+        mic: Option<String>,
+    },
+    NothingHeard,
+    NoMic,
+}
+
+const QUIET_AFTER: Duration = Duration::from_secs(60);
+
+/// The take that owns the microphone.
+struct Clock {
+    s: SessionId,
+    started: Instant,
+    /// It began as a hold, so turning into a toggle means it was tapped.
+    held: bool,
+    latched: bool,
+    finish: Option<Chord>,
+    voice_at: Instant,
+    quiet: bool,
+}
+
+enum Doing {
+    Nothing,
+    Recording(Clock),
+    Writing,
+}
+
+struct State {
+    doing: Doing,
+    /// How the last take ended, until its time is up. It waits while another take records.
+    card: Option<Pill>,
+    /// Counts what was shown, so a card's timer cannot take away what came after it.
+    change: u64,
+}
+
+static STATE: Mutex<State> = Mutex::new(State { doing: Doing::Nothing, card: None, change: 0 });
+
+impl State {
+    /// What is on screen, with the clock of a running take at `now`.
+    fn pill(&self, now: Instant) -> Pill {
+        match (&self.doing, &self.card) {
+            (Doing::Recording(c), _) => Pill::Recording {
+                elapsed_ms: now.duration_since(c.started).as_millis() as u64,
+                latched: c.latched,
+                quiet: c.quiet,
+                finish: c.finish.clone().unwrap_or(Chord(Vec::new())),
+            },
+            (_, Some(card)) => card.clone(),
+            (Doing::Writing, None) => Pill::Writing,
+            (Doing::Nothing, None) => Pill::Hidden,
+        }
+    }
+
+    fn phase(&mut self, phase: &Phase, keys: &Hotkeys, now: Instant) {
+        match phase {
+            Phase::Recording { s, mode, .. } => self.record(*s, *mode, keys, now),
+            // Nothing is heard yet, so nothing may look as if it were.
+            Phase::Starting { .. } => (self.doing, self.card) = (Doing::Nothing, None),
+            Phase::Transcribing { .. } | Phase::Cleaning { .. } | Phase::Delivering { .. } => {
+                self.doing = Doing::Writing;
+            }
+            Phase::Idle => self.doing = Doing::Nothing,
+        }
+    }
+
+    fn record(&mut self, s: SessionId, mode: Mode, keys: &Hotkeys, now: Instant) {
+        if !matches!(&self.doing, Doing::Recording(c) if c.s == s) {
+            self.card = None;
+            self.doing = Doing::Recording(Clock {
+                s,
+                started: now,
+                held: mode == Mode::Hold,
+                latched: false,
+                finish: None,
+                voice_at: now,
+                quiet: false,
+            });
+        }
+        let Doing::Recording(c) = &mut self.doing else { return };
+        // A take that starts as a toggle without our toggle key came from a compositor's bind. That may end on release,
+        // so the pill does not say which key ends it.
+        c.finish = if c.held { keys.hold.clone().or(keys.language_hold.clone()) } else { keys.toggle.clone() };
+        c.latched = mode == Mode::Toggle && c.finish.is_some();
+    }
+
+    fn heard(&mut self, s: SessionId, voice: bool, now: Instant) {
+        if let Doing::Recording(c) = &mut self.doing
+            && c.s == s
+        {
+            if voice {
+                c.voice_at = now;
+            }
+            c.quiet = now.duration_since(c.voice_at) >= QUIET_AFTER;
+        }
+    }
+
+    /// `None`: this ending has nothing to show.
+    fn end(&mut self, s: SessionId, card: Option<Pill>) {
+        let another = matches!(&self.doing, Doing::Recording(c) if c.s != s);
+        // After the next take a tick or "Nothing heard" would seem to be about that one. Lost text is still worth saying.
+        if !another || matches!(card, Some(Pill::Copied { .. } | Pill::NoText { .. })) {
+            self.card = card;
+        }
+    }
+
+    fn expire(&mut self, change: u64) {
+        if self.change == change {
+            self.card = None;
+        }
+    }
+}
+
+/// How long an outcome stays.
+fn lasts(pill: &Pill) -> Option<Duration> {
+    Some(Duration::from_millis(match pill {
+        Pill::Hidden | Pill::Recording { .. } | Pill::Writing => return None,
+        Pill::Sent => 900,
+        Pill::NothingHeard => 2_000,
+        Pill::Silent { .. } | Pill::NoMic => 6_000,
+        Pill::Copied { .. } | Pill::NoText { .. } | Pill::Kept { .. } => 8_000,
+    }))
+}
+
+/// The key the user presses to paste by hand. Our own default on Linux, Shift Insert, is not one people know.
+fn press(out: &Output, app: Option<&AppId>) -> PasteChord {
+    let own = app.and_then(|a| out.per_app.iter().find(|o| o.app.0.eq_ignore_ascii_case(&a.0))).and_then(|o| o.chord);
+    match own.filter(|c| *c != PasteChord::Auto).unwrap_or(out.chord) {
+        PasteChord::Auto if cfg!(target_os = "macos") => PasteChord::CmdV,
+        PasteChord::Auto => PasteChord::CtrlV,
+        chord => chord,
+    }
+}
+
+fn copied(out: &Output, app: Option<&AppId>) -> Pill {
+    Pill::Copied { press: press(out, app), failed: out.mode != OutputMode::ClipboardOnly }
+}
+
+/// How far a take that failed got.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Reached {
+    /// The microphone did not open.
+    NoMic,
+    /// Nothing was saved.
+    NoAudio,
+    Audio,
+}
+
+fn card(
+    outcome: &Outcome,
+    delivery: &Delivery,
+    app: Option<&AppId>,
+    out: &Output,
+    reached: Reached,
+    mic: impl FnOnce() -> Option<String>,
+) -> Option<Pill> {
+    // The fix key opens a page that cannot try a take again yet, so no key is named.
+    let no_text = |kept| Pill::NoText { kept, retry: None };
+    Some(match outcome {
+        Outcome::Delivered => match delivery {
+            Delivery::Pasted { .. } => Pill::Sent,
+            Delivery::Copied { .. } => copied(out, app),
+        },
+        Outcome::Kept { why } => Pill::Kept { why: *why },
+        Outcome::Empty { why: Empty::DeadMic } => Pill::Silent { mic: mic() },
+        Outcome::Empty { why: Empty::MissedSpeech } => no_text(true),
+        Outcome::Empty { why: Empty::NoSpeech } | Outcome::TooShort => Pill::NothingHeard,
+        Outcome::Failed { .. } => match reached {
+            Reached::NoMic => Pill::NoMic,
+            Reached::NoAudio => no_text(false),
+            Reached::Audio => no_text(true),
+        },
+        Outcome::Cancelled => return None,
+    })
+}
+
+/// Changes the state and tells the page if it shows. The event goes out under the lock, so events arrive in the order
+/// of the changes.
+fn update(core: &Core, change: impl FnOnce(&mut State)) {
+    let now = Instant::now();
+    let mut state = lock(&STATE);
+    let before = state.pill(now);
+    change(&mut state);
+    let pill = state.pill(now);
+    if pill == before {
+        return;
+    }
+    state.change += 1;
+    if let Some(time) = lasts(&pill) {
+        let (app, at) = (core.app.clone(), state.change);
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(time).await;
+            expire(&crate::core::get(&app), at);
+        });
+    }
+    PillEvent { pill, still: core.settings().ui.reduced_motion }.emit(&core.app).ok();
+}
+
+fn expire(core: &Core, change: u64) {
+    update(core, |state| state.expire(change));
+}
+
+pub fn now(core: &Core) -> PillEvent {
+    PillEvent { pill: lock(&STATE).pill(Instant::now()), still: core.settings().ui.reduced_motion }
+}
+
+pub fn on_phase(core: &Core, phase: &Phase) {
+    let keys = core.settings().hotkeys;
+    update(core, |state| state.phase(phase, &keys, Instant::now()));
+}
+
+/// Call it for every chunk of a take's audio: only the audio's own clock notices a long silence.
+pub fn heard(core: &Core, s: SessionId, voice: bool) {
+    update(core, |state| state.heard(s, voice, Instant::now()));
+}
+
+pub fn ended(core: &Core, s: SessionId, outcome: &Outcome, row: &DictationRecord, out: &Output, reached: Reached) {
+    let mic = || lock(&core.mic).as_ref().map(|m| m.info().name.clone());
+    let card = card(outcome, &row.delivery, row.app.as_ref(), out, reached, mic);
+    update(core, |state| state.end(s, card));
+}
+
+/// A take from before the app stopped is in history now.
+pub fn recovered(core: &Core) {
+    update(core, |state| state.card = Some(Pill::Kept { why: Kept::Restart }));
+}
+
+/// The user pasted the last text again, which answers a card that says it is only copied.
+pub fn pasted_again(core: &Core, delivery: &Delivery, app: Option<&AppId>) {
+    let failed = matches!(delivery, Delivery::Copied { .. }).then(|| copied(&core.settings().output, app));
+    update(core, |state| {
+        if failed.is_some() || matches!(state.card, Some(Pill::Copied { .. })) {
+            state.card = failed;
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vf_core::{InjectMethod, Key};
+
+    const S: SessionId = SessionId(1);
+    const NEXT: SessionId = SessionId(2);
+
+    fn keys() -> Hotkeys {
+        Hotkeys { hold: Some(Chord(vec![Key::F(9)])), ..Default::default() }
+    }
+
+    fn recording(s: SessionId, mode: Mode) -> Phase {
+        Phase::Recording { s, mode, since_ms: 0 }
+    }
+
+    fn start(at: Instant) -> State {
+        let mut state = State { doing: Doing::Nothing, card: None, change: 0 };
+        state.phase(&recording(S, Mode::Hold), &keys(), at);
+        state
+    }
+
+    fn after(from: Instant, ms: u64) -> Instant {
+        from + Duration::from_millis(ms)
+    }
+
+    fn no_text() -> Pill {
+        Pill::NoText { kept: true, retry: None }
+    }
+
+    #[test]
+    fn a_page_that_asks_late_gets_the_running_clock() {
+        let t = Instant::now();
+        let Pill::Recording { elapsed_ms, latched, .. } = start(t).pill(after(t, 84_000)) else { panic!() };
+        assert_eq!((elapsed_ms, latched), (84_000, false));
+    }
+
+    #[test]
+    fn a_tap_names_the_key_and_keeps_the_clock() {
+        let t = Instant::now();
+        let mut state = start(t);
+        state.phase(&recording(S, Mode::Toggle), &keys(), after(t, 200));
+        let want = Pill::Recording { elapsed_ms: 5_000, latched: true, quiet: false, finish: Chord(vec![Key::F(9)]) };
+        assert_eq!(state.pill(after(t, 5_000)), want);
+    }
+
+    #[test]
+    fn a_compositor_bind_does_not_say_tap() {
+        let t = Instant::now();
+        let mut state = State { doing: Doing::Nothing, card: None, change: 0 };
+        state.phase(&recording(S, Mode::Toggle), &keys(), t);
+        assert!(matches!(state.pill(t), Pill::Recording { latched: false, .. }));
+    }
+
+    #[test]
+    fn an_outcome_outlives_its_take_and_then_goes() {
+        let t = Instant::now();
+        let mut state = start(t);
+        state.phase(&Phase::Transcribing { s: S }, &keys(), t);
+        assert_eq!(state.pill(t), Pill::Writing);
+        state.end(S, Some(Pill::Sent));
+        state.phase(&Phase::Idle, &keys(), t);
+        assert_eq!(state.pill(t), Pill::Sent);
+        state.expire(state.change);
+        assert_eq!(state.pill(t), Pill::Hidden);
+    }
+
+    #[test]
+    fn an_old_timer_does_not_take_away_a_newer_card() {
+        let t = Instant::now();
+        let mut state = start(t);
+        state.end(S, Some(Pill::NoMic));
+        state.change += 1;
+        state.expire(state.change - 1);
+        state.phase(&Phase::Idle, &keys(), t);
+        assert_eq!(state.pill(t), Pill::NoMic);
+    }
+
+    #[test]
+    fn a_take_that_ends_during_the_next_one_never_hides_the_recording() {
+        let t = Instant::now();
+        for (card, later) in [(Pill::Sent, Pill::Writing), (Pill::NothingHeard, Pill::Writing), (no_text(), no_text())]
+        {
+            let mut state = start(t);
+            state.phase(&recording(NEXT, Mode::Hold), &keys(), t);
+            state.end(S, Some(card));
+            assert!(matches!(state.pill(t), Pill::Recording { .. }));
+            state.phase(&Phase::Transcribing { s: NEXT }, &keys(), t);
+            assert_eq!(state.pill(t), later);
+        }
+    }
+
+    #[test]
+    fn a_new_take_clears_the_last_card_and_a_tap_does_not() {
+        let t = Instant::now();
+        let mut state = start(t);
+        state.end(S, Some(no_text()));
+        state.phase(&recording(NEXT, Mode::Hold), &keys(), t);
+        assert_eq!(state.card, None);
+        state.end(S, Some(no_text()));
+        state.phase(&recording(NEXT, Mode::Toggle), &keys(), t);
+        assert_eq!(state.card, Some(no_text()));
+    }
+
+    #[test]
+    fn a_microphone_that_is_still_opening_does_not_look_like_recording() {
+        let t = Instant::now();
+        let mut state = start(t);
+        state.phase(&Phase::Starting { s: NEXT }, &keys(), t);
+        assert_eq!(state.pill(t), Pill::Hidden);
+        state.end(NEXT, Some(Pill::NoMic));
+        state.phase(&Phase::Idle, &keys(), t);
+        assert_eq!(state.pill(t), Pill::NoMic);
+    }
+
+    #[test]
+    fn a_minute_without_a_voice_is_said_until_there_is_one() {
+        let t = Instant::now();
+        let mut state = start(t);
+        let mut quiet = |s, voice, ms| {
+            state.heard(s, voice, after(t, ms));
+            matches!(state.pill(t), Pill::Recording { quiet: true, .. })
+        };
+        assert!(!quiet(S, false, 59_000));
+        assert!(!quiet(NEXT, false, 60_000), "another take's audio");
+        assert!(quiet(S, false, 60_000));
+        assert!(!quiet(S, true, 61_000));
+        assert!(!quiet(S, false, 120_000));
+    }
+
+    #[test]
+    fn every_outcome_has_its_card() {
+        let show = |outcome: Outcome, delivery: Delivery, reached| {
+            card(&outcome, &delivery, None, &Output::default(), reached, || Some("Blue Yeti".into()))
+        };
+        let pasted = || Delivery::Pasted { method: InjectMethod::VirtualKeyboard };
+        let on_clipboard = || Delivery::Copied { reason: String::new() };
+        let empty = |why| show(Outcome::Empty { why }, on_clipboard(), Reached::Audio);
+        let failed = |reached| show(Outcome::Failed { error: String::new() }, on_clipboard(), reached);
+        assert_eq!(show(Outcome::Delivered, pasted(), Reached::Audio), Some(Pill::Sent));
+        assert!(matches!(
+            show(Outcome::Delivered, on_clipboard(), Reached::Audio),
+            Some(Pill::Copied { failed: true, .. })
+        ));
+        assert_eq!(empty(Empty::NoSpeech), Some(Pill::NothingHeard));
+        assert_eq!(empty(Empty::DeadMic), Some(Pill::Silent { mic: Some("Blue Yeti".into()) }));
+        assert_eq!(empty(Empty::MissedSpeech), Some(no_text()));
+        assert_eq!(failed(Reached::Audio), Some(no_text()));
+        assert_eq!(failed(Reached::NoAudio), Some(Pill::NoText { kept: false, retry: None }));
+        assert_eq!(failed(Reached::NoMic), Some(Pill::NoMic));
+        assert_eq!(show(Outcome::TooShort, on_clipboard(), Reached::Audio), Some(Pill::NothingHeard));
+        assert_eq!(show(Outcome::Cancelled, on_clipboard(), Reached::Audio), None);
+        for why in [Kept::Quiet, Kept::TimeLimit, Kept::MicLost, Kept::DiskError] {
+            assert_eq!(show(Outcome::Kept { why }, on_clipboard(), Reached::Audio), Some(Pill::Kept { why }));
+        }
+    }
+
+    #[test]
+    fn the_paste_key_is_one_people_know_unless_they_chose_another() {
+        let usual = if cfg!(target_os = "macos") { PasteChord::CmdV } else { PasteChord::CtrlV };
+        let mut out = Output::default();
+        assert_eq!(press(&out, None), usual);
+        out.chord = PasteChord::CtrlShiftV;
+        assert_eq!(press(&out, None), PasteChord::CtrlShiftV);
+    }
+}

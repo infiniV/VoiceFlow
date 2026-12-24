@@ -9,6 +9,8 @@ pub const DASHBOARD: &str = "dashboard";
 /// The dashboard's type is sized for a laptop panel; most desktop windows read better a step larger.
 const DASHBOARD_ZOOM: f64 = 1.15;
 pub const OVERLAY: &str = "overlay";
+/// Room for the widest card and its shadow. `scripts/pill-check.mjs` draws every state at this size.
+const OVERLAY_SIZE: (f64, f64) = (400.0, 104.0);
 
 pub fn open_dashboard(app: &AppHandle, route: &str) -> tauri::Result<()> {
     if crate::core::headless() {
@@ -93,12 +95,13 @@ pub fn on_phase(core: &Core, phase: &Phase) {
     if !matches!(phase, Phase::Idle) {
         sync_overlay(core);
     }
+    crate::pill::on_phase(core, phase);
 }
 
 fn create_overlay(app: &AppHandle) -> anyhow::Result<()> {
     let w = WebviewWindowBuilder::new(app, OVERLAY, WebviewUrl::App("overlay.html".into()))
         .title("VoiceFlow overlay")
-        .inner_size(320.0, 72.0)
+        .inner_size(OVERLAY_SIZE.0, OVERLAY_SIZE.1)
         .decorations(false)
         .transparent(true)
         .resizable(false)
