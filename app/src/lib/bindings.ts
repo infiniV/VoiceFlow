@@ -59,6 +59,8 @@ export const commands = {
 	recordingCancelJob: (id: RecordingId, options?: InvokeOptions) => __TAURI_INVOKE<null>("recording_cancel_job", { id }, options),
 	recordingExport: (id: RecordingId, format: ExportFormat, options?: InvokeOptions) => __TAURI_INVOKE<string>("recording_export", { id, format }, options),
 	recordingImport: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<Recording_Serialize>("recording_import", { path }, options),
+	/** Fix-last: learn from the corrected text like a history edit, then copy it. */
+	fixLastApply: (id: DictationId, fin: string, options?: InvokeOptions) => __TAURI_INVOKE<DictionaryEntry_Serialize[]>("fix_last_apply", { id, fin }, options),
 	openDashboard: (route: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_dashboard", { route }, options),
 	quit: (options?: InvokeOptions) => __TAURI_INVOKE<null>("quit", undefined, options),
 };
@@ -941,6 +943,7 @@ export type MockCommandHandlers = {
     recordingCancelJob: (args: { id: RecordingId }) => null | Promise<null>,
     recordingExport: (args: { id: RecordingId; format: ExportFormat }) => string | Promise<string>,
     recordingImport: (args: { path: string }) => Recording_Serialize | Promise<Recording_Serialize>,
+    fixLastApply: (args: { id: DictationId; fin: string }) => DictionaryEntry_Serialize[] | Promise<DictionaryEntry_Serialize[]>,
     openDashboard: (args: { route: string }) => null | Promise<null>,
     quit: () => null | Promise<null>,
 };
@@ -1072,6 +1075,7 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): MockC
             case "recording_cancel_job": calls.push({ command: "recordingCancelJob", args }); return mockCommandHandler(mockHandlers.recordingCancelJob, "recording_cancel_job", args);
             case "recording_export": calls.push({ command: "recordingExport", args }); return mockCommandHandler(mockHandlers.recordingExport, "recording_export", args);
             case "recording_import": calls.push({ command: "recordingImport", args }); return mockCommandHandler(mockHandlers.recordingImport, "recording_import", args);
+            case "fix_last_apply": calls.push({ command: "fixLastApply", args }); return mockCommandHandler(mockHandlers.fixLastApply, "fix_last_apply", args);
             case "open_dashboard": calls.push({ command: "openDashboard", args }); return mockCommandHandler(mockHandlers.openDashboard, "open_dashboard", args);
             case "quit": calls.push({ command: "quit", args }); return mockCommandHandler(mockHandlers.quit, "quit", args);
             default:

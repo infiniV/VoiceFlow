@@ -5,8 +5,9 @@ use vf_core::Phase;
 
 pub fn build(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Open VoiceFlow", true, None::<&str>)?;
+    let fix_last = MenuItem::with_id(app, "fix-last", "Fix last dictation", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &fix_last, &quit])?;
     let mut tray = TrayIconBuilder::with_id("main").tooltip("VoiceFlow").menu(&menu).on_menu_event(|app, event| {
         match event.id().as_ref() {
             "open" => {
@@ -14,6 +15,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
                     log::error!("open dashboard: {e}");
                 }
             }
+            "fix-last" => crate::windows::open_fix_last(app),
             "quit" => app.exit(0),
             _ => {}
         }

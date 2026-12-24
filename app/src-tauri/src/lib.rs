@@ -61,6 +61,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             recording_cancel_job,
             recording_export,
             recording_import,
+            fix_last_apply,
             open_dashboard,
             quit,
         ])

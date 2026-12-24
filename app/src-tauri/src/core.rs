@@ -366,7 +366,7 @@ async fn start_hotkeys(core: Arc<Core>) {
                     log::warn!("paste last: {}", e.message);
                 }
             }
-            HotkeyEvent::Pressed(Action::FixLast) => log::info!("fix-last is not wired in v2.0.0"),
+            HotkeyEvent::Pressed(Action::FixLast) => crate::windows::open_fix_last(&core.app),
             HotkeyEvent::Released(_) => {}
         }
     }
