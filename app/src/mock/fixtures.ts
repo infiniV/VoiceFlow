@@ -286,6 +286,22 @@ export function recordingsFixture(): Recording_Serialize[] {
   ];
 }
 
+/** A meeting whose disk filled up on the way. */
+export function cutShortFixture(): Recording_Serialize {
+  return {
+    ...recordingsFixture()[0],
+    id: 4,
+    title: "Budget call",
+    audio_path: "/home/user/.local/share/voiceflow/recordings/4.wav",
+    duration_ms: 12 * MIN + 30_000,
+    state: "OutOfSpace" as Recording_Serialize["state"],
+    summary: "Idle",
+    summary_text: null,
+    created_at: at(20),
+    updated_at: at(8),
+  };
+}
+
 export function segmentsFixture(): MeetingSegment[] {
   const lines: [MeetingSegment["speaker"], string][] = [
     ["Them", "Okay, let's start with the release train. Where are we on the Linux build?"],

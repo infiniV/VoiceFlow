@@ -48,8 +48,8 @@ describe("meetings list", () => {
   });
 });
 
-const tick = (e: Partial<MeetingEvent>) =>
-  act(() => events.meetingEvent.emit({ id: 101, state: "Recording", elapsed_ms: 1000, level_l: 0.1, level_r: 0.1, call_quiet: false, ...e }));
+const tick = (e: Partial<Omit<MeetingEvent, "state">> & { state?: string; call_quiet?: boolean }) =>
+  act(() => events.meetingEvent.emit({ id: 101, state: "Recording", elapsed_ms: 1000, level_l: 0.1, level_r: 0.1, call_quiet: false, ...e } as MeetingEvent));
 
 describe("meeting recorder", () => {
   it("records the default devices, on two named sides", async () => {
