@@ -5,20 +5,55 @@
     "homepage": "https://github.com/infiniV/VoiceFlow",
     "license": "MIT",
     "category": "Utility",
-    "shortDescription": "Hold a key, speak, and the text lands at your cursor",
-    "longDescription": "Local dictation and meeting transcription. Speech is recognised on this computer; no account and no cloud.",
+    "shortDescription": "Press a key, speak, and the text lands at your cursor",
+    "longDescription": "Dictation and meeting transcription. Speech is recognised on this computer, with no account.\nInstalls a rule for /dev/uinput, so that VoiceFlow can paste on GNOME and KDE: the person signed in at this computer may create a virtual keyboard, and any program that person runs can then send key presses.",
     "linux": {
       "deb": {
+        "section": "utils",
+        "desktopTemplate": "../../packaging/linux/voiceflow.desktop",
+        "postInstallScript": "../../packaging/linux/postinst.sh",
         "depends": [
           "libasound2 | libasound2t64",
+          "libayatana-appindicator3-1",
           "libgtk-layer-shell0",
           "libpipewire-0.3-0 | libpipewire-0.3-0t64"
         ],
-        "recommends": ["libvulkan1", "pipewire-pulse | pulseaudio"]
+        "recommends": [
+          "libvulkan1",
+          "pipewire-pulse | pulseaudio"
+        ],
+        "files": {
+          "/usr/share/doc/voiceflow/copyright": "../../LICENSE",
+          "/usr/share/doc/voiceflow/third-party-licenses.txt": "third-party-licenses.txt",
+          "/usr/share/applications/io.github.infiniv.VoiceFlow.desktop": "../../packaging/linux/io.github.infiniv.VoiceFlow.desktop",
+          "/usr/lib/udev/rules.d/70-voiceflow-uinput.rules": "../../packaging/linux/70-voiceflow-uinput.rules"
+        }
       },
       "rpm": {
-        "depends": ["alsa-lib", "gtk-layer-shell", "pipewire-libs"],
-        "recommends": ["vulkan-loader"]
+        "desktopTemplate": "../../packaging/linux/voiceflow.desktop",
+        "postInstallScript": "../../packaging/linux/postinst.sh",
+        "depends": [
+          "libasound.so.2()(64bit)",
+          "libayatana-appindicator3.so.1()(64bit)",
+          "libgtk-layer-shell.so.0()(64bit)",
+          "libpipewire-0.3.so.0()(64bit)"
+        ],
+        "recommends": [
+          "libvulkan.so.1()(64bit)"
+        ],
+        "files": {
+          "/usr/share/doc/voiceflow/copyright": "../../LICENSE",
+          "/usr/share/doc/voiceflow/third-party-licenses.txt": "third-party-licenses.txt",
+          "/usr/share/applications/io.github.infiniv.VoiceFlow.desktop": "../../packaging/linux/io.github.infiniv.VoiceFlow.desktop",
+          "/usr/lib/udev/rules.d/70-voiceflow-uinput.rules": "../../packaging/linux/70-voiceflow-uinput.rules"
+        }
+      },
+      "appimage": {
+        "files": {
+          "/usr/share/doc/voiceflow/copyright": "../../LICENSE",
+          "/usr/share/doc/voiceflow/third-party-licenses.txt": "third-party-licenses.txt",
+          "/usr/lib/libayatana-appindicator3.so.1": "/usr/lib/x86_64-linux-gnu/libayatana-appindicator3.so.1"
+        }
       }
     }
   }

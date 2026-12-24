@@ -2,7 +2,7 @@
 """Tests for the release checks. Builds small stand-in packages from the real bundle config, then breaks them one way at
 a time: verify-linux.sh must pass the good set and name the fault in each broken one. Needs no Rust build.
 
-  python3 scripts/release/test_release.py [NAME...]
+  python3 scripts/release/test_release.py [NAME...]     only tests with NAME in them; also "good" and "preflight"
 
 Needs gcc, dpkg-deb, rpmbuild, rpm2cpio, mksquashfs, node, and app/node_modules (for the licence list).
 """
@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -193,19 +194,16 @@ class Package:
 
 class Fixtures:
     def __init__(self, tmp):
-        self.tmp, self.stubs = tmp, Stubs(tmp)
+        self.tmp = tmp
         self.licenses = tmp / "third-party-licenses.txt"
         run("node", ROOT / "scripts/release/licenses.mjs", self.licenses)
         self.good = tmp / "good"
-        self.n = 0
         for kind in ("deb", "rpm", "AppImage"):
             self.package(kind).build(self.good)
 
     def package(self, kind):
-        self.n += 1
-        d = self.tmp / f"tree{self.n}"
-        d.mkdir()
-        return Package(kind, d, self.stubs, self.licenses)
+        d = Path(tempfile.mkdtemp(dir=self.tmp))
+        return Package(kind, d, Stubs(d), self.licenses)
 
     def verify(self, directory, **env):
         # The stand-ins are linked on this machine, so its own glibc is the floor here.
@@ -340,16 +338,21 @@ def main(wanted):
             print(f"     wanted exit {want_rc} and {want!r}, got exit {rc}:")
             print("\n".join("     " + l for l in out.splitlines() if not l.startswith("PASS")))
 
+    cases = [c for c in CASES if not wanted or any(w in c[0] for w in wanted)]
+    if wanted and not cases and not {"preflight", "good"} & set(wanted):
+        sys.exit(f"test_release: no test matches {wanted}")
     with tempfile.TemporaryDirectory(prefix="vf-release-test-") as t:
         tmp = Path(t)
         if not wanted or "preflight" in wanted:
             preflight_cases(tmp, check)
-        cases = [c for c in CASES if not wanted or any(w in c[0] for w in wanted)]
-        if cases:
+        if cases or "good" in wanted:
             fx = Fixtures(tmp)
             check("good packages pass", fx.verify(fx.good), 0, "PASS")
-            for name, kind, want, change, env in cases:
-                check(name, fx.broken(kind, change, **env), 1, want)
+            # Each case has its own folder. Three at a time leaves the machine usable.
+            with ThreadPoolExecutor(3) as pool:
+                runs = [(c, pool.submit(fx.broken, c[1], c[3], **c[4])) for c in cases]
+                for (name, _, want, _, _), result in runs:
+                    check(name, result.result(), 1, want)
         rule = (ROOT / "packaging/linux/70-voiceflow-uinput.rules").read_text().splitlines()[-1]
         report = (ROOT / "crates/vf-platform/src/report.rs").read_text()
         shown = re.sub(r"\\\n", "", report).replace('\\"', '"')

@@ -1,0 +1,3 @@
+# Lets the person signed in at this computer create a virtual keyboard, which is how VoiceFlow pastes on GNOME and KDE.
+# Any program that person runs can then send key presses too. To refuse: sudo ln -s /dev/null /etc/udev/rules.d/70-voiceflow-uinput.rules
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"

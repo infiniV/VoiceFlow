@@ -7,8 +7,10 @@ json() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["ver
 cargo=$(python3 -I -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')
 tauri=$(json app/src-tauri/tauri.conf.json)
 npm=$(json app/package.json)
-if [ "$cargo" != "$tauri" ] || [ "$cargo" != "$npm" ]; then
-  echo "preflight: versions differ: Cargo.toml $cargo, tauri.conf.json $tauri, app/package.json $npm" >&2
+# A stale Cargo.lock breaks every `--locked` build after the version bump.
+lock=$(python3 -I -c 'import tomllib; print(next(p["version"] for p in tomllib.load(open("Cargo.lock","rb"))["package"] if p["name"] == "voiceflow"))')
+if [ "$cargo" != "$tauri" ] || [ "$cargo" != "$npm" ] || [ "$cargo" != "$lock" ]; then
+  echo "preflight: versions differ: Cargo.toml $cargo, Cargo.lock $lock, tauri.conf.json $tauri, app/package.json $npm" >&2
   exit 1
 fi
 tag=${1:-}
