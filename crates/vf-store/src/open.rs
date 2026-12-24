@@ -16,6 +16,8 @@ use vf_core::{Result, Retention, remove_inside};
 
 pub(crate) const BACKUPS: &str = "backups";
 const SIDE: &str = "voiceflow-side.db";
+/// What a damaged database is copied into.
+const NEW: &str = "voiceflow-new.db";
 const DAMAGED: &str = "voiceflow-damaged-";
 pub(crate) const OLD_SETTINGS: &str = "settings-unreadable-";
 const KEEP_BACKUPS: usize = 2;
@@ -359,9 +361,9 @@ fn absorb_attached(conn: &mut Connection, token: &str) -> Result<()> {
 /// Makes a new database from what can still be read, puts it in place, and returns the damaged one's new name.
 fn replace_damaged(path: &Path) -> Result<(Store, String)> {
     let dir = path.parent().unwrap_or(Path::new("."));
-    let fresh = dir.join("voiceflow-new.db");
+    let fresh = dir.join(NEW);
     for end in ["", "-wal", "-shm"] {
-        remove_inside(dir, Path::new(&format!("voiceflow-new.db{end}")))?;
+        remove_inside(dir, Path::new(&format!("{NEW}{end}")))?;
     }
     let store = Store::open(&fresh)?;
     let tables = [
@@ -393,51 +395,51 @@ fn replace_damaged(path: &Path) -> Result<(Store, String)> {
 
 // --- old copies ---
 
-impl Store {
-    /// The files that hold older copies of the user's data.
-    fn copies(&self) -> Vec<PathBuf> {
-        let Some(root) = &self.root else { return Vec::new() };
-        let kept = files(root).into_iter().filter(|p| {
-            let name = p.file_name().unwrap_or_default().to_string_lossy();
-            name.starts_with(DAMAGED) || name.starts_with(OLD_SETTINGS)
-        });
-        files(&root.join(BACKUPS)).into_iter().chain(kept).collect()
-    }
+/// The files in the data folder that hold older copies of the user's data.
+fn copies(root: &Path) -> Vec<PathBuf> {
+    let kept = files(root).into_iter().filter(|p| {
+        let name = p.file_name().unwrap_or_default().to_string_lossy();
+        name.starts_with(DAMAGED) || name.starts_with(OLD_SETTINGS)
+    });
+    files(&root.join(BACKUPS)).into_iter().chain(kept).collect()
+}
 
+impl Store {
     /// Copies follow the history setting too: deletes those older than it allows.
     pub fn sweep_copies(&self, retention: Retention) -> Result<usize> {
         let (Some(days), Some(root)) = (retention.days(), &self.root) else { return Ok(0) };
         let age = std::time::Duration::from_secs(u64::from(days) * 24 * 60 * 60);
         let mut gone = 0;
-        for file in self.copies() {
+        for file in copies(root) {
             let old = file.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e > age));
             gone += usize::from(old && remove_inside(root, &file)?);
         }
         Ok(gone)
     }
 
-    /// Deletes every dictation that has ended, every word and every meeting, with their audio and all older copies.
-    pub fn erase(&self) -> Result<()> {
-        let audio: Vec<String> = {
-            let conn = self.db();
-            let mut stmt = conn.prepare(
-                "SELECT audio_path FROM dictations WHERE audio_path IS NOT NULL AND outcome IS NOT NULL \
-                 UNION SELECT audio_path FROM recordings",
-            )?;
-            stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
-        };
-        for stored in audio {
-            self.remove_audio(&stored)?;
-        }
-        self.db().execute_batch(
-            "BEGIN; DELETE FROM dictations WHERE outcome IS NOT NULL; DELETE FROM rules; DELETE FROM dictionary; \
-             DELETE FROM recordings; COMMIT;",
-        )?;
-        if let Some(root) = &self.root {
-            for file in self.copies() {
-                remove_inside(root, &file)?;
+    /// Deletes the database at `path` with every copy and stand-in of it beside it, and goes on with a new, empty one.
+    /// The rows are gone with the file, so nothing of them stays in its free pages. When a file can't be deleted the rest
+    /// goes all the same, and the error names it.
+    pub fn start_over(&self, path: &Path) -> Result<()> {
+        let dir = self.root.as_deref().context("nothing can be written to the data folder")?;
+        let mut conn = self.db();
+        // Closes the file: Windows deletes none that is open.
+        *conn = Connection::open_in_memory()?;
+        let with = |p: &Path| ["-wal", "-shm", ""].map(|end| PathBuf::from(format!("{}{end}", p.display())));
+        let mut old: Vec<PathBuf> = [path, &dir.join(SIDE), &dir.join(NEW)].into_iter().flat_map(with).collect();
+        old.extend(copies(dir));
+        let mut left = Vec::new();
+        for file in old {
+            let gone = remove_inside(dir, &file);
+            if gone.is_err() || file.symlink_metadata().is_ok() {
+                let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                left.push(gone.err().map_or(format!("{name} is a link"), |e| format!("{name}: {e}")));
             }
         }
+        let (mut fresh, _) = Store::connect(path)?;
+        schema::migrate(&mut fresh, Some(path))?;
+        *conn = fresh;
+        ensure!(left.is_empty(), "{}", left.join(", "));
         Ok(())
     }
 }

@@ -67,6 +67,15 @@ fn pick(list: &[(DeviceInfo, Link)], chosen: Option<&DeviceKey>) -> Target {
     }
 }
 
+/// An error for the log. Devices often carry their owner's name.
+fn nameless(e: &anyhow::Error, target: &Target) -> String {
+    let why = format!("{e:#}");
+    match &target.device {
+        Some(d) if !d.name.is_empty() => why.replace(&d.name, "the microphone"),
+        _ => why,
+    }
+}
+
 struct Open {
     mic: MicSource,
     asked: Instant,
@@ -313,7 +322,7 @@ impl Mics {
             let failed = st.failed.as_ref().is_some_and(|(t, _)| now.saturating_duration_since(*t) < RETRY_AFTER);
             match &st.slot {
                 Slot::Open(o) if may_close && (idle || o.is_dead(now)) => {
-                    log::info!("mic closed: {}", o.mic.info().name);
+                    log::info!("mic closed");
                     discard(std::mem::replace(&mut st.slot, Slot::Closed));
                 }
                 Slot::Open(o) if o.is_dead(now) => self.inner.ensure_open(&mut st, now),
@@ -347,6 +356,11 @@ impl Mics {
         st.target.as_ref().and_then(|t| t.skipped.clone()).filter(|_| !st.proofs.headset_told)
     }
 
+    /// Forgets what was learned about every microphone. The user is erasing it, so this is not saved.
+    pub fn forget(&self) {
+        self.inner.lock().proofs = Proofs::default();
+    }
+
     /// The user has seen the notice. It is never shown again.
     pub fn told(&self) {
         let mut st = self.inner.lock();
@@ -378,7 +392,7 @@ impl State {
         let Some(sound) = o.mic.first_sound().filter(|_| !o.timed) else { return false };
         o.timed = true;
         let (key, ms) = (o.mic.info().key.clone(), ms_between(o.asked, sound));
-        log::info!("mic {} sent its first sound after {ms} ms", o.mic.info().name);
+        log::info!("mic sent its first sound after {ms} ms");
         self.proofs.entry(&key).opened(ms);
         true
     }
@@ -464,7 +478,7 @@ impl Inner {
         if let Some(t) = known.filter(|t| t.device.is_some()) {
             match self.devices.open(t.device.as_ref()) {
                 Ok(mic) => return (t, Ok(mic)),
-                Err(e) => log::warn!("opening the microphone: {e:#}; looking for another"),
+                Err(e) => log::warn!("opening the microphone: {}; looking for another", nameless(&e, &t)),
             }
         }
         let target = pick(&self.devices.list().unwrap_or_default(), chosen);
@@ -479,7 +493,7 @@ impl Inner {
             drop(st);
             return drop(opened);
         }
-        st.target = Some(target);
+        let named = st.target.insert(target).clone();
         match opened {
             Ok(mut mic) => {
                 if let Some(user) = &mut st.user
@@ -494,7 +508,7 @@ impl Inner {
                 let why = format!("{e:#}");
                 // A computer without a microphone is asked again and again.
                 if st.failed.take().is_none_or(|(_, before)| before != why) {
-                    log::error!("no microphone: {why}");
+                    log::error!("no microphone: {}", nameless(&e, &named));
                 }
                 st.failed = Some((now, why));
                 st.slot = Slot::Closed;
@@ -529,8 +543,8 @@ impl Inner {
         if st.target.as_ref() == Some(&target) && self.usable(&st) {
             return;
         }
-        if let Some(s) = &target.skipped {
-            log::info!("the system's microphone is the headset {}; using {}", s.headset, s.using);
+        if target.skipped.is_some() {
+            log::info!("the system's microphone is a headset's; using another one");
         }
         let same_device = st.target.as_ref().is_some_and(|t| t.device == target.device);
         st.target = Some(target);

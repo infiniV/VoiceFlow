@@ -81,6 +81,7 @@ fn name(path: &str) -> String {
         ("ui", "overlay") => "the pill",
         ("history", "retention") => "how long dictations are kept",
         ("history", "keep_audio") => "keeping recordings",
+        ("general", "offline") => "staying offline",
         ("general", "launch_at_login") => "starting when you log in",
         ("meetings", _) => "meetings",
         (section, "") => section,

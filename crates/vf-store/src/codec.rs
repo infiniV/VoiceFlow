@@ -24,7 +24,10 @@ pub fn known<T>(rows: impl Iterator<Item = rusqlite::Result<T>>) -> rusqlite::Re
     let mut out = Vec::new();
     for row in rows {
         match row {
-            Err(e @ rusqlite::Error::FromSqlConversionFailure(..)) => log::warn!("a row is left out: {e}"),
+            // Without the reason, which quotes the value.
+            Err(rusqlite::Error::FromSqlConversionFailure(column, ..)) => {
+                log::warn!("a row is left out: its column {column} can't be read")
+            }
             row => out.push(row?),
         }
     }

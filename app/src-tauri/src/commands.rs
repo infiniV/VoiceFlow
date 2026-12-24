@@ -27,11 +27,24 @@ impl AppError {
 
 impl From<anyhow::Error> for AppError {
     fn from(e: anyhow::Error) -> AppError {
-        AppError::new("internal", format!("{e:#}"))
+        let offline = matches!(e.downcast_ref(), Some(vf_net::Error::Offline))
+            || matches!(e.downcast_ref(), Some(vf_llm::LlmError::Offline));
+        AppError::new(if offline { OFFLINE } else { "internal" }, format!("{e:#}"))
     }
 }
 
 type Res<T> = Result<T, AppError>;
+
+/// Held while many of the user's files are copied in or erased.
+pub static FILES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Says no at once, where a job in the background could only fail later.
+fn online() -> Res<()> {
+    vf_net::allowed().map_err(|e| AppError::new(OFFLINE, e.to_string()))
+}
+
+/// The code of every error that comes from the offline switch.
+const OFFLINE: &str = "offline";
 
 fn not_found(what: &str) -> AppError {
     AppError::new("not_found", format!("{what} not found"))
@@ -54,6 +67,25 @@ pub async fn set_settings(app: AppHandle, settings: Settings) -> Res<Settings> {
         return Err(AppError::new("dev_build", "Only an installed VoiceFlow can start when you log in"));
     }
     core.put_settings(new.clone())?;
+    settings_changed(&core, &old, &new).await;
+    if old.stt.model != new.stt.model || old.stt.compute != new.stt.compute {
+        load_chosen(core);
+    }
+    Ok(new)
+}
+
+/// Loads the chosen speech model in the background, if it is on disk.
+pub fn load_chosen(core: Arc<Core>) {
+    tauri::async_runtime::spawn(async move {
+        let s = core.settings();
+        if let Err(e) = core.load_model(&core.stt, &s.stt.model, s.stt.compute).await {
+            log::error!("loading {}: {e:#}", s.stt.model.0);
+        }
+    });
+}
+
+/// Brings everything but the speech model in line with new settings.
+pub async fn settings_changed(core: &Arc<Core>, old: &Settings, new: &Settings) {
     if old.hotkeys != new.hotkeys
         && let Some(h) = core.hotkeys.lock().await.as_ref()
         && let Err(e) = h.update(&new.hotkeys).await
@@ -61,30 +93,20 @@ pub async fn set_settings(app: AppHandle, settings: Settings) -> Res<Settings> {
         log::warn!("rebinding hotkeys: {e:#}");
     }
     if old.ui.overlay != new.ui.overlay {
-        crate::windows::sync_overlay(&core);
+        crate::windows::sync_overlay(core);
     }
     if old.audio.input != new.audio.input {
         let c = core.clone();
         tauri::async_runtime::spawn_blocking(move || core::reopen_mic(&c));
     }
-    if old.stt.model != new.stt.model || old.stt.compute != new.stt.compute {
-        let c = core.clone();
-        tauri::async_runtime::spawn(async move {
-            let s = c.settings();
-            if let Err(e) = c.load_model(&c.stt, &s.stt.model, s.stt.compute).await {
-                log::error!("loading {}: {e:#}", s.stt.model.0);
-            }
-        });
-    }
     if old.general.launch_at_login != new.general.launch_at_login
-        && let Some(al) = app.try_state::<tauri_plugin_autostart::AutoLaunchManager>()
+        && let Some(al) = core.app.try_state::<tauri_plugin_autostart::AutoLaunchManager>()
     {
         let r = if new.general.launch_at_login { al.enable() } else { al.disable() };
         if let Err(e) = r {
             log::warn!("autostart: {e}");
         }
     }
-    Ok(new)
 }
 
 #[tauri::command]
@@ -107,7 +129,7 @@ pub async fn get_paths(app: AppHandle) -> Res<Paths> {
 /// What the app has to tell the user about their files since it started, one sentence each.
 #[tauri::command]
 pub async fn notices(app: AppHandle) -> Res<Vec<String>> {
-    Ok(core::get(&app).notices.clone())
+    Ok(lock(&core::get(&app).notices).clone())
 }
 
 /// Is there a history of VoiceFlow 1 on this computer that has not been copied yet?
@@ -125,8 +147,7 @@ pub struct V1Import {
 /// Copies the history of VoiceFlow 1, only when the user asks. Nothing in its folder changes.
 #[tauri::command]
 pub async fn import_v1(app: AppHandle) -> Res<V1Import> {
-    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _one = ONE.try_lock().map_err(|_| AppError::new("busy", "VoiceFlow is already copying them"))?;
+    let _one = FILES.try_lock().map_err(|_| AppError::new("busy", "VoiceFlow is already copying them"))?;
     let core = core::get(&app);
     let v1 = core::v1_waiting(&core).ok_or_else(|| not_found("an older VoiceFlow's history"))?;
     let c = core.clone();
@@ -141,20 +162,31 @@ pub async fn import_v1(app: AppHandle) -> Res<V1Import> {
     Ok(V1Import { dictations: report.dictations, meetings: report.recordings })
 }
 
+/// Erases everything VoiceFlow keeps, the speech models only with `models`. `busy` while something is recorded.
 #[tauri::command]
-pub async fn reset_all(app: AppHandle, confirm: String) -> Res<()> {
+pub async fn reset_all(app: AppHandle, confirm: String, models: bool) -> Res<crate::reset::Erased> {
     if confirm != "RESET" {
         return Err(AppError::new("invalid", "type RESET to confirm"));
     }
-    let core = core::get(&app);
-    if core.stand_in {
-        return Err(AppError::new("history_closed", "VoiceFlow can't open your history now, so it can't erase it"));
-    }
-    // A meeting that is still being recorded would write its file again.
-    crate::meetings::discard(&core, None).await;
-    core.store.erase()?;
-    core.put_settings(Settings::default())?;
-    Ok(())
+    crate::reset::all(&core::get(&app), models).await
+}
+
+/// The whole problem report, for the user to read. Nothing the user said is in it.
+#[tauri::command]
+pub async fn report_text(app: AppHandle) -> Res<String> {
+    Ok(crate::report::text(&core::get(&app)))
+}
+
+/// Writes the report the user was shown last to a file of their choice.
+#[tauri::command]
+pub async fn report_save(path: PathBuf) -> Res<()> {
+    crate::report::save(&path)
+}
+
+/// Did VoiceFlow crash the last time it ran?
+#[tauri::command]
+pub async fn crashed_before() -> Res<bool> {
+    Ok(crate::crash::before())
 }
 
 #[tauri::command]
@@ -273,6 +305,7 @@ async fn download(core: Arc<Core>, spec: vf_core::ModelSpec) -> anyhow::Result<(
 pub async fn download_model(app: AppHandle, id: ModelId) -> Res<()> {
     let core = core::get(&app);
     let spec = core.model(&id).ok_or_else(|| not_found("model"))?;
+    online()?;
     tauri::async_runtime::spawn(async move {
         if let Err(e) = download(core.clone(), spec.clone()).await {
             log::error!("download {}: {e:#}", id.0);
@@ -507,6 +540,7 @@ pub async fn provider_delete(app: AppHandle, id: ProviderId) -> Res<()> {
 /// Round-trip latency in ms.
 #[tauri::command]
 pub async fn provider_test(app: AppHandle, id: ProviderId) -> Res<u64> {
+    online()?;
     let core = core::get(&app);
     let p = core.provider(&id).ok_or_else(|| not_found("provider"))?;
     let s = core.settings();
@@ -518,6 +552,7 @@ pub async fn provider_test(app: AppHandle, id: ProviderId) -> Res<u64> {
 
 #[tauri::command]
 pub async fn provider_models(app: AppHandle, id: ProviderId) -> Res<Vec<String>> {
+    online()?;
     let core = core::get(&app);
     let p = core.provider(&id).ok_or_else(|| not_found("provider"))?;
     Ok(vf_llm::list_models(&p).await?)
@@ -711,6 +746,7 @@ fn summary_model(s: &Settings, p: &Provider) -> String {
 }
 
 pub fn summarize_impl(core: &Arc<Core>, id: RecordingId) -> Res<()> {
+    online()?;
     let mut rec = core.store.recording(id)?.ok_or_else(|| not_found("recording"))?;
     let segs = core.store.segments(id)?;
     if segs.is_empty() {

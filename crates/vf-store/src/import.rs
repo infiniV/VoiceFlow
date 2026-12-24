@@ -130,7 +130,7 @@ impl Copies {
     fn undo(&self, to: &Path) {
         for path in self.0.values() {
             if let Err(e) = remove_inside(to, path) {
-                log::warn!("a half-made copy stays at {}: {e}", path.display());
+                log::warn!("a half-made copy of an audio file stays: {e}");
             }
         }
     }

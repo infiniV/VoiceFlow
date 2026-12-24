@@ -333,45 +333,72 @@ fn meetings_move_with_their_folder() {
 }
 
 #[test]
-fn erasing_everything_erases_the_copies_and_nothing_outside() {
+fn starting_over_leaves_an_empty_database_no_copy_and_nothing_else_touched() {
     let (dir, path) = seed();
     let out = tempfile::tempdir().unwrap();
     let theirs = out.path().join("v1.wav");
-    let up = Path::new("..").join(out.path().file_name().unwrap()).join("v1.wav");
-    for f in [
-        "recordings/a.wav",
+    std::fs::write(&theirs, "x").unwrap();
+    let copies = [
         "backups/voiceflow-schema1.db",
         "voiceflow-damaged-1.db",
+        "voiceflow-damaged-1.db-wal",
         "settings-unreadable-1.json",
-        "mine.txt",
-    ] {
-        std::fs::create_dir_all(dir.path().join(f).parent().unwrap()).unwrap();
+        "voiceflow-side.db",
+        "voiceflow-new.db",
+    ];
+    std::fs::create_dir_all(dir.path().join("backups")).unwrap();
+    for f in copies.iter().chain(&["mine.txt"]) {
         std::fs::write(dir.path().join(f), "x").unwrap();
     }
-    std::fs::write(&theirs, "x").unwrap();
     let s = Store::open(&path).unwrap();
-    let mut paths = vec![theirs.clone(), dir.path().join(&up), up];
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(&theirs, dir.path().join("link.wav")).unwrap();
-        paths.push(dir.path().join("link.wav"));
-    }
-    for p in &paths {
-        s.insert_dictation(&take("x"), Some(p)).unwrap();
-        s.insert_recording(&meeting("x", p)).unwrap();
-        let id = s.insert_recording(&meeting("x", p)).unwrap();
-        s.delete_recording(id).unwrap();
-    }
-    s.erase().unwrap();
+    s.insert_dictation(&take("orrery"), Some(&theirs)).unwrap();
+    s.insert_recording(&meeting("orrery", &theirs)).unwrap();
+    s.set_meta("mic_first_words", "{}").unwrap();
+    s.start_over(&path).unwrap();
     assert_eq!((texts(&s).len(), terms(&s).len(), s.recordings().unwrap().len()), (0, 0, 0));
-    assert!(theirs.exists());
-    let left: Vec<String> =
-        names(dir.path(), "").iter().map(|p| p.file_name().unwrap().to_string_lossy().into()).collect();
-    for gone in ["voiceflow-damaged-1.db", "settings-unreadable-1.json"] {
-        assert!(!left.iter().any(|l| l == gone), "{left:?}");
+    assert_eq!((s.providers().unwrap().len(), s.meta("mic_first_words").unwrap()), (0, None));
+    for gone in copies {
+        assert!(!dir.path().join(gone).exists(), "{gone}");
     }
-    assert!(left.iter().any(|l| l == "mine.txt"));
-    assert_eq!((names(&dir.path().join("backups"), "").len(), names(&dir.path().join("recordings"), "").len()), (0, 0));
+    assert!(theirs.exists() && dir.path().join("mine.txt").exists());
+    // Deleted rows stay readable in a database's free pages; a new file has none.
+    for file in names(dir.path(), "voiceflow") {
+        let bytes = std::fs::read(&file).unwrap();
+        assert!(!bytes.windows(6).any(|w| w == b"orrery"), "{}", file.display());
+    }
+    // The same store goes on working, on the new file.
+    s.insert_dictation(&take("after"), None).unwrap();
+    drop(s);
+    assert_eq!(texts(&Store::open(&path).unwrap()), ["after"]);
+}
+
+#[test]
+fn starting_over_works_from_a_stand_in_and_the_next_start_is_a_first_one() {
+    let (_dir, path) = seed();
+    sql(&path, "PRAGMA user_version = 99");
+    let (s, trouble) = open_for_app(&path).unwrap();
+    assert_eq!(trouble, Some(Trouble::Newer));
+    s.insert_dictation(&take("three"), None).unwrap();
+    s.start_over(&path).unwrap();
+    drop(s);
+    let (s, trouble) = open_for_app(&path).unwrap();
+    assert_eq!((texts(&s).len(), terms(&s).len(), trouble), (0, 0, None));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_database_behind_a_link_is_named_and_stays() {
+    let (dir, path) = seed();
+    let out = tempfile::tempdir().unwrap();
+    let theirs = out.path().join("far.db");
+    std::fs::write(&theirs, "x").unwrap();
+    std::fs::create_dir_all(dir.path().join("backups")).unwrap();
+    std::os::unix::fs::symlink(&theirs, dir.path().join("backups/far.db")).unwrap();
+    let s = Store::open(&path).unwrap();
+    let e = s.start_over(&path).unwrap_err().to_string();
+    assert!(e.contains("far.db"), "{e}");
+    assert!(theirs.exists());
+    assert_eq!(texts(&s).len(), 0, "the rest went");
 }
 
 #[test]

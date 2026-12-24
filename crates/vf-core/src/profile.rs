@@ -201,6 +201,48 @@ pub fn remove_inside(root: &Path, path: &Path) -> io::Result<bool> {
     }
 }
 
+/// Deletes `name`, a file or folder right in `root`, with everything in it. A link is taken away and what it leads to
+/// stays: the links that led out of `root` are returned. What can't be deleted does not keep the rest from going, and
+/// the first such error is the result.
+pub fn clear_inside(root: &Path, name: &str) -> io::Result<Vec<PathBuf>> {
+    let mut parts = Path::new(name).components();
+    if !matches!((parts.next(), parts.next()), (Some(Component::Normal(_)), None)) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a name in the folder"));
+    }
+    let root = root.canonicalize()?;
+    let (mut links, mut error) = (Vec::new(), None);
+    clear(&root, &root.join(name), &mut links, &mut error);
+    error.map_or(Ok(links), Err)
+}
+
+fn clear(root: &Path, path: &Path, links: &mut Vec<PathBuf>, error: &mut Option<io::Error>) {
+    let gone = |e: &io::Error| e.kind() == io::ErrorKind::NotFound;
+    let done = match std::fs::symlink_metadata(path) {
+        Ok(m) if m.is_symlink() => {
+            if path.canonicalize().is_ok_and(|to| !to.starts_with(root)) {
+                links.push(path.to_path_buf());
+            }
+            // Windows takes a link to a folder away like a folder. That never deletes what is in it.
+            std::fs::remove_file(path).or_else(|e| if cfg!(windows) { std::fs::remove_dir(path) } else { Err(e) })
+        }
+        Ok(m) if m.is_dir() => std::fs::read_dir(path).and_then(|entries| {
+            for entry in entries {
+                clear(root, &entry?.path(), links, error);
+            }
+            std::fs::remove_dir(path)
+        }),
+        Ok(_) => std::fs::remove_file(path),
+        Err(e) => Err(e),
+    };
+    if let Err(e) = done
+        && !gone(&e)
+        // The first one says why; that the folder is not empty then is no news.
+        && error.is_none()
+    {
+        *error = Some(e);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,5 +348,63 @@ mod tests {
         assert!(remove_inside(&root, Path::new("takes/a.wav")).unwrap());
         assert!(remove_inside(&root, &root.join("takes/b.wav")).unwrap());
         assert!(!root.join("takes/a.wav").exists() && !root.join("takes/b.wav").exists());
+    }
+
+    #[test]
+    fn clearing_takes_all_of_a_folder_and_nothing_a_link_leads_to() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (root, out) = (tmp.path().join("data"), tmp.path().join("theirs"));
+        std::fs::create_dir_all(root.join("takes/deep/er")).unwrap();
+        std::fs::create_dir_all(out.join("sub")).unwrap();
+        for f in [root.join("takes/a.wav"), root.join("takes/deep/er/b"), root.join("mine.txt"), out.join("sub/v1.wav")]
+        {
+            std::fs::write(f, "x").unwrap();
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(&out, root.join("takes/folder")).unwrap();
+            symlink(out.join("sub/v1.wav"), root.join("takes/deep/file.wav")).unwrap();
+            symlink(root.join("mine.txt"), root.join("takes/ours")).unwrap();
+            symlink(tmp.path().join("nowhere"), root.join("takes/broken")).unwrap();
+            symlink(&out, root.join("models")).unwrap();
+        }
+        let links = clear_inside(&root, "takes").unwrap();
+        assert_eq!(links.len(), if cfg!(unix) { 2 } else { 0 }, "{links:?}");
+        assert!(!root.join("takes").exists());
+        assert!(root.join("mine.txt").exists() && out.join("sub/v1.wav").exists());
+        #[cfg(unix)]
+        {
+            assert_eq!(clear_inside(&root, "models").unwrap().len(), 1);
+            assert!(!root.join("models").is_symlink() && out.join("sub/v1.wav").exists());
+        }
+        assert!(clear_inside(&root, "mine.txt").unwrap().is_empty() && !root.join("mine.txt").exists());
+        assert!(clear_inside(&root, "never-there").unwrap().is_empty());
+        for name in ["", ".", "..", "../theirs", "a/b", "/"] {
+            assert!(clear_inside(&root, name).is_err(), "{name:?}");
+        }
+        assert!(out.join("sub/v1.wav").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_cannot_be_cleared_is_said_and_the_rest_goes() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join("takes/locked")).unwrap();
+        for f in ["takes/a", "takes/locked/b", "takes/z"] {
+            std::fs::write(root.join(f), "x").unwrap();
+        }
+        let mode = |m| std::fs::set_permissions(root.join("takes/locked"), std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o500);
+        if std::fs::write(root.join("takes/locked/probe"), "").is_ok() {
+            return; // root may write anywhere
+        }
+        assert_eq!(clear_inside(root, "takes").unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert!(!root.join("takes/a").exists() && !root.join("takes/z").exists());
+        assert!(root.join("takes/locked/b").exists());
+        mode(0o700);
+        assert!(clear_inside(root, "takes").unwrap().is_empty());
     }
 }

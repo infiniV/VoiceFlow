@@ -145,7 +145,7 @@ impl Store {
     pub(crate) fn remove_audio(&self, stored: &str) -> Result<Option<PathBuf>> {
         let Some(root) = self.root.as_ref().filter(|_| !stored.is_empty()) else { return Ok(None) };
         let path = root.join(stored);
-        let gone = remove_inside(root, &path).with_context(|| format!("deleting {}", path.display()))?;
+        let gone = remove_inside(root, &path).context("deleting its audio file")?;
         Ok(gone.then_some(path))
     }
 
