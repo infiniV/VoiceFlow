@@ -5,10 +5,10 @@
 
 Starts its own headless instance with scripts/vf-agent (build it first), so nothing shows or sounds. A take is the first
 3.3 s of the JFK clip. Its time is t_tail_ms + t_rules_ms + t_paste_ms of its row: from the release to the text. Memory is
-the PSS of the app and its workers, read in the middle of each take. Idle and busy takes come in rounds of five in turn, so
-other work on the computer hits both, and the load average is part of the result. VF_AGENT_JFK and vf-agent's variables apply. Runs on
-builds with one speech worker and on older ones with two. Prints one JSON object; exits 1 if a transcript ended during
-its round.
+the PSS of the app and its workers, read in the middle of each take. Idle and busy takes come in rounds of five in turn,
+so other work on the computer hits both, and the load average is part of the result. VF_AGENT_JFK and vf-agent's
+variables apply. Runs on builds with one speech worker and on older ones with two. Prints one JSON object; exits 1 if a
+transcript ended during its round.
 """
 import json
 import os
@@ -52,11 +52,12 @@ def cut(source, dest, seconds=None, times=1):
             w.writeframes(pcm)
 
 
-def pss_mb(app):
-    """PSS of the app and of each of its speech workers, in MB."""
+def pss_mb(app, field="Pss:"):
+    """PSS of the app and of each of its speech workers, in MB. `Pss_Anon:` leaves out the model file, whose pages are
+    shared with every other process that has it open, another test on this computer too."""
     def one(pid):
         text = Path(f"/proc/{pid}/smaps_rollup").read_text()
-        return next(int(line.split()[1]) for line in text.splitlines() if line.startswith("Pss:")) // 1024
+        return next(int(line.split()[1]) for line in text.splitlines() if line.startswith(field)) // 1024
 
     kids = subprocess.run(["pgrep", "-P", str(app), "-f", "stt-worker"], capture_output=True, text=True).stdout.split()
     return [one(app), *map(one, kids)]
@@ -66,7 +67,7 @@ def take(clip, app):
     mark = agent("mark").strip()
     agent("ptt", "start", "--audio-file", str(clip))
     time.sleep(1.5)
-    memory = pss_mb(app)
+    memory = pss_mb(app), pss_mb(app, "Pss_Anon:")
     agent("wait", "AudioFileEnd", "--contains", "Dictation", "--since", mark, "--timeout", "30")
     mark = agent("mark").strip()
     agent("ptt", "stop")
@@ -123,7 +124,7 @@ def main():
             ms = sorted(t for t, _ in runs)
             return {"p50": round(statistics.median(ms)), "worst": ms[-1], "all": ms}
 
-        most = max((m for _, m in busy), key=sum)
+        most, own = (max((m[i] for _, m in busy), key=sum) for i in (0, 1))
         report = {
             "label": label,
             "takes": len(busy),
@@ -131,6 +132,7 @@ def main():
             "idle_ms": times(idle),
             "busy_ms": times(busy),
             "busy_pss_mb": {"app": most[0], "workers": most[1:], "sum": sum(most)},
+            "busy_own_mb": {"app": own[0], "workers": own[1:], "sum": sum(own)},
             "transcript_still_running": still,
         }
         print(json.dumps(report))
