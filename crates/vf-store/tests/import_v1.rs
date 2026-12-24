@@ -36,6 +36,9 @@ INSERT INTO settings VALUES
 INSERT INTO history (id, text, char_count, word_count, created_at, audio_relpath, audio_duration_ms) VALUES
   (52, 'Hi', 2, 1, '2026-06-11T17:25:39.186465', NULL, NULL),
   (53, 'Testing one two', 15, 3, '2026-06-11T17:38:46.794950', 'audio/history_53.wav', 2100),
+  (54, '.', 1, 1, '2026-06-11T17:40:00', NULL, NULL),
+  (55, '  ?! ', 5, 1, '2026-06-11T17:41:00', NULL, NULL),
+  (57, '', 0, 0, '2026-06-11T17:42:00', NULL, NULL),
   (56, 'The quick brown fox jumps over.', 31, 6, '2026-06-12T02:38:04.830430', NULL, NULL);
 
 INSERT INTO recordings (id, title, audio_relpath, audio_duration_ms, audio_sample_rate, audio_channels, sources,
@@ -99,7 +102,11 @@ fn import_maps_every_table_and_never_writes_the_source() {
     assert_eq!(after.mtime, before.mtime, "v1 mtime changed");
     assert_eq!(after.listing, before.listing, "no -wal/-shm/-journal or other file appeared next to v1");
 
-    assert_eq!((report.dictations, report.recordings, report.segments), (3, 3, 4));
+    assert_eq!(
+        (report.dictations, report.recordings, report.segments),
+        (3, 3, 4),
+        "punctuation-only and empty rows are skipped"
+    );
     assert!(report.settings);
     let keyring: Vec<(&str, &str)> = report.keyring.iter().map(|(p, id)| (p.as_str(), id.0.as_str())).collect();
     assert_eq!(
