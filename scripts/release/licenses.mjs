@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Writes the licence texts of everything inside the Linux packages: Rust crates, the speech runtime, npm packages, fonts.
+// Writes the licence texts of everything inside the Linux packages: Rust crates, the speech runtime, npm packages, fonts,
+// the word list.
 //   scripts/release/licenses.mjs OUT
 // Fails on a licence nobody has agreed to. Needs the crates (`cargo fetch`) and app/node_modules.
 import { execFileSync } from "node:child_process";
@@ -91,6 +92,8 @@ if (refused.length) {
 }
 
 const texts = new Map(); // text -> packages it belongs to
+// Compiled into vf-text, and no package manager knows it.
+texts.set(readFileSync(join(root, "crates/vf-text/words/LICENSE.txt"), "utf8").trim(), new Set(["SCOWL word lists 2020.12.07"]));
 const without = [];
 for (const p of parts) {
   const label = `${p.name} ${p.version}`;

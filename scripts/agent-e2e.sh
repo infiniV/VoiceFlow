@@ -32,7 +32,7 @@ pred() { # pred <PASS|FAIL> <name> [detail]
   return 0
 }
 norm() { python3 -I -c 'import re,sys; print(" ".join(re.sub(r"[^a-z0-9 ]+"," ",sys.stdin.read().lower()).split()))'; }
-jq_py() { python3 -I -c "import json,sys; d=json.load(sys.stdin); $1"; }
+jq_py() { python3 -I -c "import json,sys; d=json.load(sys.stdin); $1" "${@:2}"; }
 CALLN=0
 call() { # call <command> [json]: prints the reply and keeps a copy in $RES
   CALLN=$((CALLN + 1))
@@ -139,26 +139,35 @@ ok=len(it)==1 and isinstance(x.get("t_tail_ms"),int) and isinstance(x.get("t_pas
 print("OK" if ok else "BAD", len(it), " ".join(f"{k}={x.get(k)}" for k in keys), "release_to_paste_ms=%s" % ((x.get("t_tail_ms") or 0)+(x.get("t_rules_ms") or 0)+(x.get("t_paste_ms") or 0)), "delivery=%s" % json.dumps(x.get("delivery")))')
 [ "${row%% *}" = OK ] && pred PASS step2.dictation_row "${row#* }" || pred FAIL step2.dictation_row "${row#* }"
 
-edit=$(echo "$hist" | jq_py '
-x=[x for x in d["ok"]["items"] if x["stt_model"]=="'$MODEL_ID'"][0]; print(json.dumps({"id": x["id"], "fin": x["pasted"].replace("Americans","Amerikans")}))' 2>/dev/null)
-[ -n "$edit" ] || edit='{}'
+edit_row() { # edit_row <said> <fixed>
+  local e
+  e=$(echo "$hist" | jq_py '
+x=[x for x in d["ok"]["items"] if x["stt_model"]=="'$MODEL_ID'"][0]; print(json.dumps({"id": x["id"], "fin": x["pasted"].replace(sys.argv[1],sys.argv[2])}))' "$1" "$2" 2>/dev/null)
+  call history_edit "${e:-{\}}"
+}
+# One everyday word is never the start of a rule, whatever it was changed to.
+everyday=$(edit_row "Americans" "Amerikans")
+[ "$(echo "$everyday" | jq_py 'print(d.get("ok"))')" = "[]" ] && pred PASS step3.everyday_word_not_suggested ||
+  pred FAIL step3.everyday_word_not_suggested "$everyday"
 # A correction only suggests: no rule may be active until the suggestion gets a yes.
-asked=$(call history_edit "$edit")
+asked=$(edit_row "fellow Americans" "phellow Amerikans")
 active=$(call learning_metrics | jq_py 'print(d["ok"]["active_rules"], d["ok"]["candidates"])')
-sid=$(echo "$asked" | jq_py 'print(*[s["id"] for s in d.get("ok",[]) if (s["heard"], s["term"]) == ("Americans", "Amerikans")])')
+sid=$(echo "$asked" | jq_py 'print(*[s["id"] for s in d.get("ok",[]) if (s["heard"], s["term"]) == ("fellow Americans", "phellow Amerikans")])')
 [ -n "$sid" ] && [ "$active" = "0 1" ] && pred PASS step3.edit_only_suggests "active and waiting rules: $active" ||
   pred FAIL step3.edit_only_suggests "active and waiting rules: $active; $asked"
 learned=$(call suggestion_answer "{\"id\":${sid:-0},\"yes\":true}")
-echo "$learned" | jq_py 'e=d["ok"]; sys.exit((e["heard_as"], e["term"], e["status"]) != (["Americans"], "Amerikans", "Active"))' &&
-  pred PASS step3.suggestion_accepted "Americans -> Amerikans" || pred FAIL step3.suggestion_accepted "$learned"
+echo "$learned" | jq_py 'e=d["ok"]; sys.exit((e["heard_as"], e["term"], e["status"]) != (["fellow Americans"], "phellow Amerikans", "Active"))' &&
+  pred PASS step3.suggestion_accepted "fellow Americans -> phellow Amerikans" || pred FAIL step3.suggestion_accepted "$learned"
 text2=$(dictate second)
 printf '%s' "$text2" >"$RES/delivered2.txt"
-printf '%s' "$text2" | grep -q "Amerikans" && pred PASS step3.second_delivery_learned "\"$text2\"" || pred FAIL step3.second_delivery_learned "got \"$text2\""
+printf '%s' "$text2" | grep -q "phellow Amerikans" && pred PASS step3.second_delivery_learned "\"$text2\"" || pred FAIL step3.second_delivery_learned "got \"$text2\""
+# Gone again, so every later take must bring back the words as they were said.
+call dictionary_delete "{\"id\":$(echo "$learned" | jq_py 'print(d["ok"]["id"])')}" >/dev/null
 
 # A snippet from an older version is said by its name.
 snip=$(call dictionary_upsert '{"entry":{"id":0,"term":"fellow","heard_as":[],"kind":"Snippet","expansion":"dear old","apps":[],"source":"Manual","status":"Active","stt_bias":false,"case_sensitive":false,"hits":0,"misses":0,"created_at":"2026-12-01T00:00:00Z","last_used_at":null}}')
 text3=$(dictate snippet)
-printf '%s' "$text3" | grep -q "dear old Amerikans" && pred PASS step3.old_snippet_expands "\"$text3\"" || pred FAIL step3.old_snippet_expands "got \"$text3\" $snip"
+printf '%s' "$text3" | grep -q "dear old Americans" && pred PASS step3.old_snippet_expands "\"$text3\"" || pred FAIL step3.old_snippet_expands "got \"$text3\" $snip"
 call dictionary_delete "{\"id\":$(echo "$snip" | jq_py 'print(d.get("ok",{}).get("id",0))')}" >/dev/null
 
 # The hotkey path: `hotkey` moves a fake key through the real watchdog, tracker, reducer and paste wait. The sink writes
@@ -270,6 +279,24 @@ import wave,sys; w=wave.open(sys.argv[1],'wb'); w.setnchannels(1); w.setsampwidt
 w.writeframes(b'\0\0'*16000); w.close()" "$SILENCE"
 pm=$("$A" mark); row_is takes.dead_microphone "$(take "$SILENCE" stop)" DeadMic 1000 "$n"
 pill_says pill.silent_microphone "$pm" "Recording Writing Silent"
+# On half a second of nothing the model alone writes "Okay." or "Yeah.".
+TAP=$VF_AGENT_DATA/tap.wav
+python3 -I -c "
+import wave,sys; w=wave.open(sys.argv[1],'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+w.writeframes(b'\0\0'*8000); w.close()" "$TAP"
+row_is takes.empty_tap_pastes_nothing "$(take "$TAP" stop)" DeadMic 500 "$n"
+
+# So quiet that the voice gate hears nobody: the words must arrive all the same.
+QUIET=$VF_AGENT_DATA/quiet.wav
+python3 -I -c "
+import array,sys,wave
+r=wave.open(sys.argv[1]); p=array.array('h', r.readframes(r.getnframes())); w=wave.open(sys.argv[2],'wb'); w.setparams(r.getparams())
+w.writeframes(array.array('h', (round(x/600) for x in p)).tobytes()); w.close()" "$CLIP" "$QUIET"
+quiet=$(take "$QUIET" stop)
+row_is takes.quiet_take_is_delivered "$quiet" Delivered 3300
+[[ $(field "$quiet" pasted) == *"fellow Ameri"[ck]ans* ]] && pred PASS takes.quiet_take_has_its_words "$(field "$quiet" pasted)" ||
+  pred FAIL takes.quiet_take_has_its_words "$(field "$quiet" pasted)"
+
 pm=$("$A" mark); "$A" ptt start >/dev/null
 pill_says pill.no_microphone "$pm" "NoMic"
 

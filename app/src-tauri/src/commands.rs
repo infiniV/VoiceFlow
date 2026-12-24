@@ -859,7 +859,7 @@ mod tests {
     #[test]
     fn fix_last_suggests_with_fix_last_source() {
         let store = vf_store::Store::open_in_memory().unwrap();
-        let pasted = "I love Americans.";
+        let pasted = "I love my fellow Americans.";
         let id = store
             .insert_dictation(
                 &DictationRecord {
@@ -890,11 +890,11 @@ mod tests {
                 None,
             )
             .unwrap();
-        let fin = "I love Amerikans.";
+        let fin = "I love my phellow Amerikans.";
         let suggested = learn_edit(&store, id, fin, EntrySource::FixLast).unwrap();
         assert_eq!(
             suggested.iter().map(|s| (s.heard.as_str(), s.term.as_str())).collect::<Vec<_>>(),
-            [("Americans", "Amerikans")]
+            [("fellow Americans", "phellow Amerikans")]
         );
         assert_eq!(store.dictionary().unwrap()[0].source, EntrySource::FixLast);
 
@@ -906,9 +906,9 @@ mod tests {
 
         let rules = store.rules().unwrap();
         assert!(
-            rules
-                .iter()
-                .any(|r| r.pattern == "Americans" && r.replace == "Amerikans" && r.status == EntryStatus::Candidate),
+            rules.iter().any(|r| r.pattern == "fellow Americans"
+                && r.replace == "phellow Amerikans"
+                && r.status == EntryStatus::Candidate),
             "{rules:?}"
         );
         assert_eq!(store.dictation(id).unwrap().unwrap().fin.as_deref(), Some(fin));

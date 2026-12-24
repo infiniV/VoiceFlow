@@ -1,4 +1,4 @@
-use crate::words;
+use crate::{everyday, words};
 use std::collections::HashSet;
 use vf_core::{
     DictionaryEntry, EditOp, EntryId, EntryKind, EntrySource, EntryStatus, MatchMode, ReplacementRule, RulePhase,
@@ -121,7 +121,7 @@ pub struct Learned {
 /// yes does (`Store::answer_suggestion`), however often the same fix is made.
 ///
 /// Each learnable `Sub` (at most 4 words each side, at least 3 letters, sounds alike, not a sentence-case or
-/// punctuation-only change) adds a `Candidate` rule heard → fixed with phase `Both`, so once accepted it runs after
+/// punctuation-only change, no everyday words) adds a `Candidate` rule heard → fixed with phase `Both`, so once accepted it runs after
 /// STT and again after the LLM. A term that is not in the dictionary yet gets a `Candidate` entry. On an `Active`
 /// entry the heard form stays out of `heard_as` until the user accepts it. A refused pair is never asked about
 /// again. Editing a learned spelling back (fixed → heard) rejects that rule.
@@ -141,7 +141,7 @@ pub fn observe(
         if !learnable(from, to) || !seen.insert((from.to_lowercase(), to.to_string())) {
             continue;
         }
-        if st.revert(from, to) {
+        if st.revert(from, to) || !everyday::worth_learning(from, to) {
             continue;
         }
 
