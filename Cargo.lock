@@ -5809,6 +5809,7 @@ name = "vf-meetings"
 version = "2.0.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "log",
  "serde",
  "serde_json",
