@@ -51,6 +51,9 @@ const landed = (s: FirstTake, text: string) => same(text) !== "" && same(s.paste
 /** Failed only because the speech model is still on its way. `take/decode.rs` has the words. */
 export const waitsForModel = (o: Outcome | null) => typeof o === "object" && o !== null && !!o.Failed?.error.endsWith("is not downloaded");
 
+/** Whether the app believes it pasted. The box knows better. An outcome that is missing here does not compile. */
+const PASTED: Record<keyof Delivery, boolean> = { Pasted: true, Sent: true, Copied: false, NotPasted: false };
+
 /** Once a paste has landed, pasting is known to work, however a later one ends. */
 const write = (s: FirstTake, text: string, how: Written["how"], why?: string): FirstTake => ({
   ...s,
@@ -93,9 +96,7 @@ export function step(s: FirstTake, e: Happened): FirstTake {
     }
     case "delivered":
       if (s.running === 0 || !same(e.text)) return s;
-      if (e.delivery.Copied) return write(s, e.text, "copied");
-      if (e.delivery.NotPasted) return write(s, e.text, e.delivery.NotPasted.rest ? "part" : "copied", e.delivery.NotPasted.reason);
-      // `Pasted` and `Sent` are what the app believes. The box knows.
+      if (!PASTED[Object.keys(e.delivery)[0] as keyof Delivery]) return write(s, e.text, e.delivery.NotPasted?.rest ? "part" : "copied", e.delivery.NotPasted?.reason);
       return landed(s, e.text) ? write(s, e.text, "pasted") : { ...s, now: { is: "landing", text: e.text } };
     case "ended":
       return ended(s, e.id, e.outcome);
