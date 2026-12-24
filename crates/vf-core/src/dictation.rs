@@ -23,6 +23,8 @@ const DECODE_DUE: Ms = 30_000;
 const POLISH_DUE: Ms = 15_000;
 /// Covers the 2 s wait for the hand to leave the keys.
 const DELIVER_DUE: Ms = 6_000;
+/// A long text goes into a terminal in parts of 700, and each may take its 1.5 s to be read.
+const DELIVER_DUE_PER_CHAR: Ms = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub enum Mode {
@@ -512,7 +514,8 @@ impl Machine {
             *stage = Stage::Ready { text };
         } else {
             fx.push(Effect::Deliver { s: job.s, text: text.clone() });
-            (*stage, *due) = (Stage::Delivering { text }, now + DELIVER_DUE);
+            let due_in = DELIVER_DUE + DELIVER_DUE_PER_CHAR * text.chars().count() as Ms;
+            (*stage, *due) = (Stage::Delivering { text }, now + due_in);
         }
     }
 

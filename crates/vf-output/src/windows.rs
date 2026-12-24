@@ -15,7 +15,8 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
-use crate::pipeline::Injector;
+use crate::Window;
+use crate::pipeline::{Desktop, Injector};
 
 const VK_V: VIRTUAL_KEY = 0x56;
 
@@ -98,8 +99,22 @@ fn foreground_pid() -> Option<u32> {
     }
 }
 
+pub(crate) struct Win;
+
+impl Desktop for Win {
+    fn focused(&self) -> Option<Window> {
+        // SAFETY: GetForegroundWindow has no preconditions.
+        let hwnd = unsafe { GetForegroundWindow() } as usize;
+        (hwnd != 0).then(|| Window { id: hwnd.to_string(), app: focused_app() })
+    }
+
+    fn blocked(&self) -> Option<String> {
+        foreground_blocked()
+    }
+}
+
 /// Some(reason) when the foreground window runs elevated and we don't: UIPI drops `SendInput` silently.
-pub(crate) fn foreground_blocked() -> Option<String> {
+fn foreground_blocked() -> Option<String> {
     // SAFETY: GetCurrentProcess returns a pseudo-handle that needs no closing.
     if token_elevated(unsafe { GetCurrentProcess() }) == Some(true) {
         return None;
@@ -112,12 +127,12 @@ pub(crate) fn foreground_blocked() -> Option<String> {
     }
     let process = Handle(process);
     match token_elevated(process.0) {
-        Some(true) | None => Some("the focused window runs as administrator; text copied instead".into()),
+        Some(true) | None => Some("That window runs as administrator.".into()),
         Some(false) => None,
     }
 }
 
-pub(crate) fn focused_app() -> Option<AppId> {
+fn focused_app() -> Option<AppId> {
     let pid = foreground_pid()?;
     // SAFETY: OpenProcess with a pid; a null result is handled; the buffer outlives the call.
     unsafe {

@@ -1,48 +1,12 @@
-//! Live check: `deliver -- [--inject vk,uinput,xtest,wtype] [--chord shift-insert|ctrl-v|ctrl-shift-v]
-//! [--bench N] [--hold MS] TEXT`. Prints the delivery, both selections before and 2 s after,
-//! and timings.
+//! Live check: `deliver [--inject vk,uinput,xtest,wtype] [--chord shift-insert|ctrl-v|ctrl-shift-v] [--bench N]
+//! [--after MS] TEXT`. Waits, then delivers TEXT to the window that has the focus and prints how it went and how long it
+//! took. `--bench` does it N times and fails unless every one was sent.
 #![allow(clippy::print_stdout, clippy::print_stderr, reason = "command-line example: output is the point")]
 
-use std::process::Command;
 use std::time::{Duration, Instant};
 
-use vf_core::{Capabilities, ClipboardMethod, Compositor, InjectMethod, OverlayMethod, PasteChord, Session};
-use vf_output::{Output, focused_app};
-
-fn selection(primary: bool) -> String {
-    let mut cmd = Command::new("wl-paste");
-    cmd.arg("-n");
-    if primary {
-        cmd.arg("-p");
-    }
-    match cmd.output() {
-        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).into_owned(),
-        Ok(o) => format!("<empty: {}>", String::from_utf8_lossy(&o.stderr).trim()),
-        Err(e) => format!("<wl-paste failed: {e}>"),
-    }
-}
-
-fn active_address() -> String {
-    let out = Command::new("hyprctl").args(["activewindow", "-j"]).output().map(|o| o.stdout).unwrap_or_default();
-    let out = String::from_utf8_lossy(&out);
-    out.split("\"address\": \"").nth(1).and_then(|r| r.split('"').next()).unwrap_or_default().to_owned()
-}
-
-fn ensure_focus(addr: &str) -> bool {
-    for _ in 0..20 {
-        if active_address() == addr {
-            return true;
-        }
-        let dispatch = format!("hl.dsp.focus({{ window = \"address:{addr}\" }})");
-        let _ = Command::new("hyprctl").args(["dispatch", &dispatch]).output();
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    false
-}
-
-fn hex(s: &str) -> String {
-    s.bytes().map(|b| format!("{b:02x}")).collect()
-}
+use vf_core::{Capabilities, ClipboardMethod, Compositor, Delivery, InjectMethod, OverlayMethod, PasteChord, Session};
+use vf_output::Output;
 
 struct StderrLog;
 
@@ -62,17 +26,12 @@ fn main() -> anyhow::Result<()> {
     log::set_logger(&StderrLog).map(|()| log::set_max_level(log::LevelFilter::Debug)).ok();
     let mut args = std::env::args().skip(1);
     let mut inject = vec![InjectMethod::VirtualKeyboard, InjectMethod::Uinput, InjectMethod::WtypeBin];
-    let mut chord = PasteChord::Auto;
-    let mut bench = 0usize;
-    let mut hold = 2000u64;
-    let mut text = None;
-    let mut expect: Option<String> = None;
+    let (mut chord, mut bench, mut after, mut text) = (PasteChord::Auto, 1usize, 3000u64, None);
     while let Some(a) = args.next() {
+        let mut value = || args.next().unwrap_or_default();
         match a.as_str() {
             "--inject" => {
-                inject = args
-                    .next()
-                    .unwrap_or_default()
+                inject = value()
                     .split(',')
                     .map(|m| match m {
                         "vk" => InjectMethod::VirtualKeyboard,
@@ -84,85 +43,51 @@ fn main() -> anyhow::Result<()> {
                     .collect()
             }
             "--chord" => {
-                chord = match args.next().as_deref() {
-                    Some("ctrl-v") => PasteChord::CtrlV,
-                    Some("ctrl-shift-v") => PasteChord::CtrlShiftV,
-                    _ => PasteChord::ShiftInsert,
+                chord = match value().as_str() {
+                    "ctrl-v" => PasteChord::CtrlV,
+                    "ctrl-shift-v" => PasteChord::CtrlShiftV,
+                    "shift-insert" => PasteChord::ShiftInsert,
+                    other => panic!("unknown chord {other}"),
                 }
             }
-            "--bench" => bench = args.next().and_then(|n| n.parse().ok()).unwrap_or(20),
-            "--expect-addr" => expect = args.next(),
-            "--hold" => hold = args.next().and_then(|n| n.parse().ok()).unwrap_or(2000),
+            "--bench" => bench = value().parse()?,
+            "--after" => after = value().parse()?,
             _ => text = Some(a),
         }
     }
     let text = text.expect("usage: deliver [options] TEXT");
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
     let caps = Capabilities {
         os: vf_core::Os::Linux,
-        session: Session::Wayland { compositor: Compositor::Hyprland },
+        session: if wayland { Session::Wayland { compositor: Compositor::Hyprland } } else { Session::X11 { wm: None } },
         flatpak: false,
         hotkey: vec![],
         inject,
-        clipboard: vec![ClipboardMethod::DataControl],
+        clipboard: vec![if wayland { ClipboardMethod::DataControl } else { ClipboardMethod::X11 }],
         overlay: OverlayMethod::LayerShell,
         tray: true,
         loopback: true,
     };
     let settings = vf_core::Output { chord, ..Default::default() };
+    let output = Output::new(&caps);
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     rt.block_on(async {
-        let t = Instant::now();
-        let app = focused_app();
-        println!("focused_app: {app:?} ({:.1} ms)", t.elapsed().as_secs_f64() * 1e3);
-        if bench > 0 {
-            let output = Output::new(&caps);
-            println!("ladder: {:?}", output.ladder());
-            let mut ms = Vec::new();
-            for i in 0..bench {
-                Command::new("wl-copy").arg(format!("prev-{i}")).status()?;
-                tokio::time::sleep(Duration::from_millis(100)).await;
-                if let Some(addr) = &expect
-                    && !ensure_focus(addr)
-                {
-                    anyhow::bail!("lost focus to {}", active_address());
-                }
-                let t = Instant::now();
-                let d = output.deliver(&text, app.as_ref(), &settings).await?;
-                ms.push(t.elapsed().as_secs_f64() * 1e3);
-                println!("run {i}: {d:?} {:.2} ms", ms[i]);
-                tokio::time::sleep(Duration::from_millis(400)).await;
-                let after = selection(false);
-                if after != format!("prev-{i}") {
-                    println!("run {i}: clipboard after restore = {after:?}");
-                }
-            }
-            let mut sorted = ms.clone();
-            sorted.sort_by(f64::total_cmp);
-            let pct = |p: f64| sorted[((sorted.len() - 1) as f64 * p).round() as usize];
-            println!(
-                "deliver_ms n={} min={:.2} p50={:.2} p90={:.2} max={:.2}",
-                sorted.len(),
-                sorted[0],
-                pct(0.5),
-                pct(0.9),
-                sorted[sorted.len() - 1]
-            );
-            return Ok(());
+        tokio::time::sleep(Duration::from_millis(after)).await;
+        let target = output.focused();
+        println!("target {:?}, ladder {:?}", target.as_ref().map(|w| (&w.id, &w.app)), output.ladder());
+        let mut ms = Vec::new();
+        for i in 0..bench {
+            let t = Instant::now();
+            let d = output.deliver(&text, target.as_ref(), &settings).await?;
+            ms.push(t.elapsed().as_secs_f64() * 1e3);
+            println!("{i}: {d:?} {:.1} ms", ms[i]);
+            anyhow::ensure!(matches!(d, Delivery::Pasted { .. } | Delivery::Sent { .. }), "stopped at {i}");
+            tokio::time::sleep(Duration::from_millis(250)).await;
         }
-        let output = Output::new(&caps);
-        println!("ladder: {:?}", output.ladder());
-        let before = (selection(false), selection(true));
-        println!("before clipboard={:?} hex={}", before.0, hex(&before.0));
-        println!("before primary={:?}", before.1);
-        let t = Instant::now();
-        let d = output.deliver(&text, app.as_ref(), &settings).await?;
-        println!("delivery: {d:?} in {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
-        tokio::time::sleep(Duration::from_millis(hold)).await;
-        let after = (selection(false), selection(true));
-        println!("after clipboard={:?} hex={}", after.0, hex(&after.0));
-        println!("after primary={:?}", after.1);
-        println!("clipboard restored: {}", before.0 == after.0);
-        println!("primary restored: {}", before.1 == after.1);
+        ms.sort_by(f64::total_cmp);
+        println!("{bench} sent, p50 {:.1} ms, max {:.1} ms", ms[bench / 2], ms[bench - 1]);
+        // The process holds the clipboard: give it back before leaving.
+        tokio::time::sleep(Duration::from_millis(1600)).await;
         anyhow::Ok(())
     })
 }
