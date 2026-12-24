@@ -16,8 +16,13 @@ pub enum PttAction {
 pub enum Cli {
     Gui,
     /// `audio_file` is only accepted with the `e2e` feature.
-    Ptt { action: PttAction, audio_file: Option<PathBuf> },
-    Doctor { json: bool },
+    Ptt {
+        action: PttAction,
+        audio_file: Option<PathBuf>,
+    },
+    Doctor {
+        json: bool,
+    },
     SttWorker,
 }
 
@@ -84,10 +89,7 @@ mod tests {
     fn audio_file_needs_the_e2e_feature() {
         let r = p("ptt start --audio-file /tmp/a.wav");
         if cfg!(feature = "e2e") {
-            assert_eq!(
-                r,
-                Ok(Cli::Ptt { action: PttAction::Start, audio_file: Some(PathBuf::from("/tmp/a.wav")) })
-            );
+            assert_eq!(r, Ok(Cli::Ptt { action: PttAction::Start, audio_file: Some(PathBuf::from("/tmp/a.wav")) }));
         } else {
             assert!(r.is_err());
         }
