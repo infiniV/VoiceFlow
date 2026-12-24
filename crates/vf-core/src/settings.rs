@@ -523,6 +523,28 @@ mod tests {
         assert_ne!(s.meetings, d.meetings);
     }
 
+    /// Every leaf of `every_field_changed()` differs from the default, so a new field left at its default value
+    /// there (which the struct literal alone would accept) fails here and its round trip is really tested.
+    #[test]
+    fn every_field_changed_changes_every_leaf() {
+        fn same_leaves(a: &serde_json::Value, b: &serde_json::Value, path: String, out: &mut Vec<String>) {
+            match (a, b) {
+                (serde_json::Value::Object(a), serde_json::Value::Object(b)) => {
+                    for (k, v) in a {
+                        same_leaves(v, b.get(k).unwrap_or(&serde_json::Value::Null), format!("{path}.{k}"), out);
+                    }
+                }
+                _ if a == b => out.push(path),
+                _ => {}
+            }
+        }
+        let mut same = Vec::new();
+        let d = serde_json::to_value(Settings::default()).unwrap();
+        let s = serde_json::to_value(every_field_changed()).unwrap();
+        same_leaves(&d, &s, String::new(), &mut same);
+        assert!(same.is_empty(), "every_field_changed() leaves these at their default: {same:?}");
+    }
+
     #[test]
     fn old_documents_load_and_unknown_fields_are_ignored() {
         let s: Settings = serde_json::from_str(r#"{"ui":{"theme":"Dark"},"future":1}"#).unwrap();
