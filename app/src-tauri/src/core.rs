@@ -157,7 +157,8 @@ impl Core {
             }
             _ => None,
         };
-        let mut report = vf_platform::report_with_binds(&self.caps, &settings, hold);
+        let mut report = vf_platform::report_with_binds(&crate::windows::shown_caps(self), &settings, hold);
+        vf_platform::set_paste_row(&mut report, &vf_platform::PasteNow::new(self.output.may_paste()));
         if let Some(why) = lock(&self.hotkey_error).clone() {
             let fix = match &self.caps.session {
                 vf_core::Session::Wayland { compositor } => std::env::current_exe().ok().and_then(|exe| {
@@ -215,6 +216,9 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
     #[cfg(feature = "e2e")]
     vf_llm::secrets::install(Arc::new(vf_llm::secrets::FileStore::new(paths.data_dir.join("secrets.json"))));
 
+    #[cfg(feature = "e2e")]
+    let caps = crate::e2e::pretended().unwrap_or_else(vf_platform::probe);
+    #[cfg(not(feature = "e2e"))]
     let caps = vf_platform::probe();
     log::info!("probe: {caps:?}");
     let (settings, lost) = store.load_settings().unwrap_or_else(|e| {
@@ -234,7 +238,8 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
     let downloader = Arc::new(Downloader::new(paths.models.clone()));
     let hands = Arc::new(vf_input::Hands::default());
     let on_keys = hands.clone();
-    let output = output_for(&caps).with_modifier_probe(Arc::new(move || on_keys.on_keys(Instant::now())));
+    let permission = Arc::new(PastePermission { store: store.clone(), app: app.clone() });
+    let output = output_for(&caps, permission).with_modifier_probe(Arc::new(move || on_keys.on_keys(Instant::now())));
 
     let (job_tx, job_rx) = mpsc::channel::<JobUpdate>(64);
     let jobs = JobQueue::new(meet_stt.clone() as Arc<dyn SpeechEngine>, None, job_tx);
@@ -306,19 +311,43 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
     Ok(core)
 }
 
+/// The desktop's permission to paste, kept beside the history. Every page hears when it comes or goes.
+struct PastePermission {
+    store: Arc<Store>,
+    app: AppHandle,
+}
+
+const PASTE_TOKEN: &str = "paste_token";
+
+impl vf_output::PasteMemory for PastePermission {
+    fn token(&self) -> Option<String> {
+        self.store.meta(PASTE_TOKEN).ok().flatten().filter(|t| !t.is_empty())
+    }
+
+    fn keep(&self, token: Option<&str>) {
+        if let Err(e) = self.store.set_meta(PASTE_TOKEN, token.unwrap_or_default()) {
+            log::error!("keeping the permission to paste: {e:#}");
+        }
+        if let Some(core) = self.app.try_state::<Arc<Core>>() {
+            CapabilitiesEvent(core.report()).emit(&self.app).ok();
+        }
+    }
+}
+
 #[cfg(feature = "e2e")]
-fn output_for(caps: &Capabilities) -> vf_output::Output {
+fn output_for(caps: &Capabilities, permission: Arc<PastePermission>) -> vf_output::Output {
     if headless() {
         let sink = crate::e2e::E2eDir::current().sink();
         log::info!("headless: delivering to {}", sink.display());
-        return vf_output::Output::file_sink(&sink, Some(Arc::new(crate::e2e::keys::any_down)));
+        let output = vf_output::Output::file_sink(&sink, Some(Arc::new(crate::e2e::keys::any_down)));
+        return if crate::e2e::pretended().is_some() { output.with_ladder(&caps.inject) } else { output };
     }
-    vf_output::Output::new(caps)
+    vf_output::Output::new(caps, permission)
 }
 
 #[cfg(not(feature = "e2e"))]
-fn output_for(caps: &Capabilities) -> vf_output::Output {
-    vf_output::Output::new(caps)
+fn output_for(caps: &Capabilities, permission: Arc<PastePermission>) -> vf_output::Output {
+    vf_output::Output::new(caps, permission)
 }
 
 /// The history of VoiceFlow 1 that can still be copied.

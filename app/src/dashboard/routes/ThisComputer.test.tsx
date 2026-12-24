@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import type { CapabilityReport_Serialize } from "@/lib/bindings";
-import { renderRoute } from "@/test/render";
+import { callsOf, renderRoute } from "@/test/render";
+import { desktopFixture } from "@/mock/fixtures";
 
-/** What the app really says on five desktops: the golden files of `report` in vf-platform. */
+/** What the app really says on six desktops: the golden files of `report` in vf-platform. */
 const golden = import.meta.glob<CapabilityReport_Serialize>("../../../../crates/vf-platform/tests/golden/*.json", { eager: true, import: "default" });
 const reports = Object.entries(golden).map(([path, report]) => ({ desktop: path.replace(/^.*\/|\.json$/g, ""), report }));
 
@@ -17,7 +18,7 @@ function clipboard() {
 }
 
 describe("This computer", () => {
-  it("has a report from every desktop", () => expect(reports.map((r) => r.desktop)).toEqual(["gnome", "hyprland", "kde", "sway", "x11"]));
+  it("has a report from every desktop", () => expect(reports.map((r) => r.desktop)).toEqual(["gnome", "gnome-asks", "hyprland", "kde", "sway", "x11"]));
 
   it.each(reports)("speaks plainly on $desktop", async ({ report }) => {
     const { container } = renderRoute("/settings/computer", { override: { getCapabilities: () => report } });
@@ -25,6 +26,17 @@ describe("This computer", () => {
     for (const pre of container.querySelectorAll("pre")) pre.remove();
     expect(container.querySelector("main")!.textContent).not.toMatch(JARGON);
     for (const r of report.rows) expect(container.querySelector(`[data-check="${r.capability}"]`), r.capability).not.toBeNull();
+  });
+
+  it("asks the desktop for permission to paste, and says what came of it", async () => {
+    const answers = [false, true];
+    const { calls } = renderRoute("/settings/computer", { override: { getCapabilities: () => desktopFixture("asks"), allowPaste: () => answers.shift()! } });
+    const ask = await screen.findByRole("button", { name: "Allow pasting" });
+    fireEvent.click(ask);
+    expect(await screen.findByText(/didn't allow it/)).toBeInTheDocument();
+    fireEvent.click(ask);
+    expect(await screen.findByText(/VoiceFlow can paste now/)).toBeInTheDocument();
+    expect(callsOf(calls, "allowPaste")).toHaveLength(2);
   });
 
   it("names the microphone and what the speech model runs on", async () => {

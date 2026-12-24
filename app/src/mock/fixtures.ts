@@ -408,8 +408,8 @@ export function capabilitiesFixture(): CapabilityReport_Serialize {
   };
 }
 
-/** Desktops for setup: `ready` needs nothing, `copy` cannot paste, `lines` wants a change for the key. */
-export function desktopFixture(name: "ready" | "copy" | "lines"): CapabilityReport_Serialize {
+/** Desktops for setup: `ready` needs nothing, `copy` cannot paste, `asks` wants to be asked before it lets us paste, `lines` wants a change for the key. */
+export function desktopFixture(name: "ready" | "copy" | "asks" | "lines"): CapabilityReport_Serialize {
   const report = capabilitiesFixture();
   if (name === "lines") return report;
   const cannotPaste = {
@@ -417,9 +417,16 @@ export function desktopFixture(name: "ready" | "copy" | "lines"): CapabilityRepo
     method: null,
     state: "Missing" as const,
     why: "VoiceFlow can't press the paste keys here, so it copies the text and you paste it.",
-    fix: { Command: { label: "Let VoiceFlow press keys for you", cmd: "sudo udevadm control --reload", needs_root: true } },
+    fix: { Command: { label: "Install VoiceFlow's deb or rpm, or run this and start VoiceFlow again. Every app you run can then press keys", cmd: "sudo udevadm control --reload", needs_root: true } },
   };
-  const rows = report.rows.map((r) => (name === "copy" && r.capability === "paste" ? cannotPaste : { ...r, state: "Ok" as const, why: "Works.", fix: null }));
+  const asks = {
+    capability: "paste",
+    method: "RemoteDesktop",
+    state: "Missing" as const,
+    why: "GNOME has to agree once before VoiceFlow can paste. Until then it copies the text and you paste it.",
+    fix: { Allow: { label: "Allow pasting" } },
+  };
+  const rows = report.rows.map((r) => (name !== "ready" && r.capability === "paste" ? (name === "asks" ? asks : cannotPaste) : { ...r, state: "Ok" as const, why: "Works.", fix: null }));
   return { ...report, rows };
 }
 

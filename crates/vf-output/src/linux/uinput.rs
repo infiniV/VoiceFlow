@@ -160,6 +160,10 @@ impl Injector for Uinput {
         InjectMethod::Uinput
     }
 
+    fn knows_the_keys(&self) -> bool {
+        !matches!((self.look)(), Ok(Found::Depends))
+    }
+
     fn get_ready(&self) -> Result<()> {
         let left = {
             let mut slot = self.board()?;
@@ -395,6 +399,7 @@ mod tests {
         let u = fake.uinput(|f| Box::new(f), || Ok(Found::Depends));
         let e = u.paste(PasteChord::CtrlV).unwrap_err();
         assert_eq!(e.downcast_ref::<Said>().map(|s| s.0), Some(NO_LAYOUT));
+        assert!(!u.knows_the_keys());
         assert!(fake.keys().is_empty() && fake.opened.lock().unwrap().is_empty());
     }
 

@@ -150,11 +150,12 @@ impl Remote {
         let spent = spent.load(Ordering::Acquire);
         match opened {
             Ok(Some((live, token))) => {
+                {
+                    let mut state = self.state();
+                    state.live = Some(Arc::new(live));
+                    state.last_used = Some(Instant::now());
+                }
                 self.memory.keep(token.as_deref());
-                let mut state = self.state();
-                state.live = Some(Arc::new(live));
-                state.last_used = Some(Instant::now());
-                drop(state);
                 self.close_when_idle();
                 Ok(true)
             }

@@ -148,7 +148,7 @@ pub enum Os { Linux, MacOs, Windows }
 pub enum Session { X11 { wm: Option<String> }, Wayland { compositor: Compositor }, MacOs, Windows }
 pub enum Compositor { Gnome, Kde, Hyprland, Sway, Niri, Cosmic, Other(String) }
 pub enum HotkeyMethod { XxHotkey, Portal, Evdev, X11, MacEventTap, WinHook, CompositorBind }
-pub enum InjectMethod { RemoteDesktop, VirtualKeyboard, Uinput, XTest, WtypeBin, MacCgEvent, WinSendInput, FileSink /* e2e builds only */ }
+pub enum InjectMethod { VirtualKeyboard, Uinput, RemoteDesktop, XTest, WtypeBin, HyprlandShortcut, MacCgEvent, WinSendInput, FileSink /* e2e builds only */ }
 pub enum ClipboardMethod { DataControl, Portal, X11, MacPasteboard, WinClipboard, WlCopyBin }
 pub enum OverlayMethod { LayerShell, X11OverrideRedirect, MacPanel, WinTopmost, None }
 pub struct Capabilities {
@@ -165,9 +165,28 @@ pub enum Fix {
     Command { label: String, cmd: String, needs_root: bool },
     Link { label: String, url: String },
     OpenSettings { label: String, pane: String },          // macOS privacy panes
+    Allow { label: String },                               // a button: `allow_paste`
 }
 pub struct CapabilityReport { pub caps: Capabilities, pub rows: Vec<CheckRow> }
 ```
+
+How the paste keys are pressed on Linux, best first (`paste_methods` in `vf-platform/src/facts.rs`; `app/src-tauri/tests/paste_methods.rs`
+checks that each one exists):
+
+| Session | Order |
+|---|---|
+| X11 | `XTest` |
+| Wayland with `zwp_virtual_keyboard_v1` (Hyprland, Sway, niri) | `VirtualKeyboard`, `Uinput` if writable, `WtypeBin` if installed |
+| Other Wayland (GNOME, KDE) | `Uinput` if writable (the deb and rpm install the rule), `RemoteDesktop` if the portal has a keyboard |
+
+- `Uinput` and `RemoteDesktop` press key positions, looked up in the keymap the desktop gives every program: V is where the
+  layout has `v`, Ctrl is the key that acts as Ctrl. If the user's layouts disagree, KDE says which one is on. GNOME does
+  not: `Uinput` then presses nothing, and `RemoteDesktop` sends the letter and lets GNOME find the key.
+- `RemoteDesktop` needs the user's permission once. Only `allow_paste` asks for it. The token is in `meta.paste_token`, works
+  once, and each use gives the next one. A paste without permission leaves the text on the clipboard.
+- The window in front: KDE runs a small script of ours that reports it. On GNOME, GTK programs say themselves whether they
+  are active; browsers, Electron, kitty and Alacritty do not. With no name there is no check that the window changed, Ctrl V is
+  sent, the result is `Sent` and never `Pasted`, and the text also stays on the clipboard.
 
 ### 3.4 Models
 
@@ -342,7 +361,7 @@ The shapes named here but not in §3 (`Paths`, `ModelRow`, `HistoryQuery`, `Page
 | Group | Commands |
 |---|---|
 | settings | `get_settings`, `set_settings(Settings) -> Settings` (validated, normalized) |
-| system | `get_capabilities -> CapabilityReport`, `get_paths -> Paths`, `reset_all(confirm: String)` |
+| system | `get_capabilities -> CapabilityReport`, `allow_paste -> bool` (the desktop asks the user, only after a click), `get_paths -> Paths`, `reset_all(confirm: String)` |
 | dictation | `dictation_start`, `dictation_stop`, `dictation_cancel`, `pill_state -> PillEvent`, `paste_last` |
 | audio | `list_devices -> Vec<DeviceInfo>`, `mic_test(on: bool)` |
 | models | `list_models -> Vec<ModelRow>`, `download_model(id)`, `cancel_download(id)`, `delete_model(id)`, `select_model(id)`, `import_model_file(path)` |

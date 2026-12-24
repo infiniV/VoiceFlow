@@ -7,9 +7,17 @@ mod probe_linux;
 mod report;
 
 pub use facts::{Facts, PortalFacts, WAYLAND_GLOBALS, capabilities};
-pub use report::{report, report_with_binds};
+pub use report::{PasteNow, paste_row, report, report_with_binds};
 
 use vf_core::{Capabilities, CapabilityReport, Settings};
+
+/// Puts what is known of pasting right now into `report`.
+pub fn set_paste_row(report: &mut CapabilityReport, now: &PasteNow) {
+    let row = paste_row(&report.caps, now);
+    if let Some(old) = report.rows.iter_mut().find(|r| r.capability == row.capability) {
+        *old = row;
+    }
+}
 
 /// The seven probe steps of research 04 §2.1. Under 50 ms, never prompts.
 pub fn probe() -> Capabilities {
@@ -53,6 +61,10 @@ pub fn doctor_json() -> String {
         facts: Option<Facts>,
     }
     let (facts, caps) = probe_facts();
-    let doctor = Doctor { report: report(&caps, &Settings::default()), facts };
+    let mut report = report(&caps, &Settings::default());
+    // Whether the desktop agreed is only known to the running app.
+    let paste = PasteNow::new(PasteNow::of(&caps).works);
+    set_paste_row(&mut report, &paste);
+    let doctor = Doctor { report, facts };
     serde_json::to_string_pretty(&doctor).expect("doctor output serializes")
 }

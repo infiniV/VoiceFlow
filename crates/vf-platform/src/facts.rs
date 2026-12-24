@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use vf_core::{Capabilities, ClipboardMethod, Compositor, HotkeyMethod, InjectMethod, Os, OverlayMethod, Session};
 
@@ -13,7 +13,8 @@ pub const WAYLAND_GLOBALS: [&str; 6] = [
 ];
 
 /// What the Linux probe observed, before any method is chosen.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Facts {
     pub session_type: Option<String>,
     pub wayland_display: bool,
@@ -37,12 +38,15 @@ pub struct Facts {
 }
 
 /// Portal interface versions; `None` means the frontend does not expose the interface.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PortalFacts {
     pub running: bool,
     pub global_shortcuts: Option<u32>,
     pub background: Option<u32>,
     pub host_registry: Option<u32>,
+    /// What the RemoteDesktop portal can stand in for: 1 a keyboard, 2 a mouse, 4 a touchscreen. `None`: no such portal.
+    pub remote_desktop: Option<u32>,
 }
 
 impl Facts {
@@ -85,6 +89,27 @@ fn compositor(desktop: &str) -> Compositor {
     }
 }
 
+/// The ways to press the paste keys, best first. Every one it can name has an injector in vf-output
+/// (`app/src-tauri/tests/paste_methods.rs`).
+fn paste_methods(f: &Facts, wayland: bool) -> Vec<InjectMethod> {
+    if !wayland {
+        return vec![InjectMethod::XTest];
+    }
+    let own_keyboard = f.has("zwp_virtual_keyboard_manager_v1");
+    // Bit 1 is a keyboard; Sway's portal has only a mouse.
+    let desktop_presses = f.portal.remote_desktop.is_some_and(|devices| devices & 1 != 0);
+    [
+        (InjectMethod::VirtualKeyboard, own_keyboard),
+        (InjectMethod::Uinput, f.uinput_writable),
+        (InjectMethod::WtypeBin, own_keyboard && f.wtype_bin),
+        // Last: the user has to agree, and the desktop shows a sign while it is used.
+        (InjectMethod::RemoteDesktop, desktop_presses && !own_keyboard),
+    ]
+    .into_iter()
+    .filter_map(|(method, usable)| usable.then_some(method))
+    .collect()
+}
+
 /// Picks the usable methods, best first (research 04 §2.2). `layer_shell_built` is whether this binary can style a
 /// layer surface.
 pub fn capabilities(f: &Facts, layer_shell_built: bool) -> Capabilities {
@@ -92,7 +117,7 @@ pub fn capabilities(f: &Facts, layer_shell_built: bool) -> Capabilities {
     let wayland = matches!(session, Session::Wayland { .. });
 
     let mut hotkey = Vec::new();
-    let mut inject = Vec::new();
+    let inject = paste_methods(f, wayland);
     let mut clipboard = Vec::new();
     if wayland {
         if f.portal.global_shortcuts.is_some() {
@@ -102,16 +127,6 @@ pub fn capabilities(f: &Facts, layer_shell_built: bool) -> Capabilities {
             hotkey.push(HotkeyMethod::Evdev);
         }
         hotkey.push(HotkeyMethod::CompositorBind);
-
-        if f.has("zwp_virtual_keyboard_manager_v1") {
-            inject.push(InjectMethod::VirtualKeyboard);
-        }
-        if f.uinput_writable {
-            inject.push(InjectMethod::Uinput);
-        }
-        if f.wtype_bin && f.has("zwp_virtual_keyboard_manager_v1") {
-            inject.push(InjectMethod::WtypeBin);
-        }
 
         if f.has("ext_data_control_manager_v1") || f.has("zwlr_data_control_manager_v1") {
             clipboard.push(ClipboardMethod::DataControl);
@@ -128,18 +143,13 @@ pub fn capabilities(f: &Facts, layer_shell_built: bool) -> Capabilities {
         }
         hotkey.push(HotkeyMethod::X11);
         hotkey.push(HotkeyMethod::CompositorBind);
-        inject.push(InjectMethod::XTest);
-        if f.uinput_writable {
-            inject.push(InjectMethod::Uinput);
-        }
         clipboard.push(ClipboardMethod::X11);
     }
 
     let overlay = if wayland && layer_shell_built && f.has("zwlr_layer_shell_v1") {
         OverlayMethod::LayerShell
-    } else if !wayland {
-        OverlayMethod::X11OverrideRedirect
     } else {
+        // X11 too: nothing here builds a pill for it.
         OverlayMethod::None
     };
 
@@ -231,6 +241,22 @@ mod tests {
         assert_eq!(caps.clipboard, [ClipboardMethod::DataControl, ClipboardMethod::X11]);
         assert_eq!(caps.overlay, OverlayMethod::LayerShell);
         assert!(caps.tray && caps.loopback);
+    }
+
+    #[test]
+    fn gnome_and_kde_paste_by_uinput_and_else_ask_the_desktop() {
+        use InjectMethod::{RemoteDesktop, Uinput};
+        for desktop in ["ubuntu:GNOME", "KDE"] {
+            let mut f = Facts { desktop: Some(desktop.into()), ..this_machine() };
+            f.wayland_globals.clear();
+            f.portal.remote_desktop = Some(7);
+            assert_eq!(capabilities(&f, true).inject, [Uinput, RemoteDesktop], "{desktop}");
+            f.uinput_writable = false;
+            f.wtype_bin = true;
+            assert_eq!(capabilities(&f, true).inject, [RemoteDesktop], "{desktop}: wtype can do nothing here");
+            f.portal.remote_desktop = Some(2);
+            assert_eq!(capabilities(&f, true).inject, [], "{desktop}: a mouse can't paste");
+        }
     }
 
     #[test]

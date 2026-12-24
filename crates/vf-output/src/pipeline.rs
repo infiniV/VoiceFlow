@@ -96,6 +96,10 @@ pub(crate) trait Injector: Send + Sync {
     fn allowed(&self) -> bool {
         true
     }
+    /// Whether it can tell where the keys are on the user's layouts.
+    fn knows_the_keys(&self) -> bool {
+        true
+    }
     /// Asks the user, and waits for the answer.
     fn ask(&self) -> Result<bool> {
         Ok(true)

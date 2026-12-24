@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import type { Settings_Deserialize, Settings_Serialize } from "@/lib/bindings";
 import { callsOf, renderRoute } from "@/test/render";
 import { deepMerge } from "@/lib/merge";
-import { settingsFixture } from "@/mock/fixtures";
+import { desktopFixture, settingsFixture } from "@/mock/fixtures";
 import { fields, matches, rows } from "@/dashboard/routes/settingsFields";
 import type { RowId } from "@/dashboard/routes/settingsFields";
 import { keyFromEvent, normalizeChord } from "@/dashboard/components/ChordInput";
@@ -358,4 +358,17 @@ it("captures chords in normalized order", () => {
   const keys = [keyFromEvent({ key: "Meta", code: "MetaLeft" }), keyFromEvent({ key: "Control", code: "ControlLeft" }), keyFromEvent({ key: "K", code: "KeyK" })];
   expect(normalizeChord(keys.filter((k) => k !== null))).toEqual(["Ctrl", "Super", { Char: "k" }]);
   expect(keyFromEvent({ key: "F9", code: "F9" })).toEqual({ F: 9 });
+});
+
+describe("Pasting", () => {
+  it.each(["copy", "asks"] as const)("says at the top that this desktop can't paste yet (%s)", async (desktop) => {
+    await open({}, { override: { getCapabilities: () => desktopFixture(desktop) } });
+    expect(await screen.findByRole("link", { name: "See what to do" })).toHaveAttribute("href", expect.stringContaining("/settings/computer"));
+  });
+
+  it("says nothing where it works", async () => {
+    await open({}, { override: { getCapabilities: () => desktopFixture("ready") } });
+    await screen.findByText("Same as the system");
+    expect(screen.queryByRole("link", { name: "See what to do" })).not.toBeInTheDocument();
+  });
 });

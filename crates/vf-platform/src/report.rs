@@ -5,8 +5,11 @@ use vf_core::{
 };
 
 const UINPUT_RULE: &str = "echo 'KERNEL==\"uinput\", SUBSYSTEM==\"misc\", TAG+=\"uaccess\", \
-OPTIONS+=\"static_node=uinput\"' | sudo tee /etc/udev/rules.d/70-voiceflow-uinput.rules && sudo udevadm control \
---reload && sudo udevadm trigger --name-match=uinput";
+OPTIONS+=\"static_node=uinput\"' | sudo tee /etc/udev/rules.d/70-voiceflow-uinput.rules && sudo modprobe uinput && \
+sudo udevadm control --reload && sudo udevadm trigger --name-match=uinput";
+/// For a rule that is there and does nothing: the kernel module is not loaded, or udev has not applied it.
+const UINPUT_WAKE: &str =
+    "sudo modprobe uinput && sudo udevadm control --reload && sudo udevadm trigger --name-match=uinput";
 
 /// One row per capability, with a concrete `Fix` for each missing one.
 pub fn report(caps: &Capabilities, settings: &Settings) -> CapabilityReport {
@@ -17,7 +20,7 @@ pub fn report(caps: &Capabilities, settings: &Settings) -> CapabilityReport {
 pub fn report_with_binds(caps: &Capabilities, settings: &Settings, hold: Option<HoldBinds>) -> CapabilityReport {
     let rows = vec![
         hotkey_row(caps, settings, hold),
-        paste_row(caps),
+        paste_row(caps, &PasteNow::of(caps)),
         clipboard_row(caps),
         overlay_row(caps, settings),
         tray_row(caps),
@@ -231,32 +234,96 @@ fn niri_keys(chord: &Chord) -> String {
     parts.join("+")
 }
 
-fn paste_row(caps: &Capabilities) -> CheckRow {
-    let Some(&method) = caps.inject.first() else {
-        let fix = match caps.session {
-            Session::MacOs => accessibility_fix(),
-            _ => Fix::Command {
-                label: "Let VoiceFlow press keys for you".into(),
-                cmd: UINPUT_RULE.into(),
-                needs_root: true,
-            },
+/// What the paste row can say only of this moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PasteNow {
+    /// One of the methods can press the keys: it needs no permission or has it, and it knows where they are.
+    pub works: bool,
+    /// The rule that lets VoiceFlow paste is installed, whether or not it is active.
+    pub rule: bool,
+}
+
+impl PasteNow {
+    /// What is certain without asking anybody.
+    pub fn of(caps: &Capabilities) -> PasteNow {
+        PasteNow { works: caps.inject.first().is_some_and(|m| *m != InjectMethod::RemoteDesktop), rule: false }
+    }
+
+    /// Looks for the rule of the deb and rpm, or the one from the fix.
+    pub fn new(works: bool) -> PasteNow {
+        let dirs = ["/usr/lib/udev/rules.d", "/lib/udev/rules.d", "/etc/udev/rules.d"];
+        let rule = dirs.iter().any(|d| std::path::Path::new(d).join("70-voiceflow-uinput.rules").is_file());
+        PasteNow { works, rule }
+    }
+}
+
+pub fn paste_row(caps: &Capabilities, now: &PasteNow) -> CheckRow {
+    let comp = compositor(caps);
+    let desktop = match comp {
+        Some(Compositor::Gnome) => "GNOME",
+        Some(Compositor::Kde) => "KDE",
+        _ => "Your desktop",
+    };
+    let Some(&first) = caps.inject.first() else {
+        let (why, fix) = match caps.session {
+            Session::MacOs => (NO_PASTE, accessibility_fix()),
+            _ if now.rule => (
+                "Pasting is set up but not switched on yet, so VoiceFlow copies the text and you paste it.",
+                Fix::Command {
+                    label: "Log out and back in once. If that doesn't help, run this and start VoiceFlow again".into(),
+                    cmd: UINPUT_WAKE.into(),
+                    needs_root: true,
+                },
+            ),
+            _ => (
+                NO_PASTE,
+                Fix::Command {
+                    label: "Install VoiceFlow's deb or rpm, or run this and start VoiceFlow again. Every app you run can then press keys"
+                        .into(),
+                    cmd: UINPUT_RULE.into(),
+                    needs_root: true,
+                },
+            ),
         };
+        return row("paste", None, CheckState::Missing, why, Some(fix));
+    };
+    let asks = caps.inject.contains(&InjectMethod::RemoteDesktop);
+    if !now.works && asks {
         return row(
             "paste",
-            None,
+            name(InjectMethod::RemoteDesktop),
             CheckState::Missing,
-            "VoiceFlow can't press the paste keys here, so it copies the text and you paste it.",
-            Some(fix),
+            format!(
+                "{desktop} has to agree once before VoiceFlow can paste. Until then it copies the text and you paste it."
+            ),
+            Some(Fix::Allow { label: "Allow pasting".into() }),
         );
+    }
+    if !now.works {
+        return row(
+            "paste",
+            name(first),
+            CheckState::Degraded,
+            "Your keyboard layouts have the V key in different places, and VoiceFlow can't tell which one is on. So it copies the text and you paste it.",
+            None,
+        );
+    }
+    let gnome = "In an app GNOME can't name, such as a browser, the text also stays on the clipboard.";
+    let (state, why) = match (first, comp) {
+        (InjectMethod::Uinput, Some(Compositor::Gnome)) => (CheckState::Ok, format!("Works. {gnome}")),
+        (InjectMethod::RemoteDesktop, Some(Compositor::Gnome)) => {
+            (CheckState::Ok, format!("Works. GNOME shows its sharing sign for a while after each paste. {gnome}"))
+        }
+        (InjectMethod::RemoteDesktop, _) => {
+            (CheckState::Ok, format!("Works. {desktop} may show a message when VoiceFlow pastes."))
+        }
+        (InjectMethod::WtypeBin, _) => (CheckState::Degraded, "Works, with the help of a program called wtype.".into()),
+        _ => (CheckState::Ok, "Works.".into()),
     };
-    let (state, why) = match method {
-        InjectMethod::VirtualKeyboard => (CheckState::Ok, "Works."),
-        InjectMethod::Uinput => (CheckState::Ok, "Works."),
-        InjectMethod::WtypeBin => (CheckState::Degraded, "Works, with the help of a program called wtype."),
-        _ => (CheckState::Ok, "Works."),
-    };
-    row("paste", name(method), state, why, None)
+    row("paste", name(first), state, why, None)
 }
+
+const NO_PASTE: &str = "VoiceFlow can't press the paste keys here, so it copies the text and you paste it.";
 
 fn clipboard_row(caps: &Capabilities) -> CheckRow {
     let wayland = compositor(caps).is_some();

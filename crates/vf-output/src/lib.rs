@@ -119,9 +119,10 @@ impl Output {
         self.inner.injectors.iter().map(|i| i.method()).collect()
     }
 
-    /// Whether a paste can work now. False while the user has not agreed to the only way there is.
+    /// Whether a paste can work now. False while the user has not agreed to the only way there is, or while nothing
+    /// says which of the user's layouts is on.
     pub fn may_paste(&self) -> bool {
-        self.inner.injectors.iter().any(|i| i.allowed())
+        self.inner.injectors.iter().any(|i| i.allowed() && i.knows_the_keys())
     }
 
     /// Has the desktop ask the user whether VoiceFlow may paste, and waits for the answer. Only for a click on a button
