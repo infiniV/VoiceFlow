@@ -62,7 +62,7 @@ All driving goes through `scripts/vf-agent` (wraps `voiceflow e2e …` with `VOI
 | Event cursor | `M=$(scripts/vf-agent mark)` | current line count of `DATA/e2e/events.jsonl` |
 | Wait for state | `scripts/vf-agent wait <Event> [--contains <s>]... --since $M [--timeout <s>]` | prints the first matching JSON line after line M, exit 0; exit 1 on timeout |
 
-Command names and argument names are the tauri-specta ones in `app/src/lib/bindings.ts`; the e2e dispatcher (`app/src-tauri/src/e2e/mod.rs`, `dispatch`) lists exactly which are callable, plus `ping`, `stt_worker_pids`, `hotkey` and `deafen`. `open_dashboard` is deliberately absent.
+Command names and argument names are the tauri-specta ones in `app/src/lib/bindings.ts`; the e2e dispatcher (`app/src-tauri/src/e2e/mod.rs`, `dispatch`) lists exactly which are callable, plus `ping`, `stt_worker_pids`, `hotkey`, `deafen`, `fake_mic` and `mic_state`. `open_dashboard` is deliberately absent.
 
 Events in `events.jsonl` (`{"seq","t_ms","event","payload"}`): `PhaseEvent` (payload `"Idle"` or `{"Recording":…}`, `{"Transcribing":…}`, `{"Delivering":…}`, `{"Starting":…}`), `PartialEvent`, `DeliveredEvent`, `TakeEvent` (`{"id","outcome","notice"}`, a take's end), `ModelEvent`, `MeetingEvent` (10 Hz while recording), `JobEvent` (`{"id","kind":"Transcribe"|"Summarize","state"}`), `CapabilitiesEvent`, `LearnedEvent`, and the test-mode marker `AudioFileEnd {"path","kind":"Dictation"|"Mic"|"Loopback"}` when a file source has played its last sample. `LevelEvent` is not logged.
 
@@ -148,6 +148,8 @@ Each row is a mistake this project already made, with the check that catches it.
 | **The old e2e killed workers by name** (`pkill -f "$BIN stt-worker"`). | `vf-agent stop` kills `pgrep -P <app pid>` children only and reports any survivor. |
 | **Lost key releases on Hyprland.** A Lua release bind that names modifiers misses key orders, so the app believed the key was down and every paste waited 2.15 s; a second press could end as a stuck hold. `ptt` recipes never saw it because they skip the hotkey path. | `call hotkey` drives that path headless: agent-e2e `hotkey.*` (tap-tap, hold, 400 ms second press, one release lost, no releases). Unit: `cargo test -p voiceflow --features e2e`, vf-input `hands`/`watchdog`, vf-platform `hyprland_hotkey_row_is_ok_once_the_binds_report_every_release`. |
 | **Takes were lost without a trace**: a crash, a cancel, an empty transcript or a failed model left no row and no audio, and a press during a paste was refused. | agent-e2e `takes.*`: noise, missed speech, cancel, retry, audio switch off, a hold during a paste, `kill -9` after 8 s. `cargo test -p vf-core every_take_ends_exactly_once` runs the machine 20,000 times. |
+| **A microphone unplugged while idle** still looked open: the next take recorded nothing for 3 s and was lost. | The key press checks when audio last came in. `cargo test -p vf-audio a_microphone_that_died`; agent-e2e `mic.*`. |
+| **The start sound passes for a first word** when a microphone is judged, and the stop sound would land in the 80 ms after the key. | The start sound waits until nothing is looked for (`Mics::quiet_for`), and the others wait for the end of the tail (`Actor::tail`). `cargo test -p vf-audio the_start_sound_waits`; agent-e2e `takes.the_start_sound_is_not_a_word`. |
 | **A delete could follow a stored path anywhere.** | `cargo test -p vf-store files_outside_the_data_folder_are_never_deleted` (absolute path, `..`, symlink). |
 
 ## Maintenance

@@ -81,8 +81,9 @@ pub struct Core {
     pub downloader: Arc<Downloader>,
     pub output: vf_output::Output,
     pub inputs: mpsc::UnboundedSender<Msg>,
-    pub mic: Mutex<Option<vf_audio::MicSource>>,
-    pub mic_test: Mutex<bool>,
+    pub mics: vf_audio::Mics,
+    /// The microphone test that is on.
+    pub mic_test: Mutex<Option<u64>>,
     pub hotkeys: tokio::sync::Mutex<Option<vf_input::HotkeyHandle>>,
     pub hotkey_error: Mutex<Option<String>>,
     pub hands: Arc<vf_input::Hands>,
@@ -239,6 +240,7 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
     let jobs = JobQueue::new(meet_stt.clone() as Arc<dyn SpeechEngine>, None, job_tx);
     let (inputs, input_rx) = mpsc::unbounded_channel();
 
+    let mics = take::mics(&store);
     let core = Arc::new(Core {
         app: app.clone(),
         paths,
@@ -253,8 +255,8 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
         downloader,
         output,
         inputs,
-        mic: Mutex::new(None),
-        mic_test: Mutex::new(false),
+        mics,
+        mic_test: Mutex::new(None),
         hotkeys: tokio::sync::Mutex::new(None),
         hotkey_error: Mutex::new(None),
         hands,
@@ -292,7 +294,12 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
     }
     {
         let core = core.clone();
-        tauri::async_runtime::spawn_blocking(move || reopen_mic(&core));
+        tauri::async_runtime::spawn_blocking(move || {
+            reopen_mic(&core);
+            if !headless() {
+                core.mics.follow();
+            }
+        });
     }
     {
         let core = core.clone();
@@ -379,23 +386,10 @@ fn recover_recordings(core: &Core) -> Vec<RecordingId> {
     repaired
 }
 
-/// Reopens the mic on the configured device. A running mic test moves to the new device.
+/// Moves to the configured microphone. A running microphone test moves along; a take ends on the one it has.
 pub fn reopen_mic(core: &Arc<Core>) {
-    if headless() {
-        return;
-    }
-    let key = core.settings().audio.input;
-    let testing = *lock(&core.mic_test);
-    let mut slot = lock(&core.mic);
-    *slot = None;
-    match vf_audio::MicSource::open(key.as_ref()) {
-        Ok(mut m) => {
-            if testing && let Err(e) = crate::commands::start_level_meter(core, &mut m) {
-                log::error!("mic test on the new device: {e:#}");
-            }
-            *slot = Some(m);
-        }
-        Err(e) => log::error!("mic unavailable: {e:#}"),
+    if !headless() {
+        core.mics.choose(core.settings().audio.input);
     }
 }
 

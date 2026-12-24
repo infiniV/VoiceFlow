@@ -300,6 +300,44 @@ row_is takes.quiet_take_is_delivered "$quiet" Delivered 3300
 pm=$("$A" mark); "$A" ptt start >/dev/null
 pill_says pill.no_microphone "$pm" "NoMic"
 
+# The microphone path without a device: quiet for 3 s, then the clip.
+MIC=$VF_AGENT_DATA/mic.wav
+python3 -I -c "
+import sys,wave
+with wave.open(sys.argv[1]) as r: p, pcm = r.getparams(), r.readframes(r.getnframes())
+with wave.open(sys.argv[2],'wb') as w: w.setparams(p); w.writeframes(b'\\0' * (p.framerate * 3 * p.sampwidth * p.nchannels) + pcm)" "$CLIP" "$MIC"
+mic_is() { call mic_state | jq_py "o=d['ok']; p=o['proofs']['devices'].get('fake', {}); print($1)"; }
+call fake_mic "{\"path\":\"$MIC\",\"delay_ms\":60}" >/dev/null
+for _ in $(seq 50); do [ "$(mic_is 'o["open"]')" = True ] && break; sleep 0.1; done
+sleep 1; m=$("$A" mark); "$A" ptt start >/dev/null; sleep 6.5; "$A" ptt stop >/dev/null
+"$A" wait TakeEvent --since "$m" --timeout 60 >/dev/null; heard=$(newest)
+[[ $(field "$heard" pasted) == *"fellow Ameri"[ck]ans* ]] && row_is mic.take_is_delivered "$heard" Delivered 6500 || pred FAIL mic.take_is_delivered "$heard"
+proof=$(mic_is 'p.get("clean"), p.get("opened_in")')
+[[ $proof == "1 "* ]] && pred PASS mic.clean_take_is_counted "$proof" || pred FAIL mic.clean_take_is_counted "$proof"
+
+# It opens slowly: no pill says "recording" before the first sound. Then it is pulled out while somebody talks.
+call fake_mic '{"path":null}' >/dev/null; m=$("$A" mark)
+call fake_mic "{\"path\":\"$CLIP\",\"delay_ms\":1500}" >/dev/null
+"$A" ptt start >/dev/null
+"$A" wait PhaseEvent --contains Recording --since "$m" --timeout 10 >/dev/null
+got=$(python3 -I -c '
+import json, sys
+at = {}
+for line in open(sys.argv[1]).read().split("\n")[int(sys.argv[2]):-1]:
+    e = json.loads(line)
+    if e["event"] == "PhaseEvent" and isinstance(e["payload"], dict): at.setdefault(next(iter(e["payload"])), e["t_ms"])
+print("ok" if at.get("Recording", 0) - at.get("Starting", 9e9) > 700 else "bad", at)' "$VF_AGENT_DATA/e2e/events.jsonl" "$m")
+[[ $got = ok* ]] && pred PASS mic.never_claims_to_listen_early "$got" || pred FAIL mic.never_claims_to_listen_early "$got"
+sleep 3; n=$(sink_size)
+call fake_mic '{"path":null}' >/dev/null
+"$A" wait TakeEvent --contains MicLost --since "$m" --timeout 60 >/dev/null
+row_is mic.unplugged_take_is_kept "$(newest)" MicLost 2500 "$n"
+pill_says pill.microphone_went_away "$m" "Recording Writing Kept:MicLost"
+kept_proof=$(mic_is 'p')
+
+# Our own start sound, as loud as the file is, is not a word.
+row_is takes.the_start_sound_is_not_a_word "$(take "$ROOT/app/src-tauri/cues/start.wav" stop)" '"Empty"' 500 "$n"
+
 call deafen '{"decodes":2}' >/dev/null
 pm=$("$A" mark); n=$(sink_size); missed=$(take "$CLIP" stop)
 pill_says pill.no_text "$pm" "Recording Writing NoText:kept"
@@ -382,6 +420,8 @@ lost=$(newest)
 pill_says pill.recovered "$m" "Kept:Restart"
 [[ $(field "$lost" pasted) == *"fellow Ameri"[ck]ans* ]] && row_is takes.killed_after_8_s "$lost" Restart 7000 "$n" ||
   pred FAIL takes.killed_after_8_s "$lost"
+[ -n "$kept_proof" ] && [ "$(mic_is 'p')" = "$kept_proof" ] && pred PASS mic.a_restart_keeps_the_count "$kept_proof" ||
+  pred FAIL mic.a_restart_keeps_the_count "$kept_proof before, $(mic_is 'p') after"
 running=$(call history_list '{"query":{"search":null,"offset":0,"limit":0}}' | jq_py 'print(sum(x.get("outcome") is None for x in d["ok"]["items"]))')
 [ "$running" = 0 ] && pred PASS takes.every_row_has_an_outcome || pred FAIL takes.every_row_has_an_outcome "$running rows without one"
 

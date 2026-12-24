@@ -4,7 +4,7 @@ import type { Chord, Kept, PasteChord } from "@/lib/bindings";
 import { createLight } from "./light";
 
 /** What the pill shows, as the page names it: `data-state` in the CSS and in scripts/pill-check.mjs. */
-export type PillState = "hidden" | "recording" | "writing" | "sent" | "not-pasted" | "no-text" | "kept" | "silent" | "nothing" | "no-mic";
+export type PillState = "hidden" | "recording" | "writing" | "sent" | "not-pasted" | "no-text" | "kept" | "silent" | "nothing" | "no-mic" | "other-mic";
 
 /** A take shorter than this shows no time: it would only be a thing to watch. */
 const TIME_AFTER_MS = 20_000;
@@ -123,6 +123,7 @@ export function createOverlay(root: HTMLElement): Overlay {
       if (p === "Sent") return set("sent", "Done", el("i", "glow"), el("i", "tick"));
       if (p === "NothingHeard") return set("nothing", "", el("i", "flat"), "Nothing heard");
       if (p === "NoMic") return set("no-mic", "", ...card("No microphone found"));
+      if (p.OtherMic) return set("other-mic", "", ...card(`Using ${p.OtherMic.using}`, "Your headset keeps its music quality."));
       if (p.Recording) return recording(p.Recording, calm);
       if (p.Copied) return set("not-pasted", "", ...card(p.Copied.failed ? "Couldn't paste here" : "It's copied", p.Copied.failed ? "It's copied. Press " : "Press ", PASTE[p.Copied.press]));
       if (p.Kept) return set("kept", "", ...card(STOPPED[p.Kept.why], "The text is in history."));

@@ -8,6 +8,7 @@ pub mod control;
 pub mod events;
 pub mod faults;
 pub mod keys;
+pub mod mic;
 pub mod source;
 
 use crate::commands::{self, AppError};
@@ -129,6 +130,14 @@ pub async fn dispatch(app: AppHandle, command: &str, args: &Value) -> Result<Val
         "deafen" => {
             faults::deafen(arg(args, "decodes")?);
             Ok(Value::Null)
+        }
+        "fake_mic" => {
+            let delay_ms = arg::<Option<u64>>(args, "delay_ms")?.unwrap_or(0);
+            ok(mic::plug(&crate::core::get(&app), arg(args, "path")?, delay_ms))
+        }
+        "mic_state" => {
+            let mics = &crate::core::get(&app).mics;
+            Ok(json!({ "open": mics.is_open(), "proofs": mics.proofs() }))
         }
         "stt_worker_pids" => {
             let core = crate::core::get(&app);

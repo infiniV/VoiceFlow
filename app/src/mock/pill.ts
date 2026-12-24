@@ -26,6 +26,7 @@ export const PILLS = {
   "silent-wide": { Silent: { mic: "HD Pro Webcam C920 Analog Stereo, back of the desk" } },
   nothing: "NothingHeard",
   "no-mic": "NoMic",
+  "other-mic": { OtherMic: { using: "Built-in Audio Analog Stereo" } },
 } satisfies Record<string, Pill>;
 
 export type PillName = keyof typeof PILLS;
