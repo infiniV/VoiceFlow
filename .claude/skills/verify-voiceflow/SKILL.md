@@ -154,6 +154,7 @@ Each row is a mistake this project already made, with the check that catches it.
 | **A page said "below" and nothing was there.** The light draws nothing in a strip lower than 140 px, so step 2 of setup was empty in the smallest window. jsdom has no layout and saw nothing. | `scripts/setup-shots.mjs <dir>` opens every state of setup in a headless Chromium, light, dark and small. It fails on a missing light, sideways scrolling, a cut or wrapped button, or words on the light. Look at the pictures too. |
 | **A failed voice detector download looked like a download that never started**: it comes before the speech model and failed under its own id, which no page shows. | `download_model` also reports the failure under the id that was asked for. NOT covered by a test: it needs a dead network, see U16 in `docs/v2/LAPTOP-CHECKS.md`. |
 | **A dictation made before the speech model was there stayed unwritten.** | agent-e2e `setup.kept_while_the_model_is_missing` and `setup.written_when_the_model_arrives`. |
+| **A page test failed only on a busy machine**: it sent an event before the page's listener was in place, and the event was lost. | In `Onboarding.test.tsx` `tryIt` waits for a listener of its own first. Run a test that sends events 5 at a time, 15 times or more, before you trust it. |
 | **A delete could follow a stored path anywhere.** | `cargo test -p vf-store files_outside_the_data_folder_are_never_deleted` (absolute path, `..`, symlink). |
 
 ## Maintenance

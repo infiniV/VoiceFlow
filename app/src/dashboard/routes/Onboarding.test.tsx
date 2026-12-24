@@ -30,7 +30,14 @@ const model = (status: ModelStatus) => say(() => events.modelEvent.emit({ id: MO
 const downloading = (mb: number, bps = 20_000_000): ModelStatus => ({ Downloading: { done: mb * 1e6, total: 527_797_280, bps } });
 
 const box = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Your words appear here" });
-const tryIt = () => screen.findByRole("textbox", { name: "Your words appear here" });
+/** Step 3 is drawn and hears the app: a page listens a moment after it is drawn, and an event before that is lost. */
+const tryIt = async () => {
+  const found = await screen.findByRole("textbox", { name: "Your words appear here" });
+  await say(() => {});
+  // Asked for after the page asked, so answered after it too.
+  await say(async () => (await events.takeEvent.listen(() => {}))());
+  return found;
+};
 /** What a browser does with the paste keys. */
 const paste = (text: string) =>
   act(async () => {
