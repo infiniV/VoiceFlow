@@ -1,5 +1,10 @@
 import type { Chord, Delivery, JobState, Key } from "@/lib/bindings";
 
+/** "1 word", "2 words", "1,204 words". Every count shown to the user goes through this. */
+export function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n.toLocaleString()} ${n === 1 ? one : many}`;
+}
+
 export function words(text: string): number {
   const t = text.trim();
   return t ? t.split(/\s+/).length : 0;

@@ -3,7 +3,7 @@ import { useLocation } from "react-router";
 import { Plus, Trash2 } from "lucide-react";
 import { commands } from "@/lib/bindings";
 import type { AppOverride_Serialize, Chord, CleanupPrompt, DeviceInfo, Key, Language, ModelRow_Serialize, ProviderKind, ProviderRow_Serialize, Retention, Settings_Serialize } from "@/lib/bindings";
-import { chordLabel } from "@/lib/format";
+import { chordLabel, plural } from "@/lib/format";
 import { getPath, setPath } from "@/lib/merge";
 import { errorMessage } from "@/lib/platform";
 import { Badge, Button, IconButton, Input, PageHeader, Panel, Select, Switch, useToast } from "@/dashboard/components/ui";
@@ -342,7 +342,7 @@ function RetentionConfirm({ count, onConfirm, onCancel }: { count: number; onCon
   return (
     <div role="alert" className="flex flex-wrap items-center gap-2 rounded-md border border-danger/40 px-3 py-2 text-sm">
       <span>
-        This will delete {count} {count === 1 ? "entry" : "entries"} now. Starred entries are kept.
+        This will delete {plural(count, "entry", "entries")} now. Starred entries are kept.
       </span>
       <Button size="sm" variant="danger" onClick={onConfirm}>
         Delete {count}

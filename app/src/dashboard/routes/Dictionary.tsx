@@ -4,6 +4,7 @@ import { Plus, Search, Trash2, Undo2 } from "lucide-react";
 import { commands } from "@/lib/bindings";
 import type { DictionaryEntry_Serialize, EntryKind, EntryStatus } from "@/lib/bindings";
 import { errorMessage } from "@/lib/platform";
+import { plural } from "@/lib/format";
 import { Badge, Button, Empty, IconButton, Input, PageHeader, Panel, Select, Switch, Tabs, useToast } from "@/dashboard/components/ui";
 import { useLoad } from "@/dashboard/hooks";
 
@@ -114,7 +115,7 @@ export function DictionaryPage() {
                   {e.apps.length > 0 && <span>only in {e.apps.join(", ")}</span>}
                 </div>
               </div>
-              <span className="w-16 text-right text-xs text-muted tabular-nums">{e.hits} hits</span>
+              <span className="w-16 text-right text-xs text-muted tabular-nums">{plural(e.hits, "hit")}</span>
               <div className="flex items-center gap-2">
                 {tab === "candidates" && (
                   <>

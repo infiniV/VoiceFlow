@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { Check, Copy, Pencil, Play, RefreshCw, Search, Star, Trash2 } from "lucide-react";
 import { commands } from "@/lib/bindings";
 import type { DictationRecord_Serialize, ModelRow_Serialize } from "@/lib/bindings";
-import { dayLabel, deliveryLabel, timeOfDay, words } from "@/lib/format";
+import { dayLabel, deliveryLabel, plural, timeOfDay, words } from "@/lib/format";
 import { copyText, errorMessage, fileSrc } from "@/lib/platform";
 import { Badge, Button, Empty, IconButton, PageHeader, Select, useToast } from "@/dashboard/components/ui";
 import { LearnedToast } from "@/dashboard/components/LearnedToast";
@@ -165,12 +165,12 @@ export function HomePage() {
           </div>
           <p className="mt-1 text-xs text-muted">
             {m
-              ? `Last ${m.window} dictations, lower is better. ${pct(m.zero_edit_rate)} needed no edit, ${pct(m.repeat_error_rate)} repeated an old mistake, ${m.active_rules} rules active.`
+              ? `Last ${plural(m.window, "dictation")}, lower is better. ${pct(m.zero_edit_rate)} needed no edit, ${pct(m.repeat_error_rate)} repeated an old mistake, ${plural(m.active_rules, "rule")} active.`
               : "Learning numbers load here."}
           </p>
           {m && m.candidates > 0 && (
             <Link to="/dictionary" className="mt-2 inline-block text-sm text-accent-ink hover:underline">
-              Review {m.candidates} {m.candidates === 1 ? "word" : "words"} waiting to be learned
+              Review {plural(m.candidates, "word")} waiting to be learned
             </Link>
           )}
         </div>
@@ -203,7 +203,7 @@ export function HomePage() {
         {groups.map((g) => (
           <section key={g.day}>
             <h2 className="mb-1 border-b border-line pb-2 text-sm font-medium">
-              {g.day} <span className="font-normal text-muted">· {g.items.length} {g.items.length === 1 ? "entry" : "entries"}</span>
+              {g.day} <span className="font-normal text-muted">· {plural(g.items.length, "entry", "entries")}</span>
             </h2>
             <ul className="divide-y divide-line">
               {g.items.map((rec) => (
@@ -325,7 +325,7 @@ function HistoryRow({
           </button>
         )}
         <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-muted">
-          <span>{words(text)} words</span>
+          <span>{plural(words(text), "word")}</span>
           {rec.app && <span>· {rec.app}</span>}
           <span>· {deliveryLabel(rec.delivery)}</span>
           {rec.fin != null && <Badge>edited</Badge>}
