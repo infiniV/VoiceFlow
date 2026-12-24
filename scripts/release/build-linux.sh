@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Builds the Linux packages into dist-release/. Run inside the Debian 12 container (scripts/release/linux-deps.sh).
 #   scripts/release/build-linux.sh
-# Env: CARGO_TARGET_DIR, VF_BUILD_CONFIG (extra `--config` JSON: updater key, version).
+# Env: CARGO_TARGET_DIR, VF_OUT (where the packages go; replaces packages there), VF_BUILD_CONFIG (extra `--config` JSON: updater key, version).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 export APPIMAGE_EXTRACT_AND_RUN=1 # linuxdeploy is an AppImage, and containers have no FUSE
 # The loader has to match the user's driver, and the Wayland libraries have to match their compositor and Mesa.
 export LINUXDEPLOY_EXCLUDED_LIBRARIES="libvulkan.so*;libwayland-client.so*;libwayland-egl.so*;libwayland-cursor.so*"
-OUT=$PWD/dist-release
+OUT=${VF_OUT:-$PWD/dist-release}
 TARGET=${CARGO_TARGET_DIR:-$PWD/target}
 TAURI=(pnpm -C app exec tauri)
 CONF=(--config src-tauri/tauri.vulkan.conf.json --config src-tauri/tauri.linux-release.conf.json)
@@ -30,13 +30,19 @@ LIBS=app/src-tauri/transcribe-libs
 rm -f "$LIBS"/libtranscribe.so "$LIBS"/libtranscribe.so.*.*.* "$LIBS"/libggml.so "$LIBS"/libggml.so.*.*.* \
   "$LIBS"/libggml-base.so "$LIBS"/libggml-base.so.*.*.*
 
-rm -rf "$TARGET/release/bundle" "$OUT"
+mkdir -p "$OUT"
+rm -rf "$TARGET/release/bundle" "$OUT"/*.deb "$OUT"/*.rpm "$OUT"/*.AppImage
 "${TAURI[@]}" bundle --bundles deb,rpm --features layer-shell,vulkan "${CONF[@]}"
 # The AppImage gets the same libraries through `appimage.files` (/usr/lib, where linuxdeploy's libtranscribe looks), so
 # the resources would be a second 45 MB copy of the Vulkan backend. linuxdeploy resolves them through LD_LIBRARY_PATH.
-LD_LIBRARY_PATH="$PWD/$LIBS${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "${TAURI[@]}" bundle --bundles appimage --features layer-shell,vulkan "${CONF[@]}" --config '{"bundle":{"resources":null}}'
+TOOLS=$TARGET/appimage-tools
+scripts/release/appimage-tools.sh "$TOOLS"
+XDG_CACHE_HOME=$TOOLS LDAI_RUNTIME_FILE=$TOOLS/runtime \
+  LD_LIBRARY_PATH="$PWD/$LIBS${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "${TAURI[@]}" bundle --bundles appimage --features layer-shell,vulkan "${CONF[@]}" --config '{"bundle":{"resources":null}}' 2>&1 |
+  tee "$TARGET/bundle.log"
 
-mkdir -p "$OUT"
+if grep -aqsi downloading "$TARGET/bundle.log"; then echo "build-linux: Tauri downloaded a tool appimage-tools.sh does not pin" >&2; exit 1; fi
+
 find "$TARGET/release/bundle" -maxdepth 2 -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.sig' \) \
   -exec cp {} "$OUT/" \;
 ls -l "$OUT"

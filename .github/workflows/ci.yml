@@ -68,6 +68,10 @@ jobs:
           cache: pnpm
           cache-dependency-path: app/pnpm-lock.yaml
       - run: pnpm -C app install --frozen-lockfile
+      - name: Chromium for the pill check
+        run: |
+          VF_CHROMIUM=$(scripts/ci/fetch-chromium.sh "$RUNNER_TEMP/chromium")
+          echo "VF_CHROMIUM=$VF_CHROMIUM" >> "$GITHUB_ENV"
       - run: bash scripts/check.sh
 
       # The headless loop: dictate a file, learn, dictate again, record and transcribe a meeting.
