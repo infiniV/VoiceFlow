@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=VoiceFlow
+Comment=Identifies VoiceFlow to the desktop portal, which looks for a file with this name
+Exec=voiceflow
+Icon=voiceflow
+Terminal=false
+Categories=Utility;Accessibility;
+NoDisplay=true

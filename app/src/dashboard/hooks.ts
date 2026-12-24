@@ -9,12 +9,17 @@ export function useLoad<T>(fn: () => Promise<T>, key?: string | number) {
   useLayoutEffect(() => {
     fnRef.current = fn;
   });
+  const newest = useRef(0);
   const reload = useCallback(async () => {
+    // Answers can arrive out of order. Only the newest question's counts.
+    const mine = ++newest.current;
     try {
-      setData(await fnRef.current());
+      const got = await fnRef.current();
+      if (mine !== newest.current) return;
+      setData(got);
       setError(null);
     } catch (e) {
-      setError(errorMessage(e));
+      if (mine === newest.current) setError(errorMessage(e));
     }
   }, []);
   useEffect(() => {
@@ -42,4 +47,18 @@ export function useEvent<T>(event: Listenable<T>, cb: (payload: T) => void) {
       off?.();
     };
   }, [event]);
+}
+
+/** Gives the keyboard to the first element that matches a selector, once a render has drawn it. */
+export function useFocusNext(): (selector: string) => void {
+  const next = useRef<string | null>(null);
+  useEffect(() => {
+    const el = next.current && document.querySelector<HTMLElement>(next.current);
+    if (!el) return;
+    next.current = null;
+    el.focus();
+  });
+  return useCallback((selector: string) => {
+    next.current = selector;
+  }, []);
 }

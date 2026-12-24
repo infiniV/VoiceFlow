@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Checks .github/workflows: actionlint, then this repository's own rules. Runs the same here and in CI.
+#   scripts/ci/lint-workflows.sh [DIR]      DIR defaults to .github/workflows
+# actionlint is a pinned release binary, checked by hash and kept in ~/.cache/voiceflow-tools.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+dir=${1:-.github/workflows}
+VERSION=1.7.12
+SHA=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 # actionlint_1.7.12_linux_amd64.tar.gz
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/voiceflow-tools
+tarball=$cache/actionlint_${VERSION}_linux_amd64.tar.gz
+mkdir -p "$cache"
+if ! echo "$SHA  $tarball" | sha256sum -c --quiet - >/dev/null 2>&1; then
+  curl -fsSL --retry 3 -o "$tarball" \
+    "https://github.com/rhysd/actionlint/releases/download/v$VERSION/actionlint_${VERSION}_linux_amd64.tar.gz"
+  echo "$SHA  $tarball" | sha256sum -c --quiet -
+fi
+tool=$(mktemp -d)
+trap 'rm -rf "$tool"' EXIT
+tar xzf "$tarball" -C "$tool" actionlint
+"$tool/actionlint" "$dir"/*.yml
+echo "actionlint $VERSION: ok"
+
+python3 -I - "$dir"/*.yml <<'P'
+import re, sys, yaml
+from pathlib import Path
+
+bad = []
+for path in map(Path, sys.argv[1:]):
+    text = path.read_text()
+    flow = yaml.safe_load(text)
+    on = flow[True]  # YAML 1.1 reads the key `on` as true
+    events = set(on if isinstance(on, (dict, list)) else [on])
+    fail = lambda msg: bad.append(f"{path.name}: {msg}")
+    for n, line in enumerate(text.splitlines(), 1):
+        m = re.match(r"\s*(?:-\s*)?uses:\s*(\S+)(.*)", line)
+        if m and not m[1].startswith("./") and not (re.search(r"@[0-9a-f]{40}$", m[1]) and re.match(r"\s+# \S", m[2])):
+            fail(f"line {n}: pin the action by commit hash, with its version in a comment: {m[1]}")
+    if ((flow.get("defaults") or {}).get("run") or {}).get("shell") != "bash":
+        fail("no top-level `defaults: run: shell: bash`; the default shell ignores a failure on the left of a pipe")
+    if "permissions" not in flow:
+        fail("no top-level permissions")
+    elif any(v == "write" for v in (flow["permissions"] or {}).values()):
+        fail("write permission for every job; give it to the one job that needs it")
+    if "pull_request_target" in events:
+        fail("pull_request_target runs with secrets on code from a stranger")
+    if "pull_request" in events and "secrets." in text:
+        fail("a pull request build may not need a secret")
+    if path.stem in ("release", "promote") and events != {"workflow_dispatch"}:
+        fail(f"starts on {sorted(events)}; releases are started by hand only")
+    for name, job in flow["jobs"].items():
+        if "timeout-minutes" not in job:
+            fail(f"job {name} has no timeout-minutes")
+        writes = [k for k, v in (job.get("permissions") or {}).items() if v == "write"]
+        if writes and not job.get("environment"):
+            fail(f"job {name} can write {writes} without an environment a person approves")
+print("\n".join(bad) if bad else "workflow rules: ok")
+sys.exit(bool(bad))
+P

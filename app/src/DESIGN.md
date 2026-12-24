@@ -39,6 +39,9 @@ ids. The pill uses it too.
 - The window draws at 115%, so its smallest size, 820 by 560, gives the page 713 by 487, and
   everything still has to fit without scrolling sideways.
 
+- The latest take leads the Dictation page, open and in full. One without text says what happened and what still works;
+  the sentences are in `dashboard/takes.ts`, one for every `Outcome`.
+
 ## Controls
 
 - Actions are words, never icons: `Button` for the main thing, `Action` for the rest.

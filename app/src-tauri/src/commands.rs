@@ -894,6 +894,7 @@ mod tests {
                     outcome: Some(vf_core::Outcome::Delivered),
                     ended_at: None,
                     has_audio: false,
+                    pauses: Vec::new(),
                 },
                 None,
             )

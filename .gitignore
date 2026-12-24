@@ -14,3 +14,5 @@ app/dist/
 .idea/
 .vscode/
 app/src-tauri/transcribe-libs/
+dist-release/
+app/src-tauri/third-party-licenses.txt

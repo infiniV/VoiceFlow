@@ -22,6 +22,10 @@ const VOICE_RMS: f32 = 0.003;
 const VOICE_OVER_FLOOR: f32 = 3.0;
 /// This much voice with no words is missed speech, not silence.
 const SPOKE_MS: u64 = 300;
+/// A gap this long in the voice is a pause, not a breath.
+const PAUSE_MS: u64 = 500;
+/// How many readings `Heard::levels` gives, whatever the length of the take.
+const LEVELS: usize = 256;
 
 /// What a take sounded like, judged by level alone. It errs towards hearing a voice: that costs a second decode, while
 /// the other mistake loses words. A steady noise, however loud, is not a voice.
@@ -31,11 +35,20 @@ pub struct Heard {
     floor: f32,
     peak: f32,
     voiced_ms: u64,
+    /// Loudness of every frame.
+    frames: Vec<f32>,
 }
 
 impl Default for Heard {
     fn default() -> Self {
-        Heard { samples: 0, partial: Vec::with_capacity(FRAME), floor: f32::MAX, peak: 0.0, voiced_ms: 0 }
+        Heard {
+            samples: 0,
+            partial: Vec::with_capacity(FRAME),
+            floor: f32::MAX,
+            peak: 0.0,
+            voiced_ms: 0,
+            frames: Vec::new(),
+        }
     }
 }
 
@@ -50,12 +63,46 @@ impl Heard {
             let rms = (frame.iter().map(|v| v * v).sum::<f32>() / FRAME as f32).sqrt();
             self.floor = self.floor.min(rms);
             self.peak = self.peak.max(rms);
+            self.frames.push(rms);
             if rms >= VOICE_RMS && rms >= self.floor * VOICE_OVER_FLOOR {
                 self.voiced_ms += FRAME_MS;
             }
         }
         self.partial.drain(..whole);
         self.voiced_ms > before
+    }
+
+    /// The pauses, as `(start_ms, end_ms)`. Judged when the take is over, so the room is known: a noise the whole take
+    /// has under it does not hide them.
+    pub fn quiet(&self) -> Vec<(u64, u64)> {
+        let mut sorted = self.frames.clone();
+        sorted.sort_unstable_by(f32::total_cmp);
+        let room = sorted.get(sorted.len() / 10).copied().unwrap_or(0.0);
+        let voice = VOICE_RMS.max(room * VOICE_OVER_FLOOR);
+        let mut at = 0;
+        let runs = self.frames.chunk_by(|a, b| (*a < voice) == (*b < voice));
+        runs.filter_map(|run| {
+            let from = at;
+            at += run.len() as u64 * FRAME_MS;
+            (run[0] < voice && at - from >= PAUSE_MS).then_some((from, at))
+        })
+        .collect()
+    }
+
+    /// The whole take in [`LEVELS`] readings, as `Store::set_levels` wants them. Empty without audio.
+    pub fn levels(&self) -> Vec<u8> {
+        let n = self.frames.len();
+        if n == 0 {
+            return Vec::new();
+        }
+        (0..LEVELS)
+            .map(|i| {
+                let from = i * n / LEVELS;
+                let part = &self.frames[from..((i + 1) * n / LEVELS).max(from + 1)];
+                let rms = (part.iter().map(|v| v * v).sum::<f32>() / part.len() as f32).sqrt();
+                ((20.0 * rms.log10() + 60.0) * 255.0 / 60.0).clamp(0.0, 255.0) as u8
+            })
+            .collect()
     }
 
     /// Why a transcript of this audio is empty.
@@ -207,6 +254,41 @@ mod tests {
         assert_eq!(judge(&[(9_000, 0.2)]), Empty::NoSpeech, "a fan is loud and steady");
         assert_eq!(judge(&[(3_000, room), (60, 0.3), (3_000, room)]), Empty::NoSpeech, "a click");
         assert_eq!(judge(&[(1_000, room), (600, 0.05), (1_000, room)]), Empty::MissedSpeech);
+    }
+
+    fn hear(parts: &[(usize, f32)]) -> Heard {
+        let (mut h, mut seed) = (Heard::default(), 7);
+        for (ms, level) in parts {
+            h.feed(&noise(*ms, *level, &mut seed));
+        }
+        h
+    }
+
+    #[test]
+    fn a_pause_is_found_in_a_quiet_and_in_a_noisy_room() {
+        for (room, voice) in [(0.0, 0.1), (0.002, 0.1), (0.02, 0.3)] {
+            // A breath of 300 ms is not a pause.
+            let h = hear(&[(4_000, voice), (300, room), (4_000, voice), (1_200, room), (4_000, voice)]);
+            let quiet = h.quiet();
+            assert_eq!(quiet.len(), 1, "room {room}: {quiet:?}");
+            let (from, to) = quiet[0];
+            assert!(from.abs_diff(8_300) <= 64 && to.abs_diff(9_500) <= 64, "room {room}: {quiet:?}");
+        }
+        assert!(hear(&[]).quiet().is_empty());
+    }
+
+    #[test]
+    fn the_loudness_of_a_take_is_always_as_many_readings() {
+        assert!(hear(&[]).levels().is_empty());
+        for ms in [400, 8_000, 60_000] {
+            let l = hear(&[(ms / 2, 0.0), (ms / 2, 0.5)]).levels();
+            assert_eq!(l.len(), LEVELS, "{ms} ms");
+            // Noise at 0.5 is about -11 dBFS.
+            assert!(
+                l[..120].iter().all(|v| *v == 0) && l[140..].iter().all(|v| (195..=225).contains(v)),
+                "{ms}: {l:?}"
+            );
+        }
     }
 
     #[test]

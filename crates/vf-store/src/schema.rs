@@ -2,7 +2,7 @@ use anyhow::{Context, bail};
 use rusqlite::Connection;
 use vf_core::Result;
 
-const MIGRATIONS: &[&str] = &[V1, V2, V3];
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4];
 
 pub const VERSION: i64 = MIGRATIONS.len() as i64;
 
@@ -71,6 +71,13 @@ ALTER TABLE dictations ADD COLUMN language TEXT;
 CREATE UNIQUE INDEX dictations_uid ON dictations(uid);
 "#;
 
+/// `pauses` is a JSON list of `vf_core::Pause`, NULL for older rows. `levels` is the loudness of the whole take, see
+/// `Store::set_levels`.
+const V4: &str = r#"
+ALTER TABLE dictations ADD COLUMN pauses TEXT;
+ALTER TABLE dictations ADD COLUMN levels BLOB;
+"#;
+
 pub fn migrate(conn: &mut Connection) -> Result<()> {
     let current: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if current > VERSION {
@@ -114,6 +121,41 @@ mod tests {
         assert_eq!(d.ended_at, None);
         assert!(store.unfinished_takes().unwrap().is_empty());
         let v: i64 = store.db().query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(v, 3);
+        assert_eq!(v, VERSION);
+    }
+
+    #[test]
+    fn version_3_rows_all_survive_and_have_no_times() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v3.db");
+        {
+            let c = Connection::open(&path).unwrap();
+            for sql in [V1, V2, V3] {
+                c.execute_batch(sql).unwrap();
+            }
+            c.pragma_update(None, "user_version", 3).unwrap();
+            for (uid, pasted, outcome) in [
+                ("a", "hello there", Some(r#""Delivered""#)),
+                ("b", "", Some(r#"{"Failed":{"error":"boom"}}"#)),
+                ("c", "", None),
+            ] {
+                c.execute(
+                    "INSERT INTO dictations (created_at, raw, after_rules, pasted, words, chars, audio_path, audio_ms, \
+                     stt_model, delivery, uid, outcome) \
+                     VALUES ('2026-12-24T00:00:00Z', ?2, ?2, ?2, 0, 0, 'takes/' || ?1 || '.wav', 900, 'm', \
+                     '{\"Copied\":{\"reason\":\"\"}}', ?1, ?3)",
+                    [Some(uid), Some(pasted), outcome],
+                )
+                .unwrap();
+            }
+        }
+        let store = crate::Store::open(&path).unwrap();
+        let rows = store.list_dictations(&vf_core::HistoryQuery::default()).unwrap().items;
+        let texts: Vec<&str> = rows.iter().map(|r| r.pasted.as_str()).collect();
+        assert_eq!(texts, ["", "", "hello there"]);
+        assert!(rows.iter().all(|r| r.pauses.is_empty() && r.has_audio && r.audio_ms == 900));
+        assert!(rows.iter().all(|r| store.levels(r.id.unwrap()).unwrap().is_none()));
+        assert_eq!(store.unfinished_takes().unwrap().len(), 1);
+        assert!(matches!(rows[1].outcome, Some(vf_core::Outcome::Failed { .. })));
     }
 }

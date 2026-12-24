@@ -84,6 +84,7 @@ fn blank_row(created_at: String, app: Option<AppId>, model: ModelId) -> Dictatio
         outcome: None,
         ended_at: None,
         has_audio: true,
+        pauses: Vec::new(),
     }
 }
 

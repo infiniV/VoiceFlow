@@ -25,6 +25,8 @@ export async function launch() {
     ["--headless", "--disable-gpu", "--no-sandbox", "--mute-audio", "--hide-scrollbars", "--no-first-run", `--user-data-dir=${profile}`, "--remote-debugging-port=0", "about:blank"],
     { stdio: ["ignore", "ignore", "pipe"] },
   );
+  // A script that throws before `close` must not leave a browser behind.
+  process.once("exit", () => child.kill());
   const exited = new Promise((r) => child.once("exit", r));
   const endpoint = await new Promise((ok, bad) => {
     let err = "";

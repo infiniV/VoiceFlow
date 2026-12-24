@@ -21,7 +21,7 @@ Toolchain on this machine (see `docs/v2/LOG.md` item 10):
 cd <repo or worktree>
 export CARGO_TARGET_DIR=/data/voiceflow-v2/target/<your-dir> CARGO_BUILD_JOBS=8
 export PATH=/home/infiniv/.local/share/mise/installs/node/24.14.0/bin:$PATH
-scripts/vf-agent build                 # cargo build -p voiceflow --features e2e (dev profile), prints BIN=
+scripts/vf-agent build                 # builds the app with the e2e feature (dev profile), prints BIN=
 scripts/vf-agent start                 # prints DATA=/tmp/vf-agent.XXXXXX and the ready line
 export VF_AGENT_DATA=/tmp/vf-agent.XXXXXX   # the DATA= value; every later command reads it
 ```
