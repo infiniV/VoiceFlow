@@ -7,6 +7,7 @@ When the user corrects a dictation in History (or with Fix last), VoiceFlow alig
 - `learn-edit` a history edit returns the suggestions it makes, and no rule becomes active.
 - `learn-answer` `suggestion_answer` with `yes: true` stores the word as `Active`; `yes: false` stores it as `Rejected` and the pair is not suggested again.
 - `learn-remove` taking a heard form off a word (`dictionary_upsert`) removes its rule.
+- `learn-snippet` a snippet from an older version (`kind` `Snippet`) writes its longer text when its name is said.
 - `learn-apply` the next dictation of the same audio delivers the corrected term.
 - `learn-fixlast` the fix-last path (`fix_last_apply`) suggests the same way.
 - `learn-metrics` `learning_metrics` and `stats` reflect the correction.
@@ -15,7 +16,7 @@ When the user corrects a dictation in History (or with Fix last), VoiceFlow alig
 
 - Dashboard → History → edit a row's text → save. (Not reachable headless; same command: `history_edit`.)
 - The fix-last hotkey or tray "Fix last dictation" → edit → apply. (Window not reachable headless; same command: `fix_last_apply`.)
-- Answer in the toast after the edit, or later in Dictionary → Suggested. (Same command: `suggestion_answer`.)
+- Answer in the toast after the edit, or later in Words, under Is this right?. (Same command: `suggestion_answer`.)
 
 ## Driving it with vf-agent
 

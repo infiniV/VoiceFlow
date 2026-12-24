@@ -59,7 +59,7 @@ fn open_creates_wal_schema_and_reopens() {
     let v: i64 = raw.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
     let mode: String = raw.query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
     assert_eq!((v, mode.as_str()), (vf_store::SCHEMA_VERSION, "wal"));
-    assert_eq!(vf_store::SCHEMA_VERSION, 4);
+    assert_eq!(vf_store::SCHEMA_VERSION, 5);
 }
 
 #[test]
@@ -454,6 +454,22 @@ fn typing_in_a_suggested_word_takes_over_its_entry() {
     assert_eq!(s.save_entry(&typed).unwrap().id, id);
     assert_eq!(s.dictionary().unwrap().len(), 1);
     assert_eq!(s.suggestions().unwrap().len(), 1, "its heard form still waits for a yes");
+}
+
+#[test]
+fn a_snippet_is_said_by_its_name() {
+    let s = Store::open_in_memory().unwrap();
+    let mut e = entry("my address");
+    e.kind = EntryKind::Snippet;
+    e.expansion = Some("12 Harbour Street".into());
+    e.heard_as = vec![];
+    let saved = s.save_entry(&e).unwrap();
+    let rules = s.rules().unwrap();
+    assert_eq!(rules.len(), 1);
+    assert_eq!((rules[0].pattern.as_str(), rules[0].replace.as_str()), ("my address", "12 Harbour Street"));
+    assert_eq!(rules[0].phase, RulePhase::PostStt);
+    assert_eq!(s.save_entry(&saved).unwrap().heard_as, ["my address"], "saving it twice adds nothing");
+    assert_eq!(s.rules().unwrap().len(), 1);
 }
 
 #[test]

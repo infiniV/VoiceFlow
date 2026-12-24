@@ -55,6 +55,8 @@ ids. The pill uses it too.
 
 ## Light and motion
 
+- In a meeting the light is a control: two strips while it records, and a slider over the whole recording to press.
+  `routes/meetings/Strip.tsx` draws both. Its shape is who talks when, from the transcript. Never bars or a waveform.
 - A bright scene never lies behind text. Words and Settings use a dim one, which does.
 - Changes take `--fast` or `--move`. Nothing moves unless something is happening.
 - The light moves only while VoiceFlow hears the microphone, and comes to rest after it. Behind text it never moves.

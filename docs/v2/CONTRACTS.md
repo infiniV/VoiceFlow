@@ -279,7 +279,7 @@ A (heard, fixed) pair from a correction is a `Suggestion`: a `Candidate` rule th
 ### 3.9 Meetings
 
 ```rust
-pub enum RecordingState { Recording, Paused, Finished, Recovered }
+pub enum RecordingState { Recording, Paused, Finished, Recovered, OutOfSpace, WriteFailed }   // the last two: it stopped by itself
 pub enum JobKind { Transcribe, Summarize }
 pub enum JobState { Idle, Queued, Running { progress: f32 }, Done, Failed { error: String } }
 pub enum Speaker { Me, Them, Unknown }
@@ -345,7 +345,7 @@ Events (typed `tauri_specta::Event`):
 | `DeliveredEvent` | `{ text: String, delivery: Delivery }` | per dictation |
 | `TakeEvent` | `{ id: Option<DictationId>, outcome: Outcome, notice: Option<String> }` | per take, once its row is written |
 | `ModelEvent` | `{ id: ModelId, status: ModelStatus }` | ≤ 10 Hz |
-| `MeetingEvent` | `{ id, state, elapsed_ms, level_l, level_r }` | ≤ 10 Hz |
+| `MeetingEvent` | `{ id, state, elapsed_ms, level_l, level_r, call_quiet }` | ≤ 10 Hz. A level is null for a side that is not recorded. `OutOfSpace` and `WriteFailed` come twice: at once, and when the row is saved. |
 | `JobEvent` | `{ id: RecordingId, kind: JobKind, state: JobState }` | ≤ 2 Hz |
 | `CapabilitiesEvent` | `CapabilityReport` | on re-probe |
 | `LearnedEvent` | `DictionaryEntry` | per accepted suggestion |

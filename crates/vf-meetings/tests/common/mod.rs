@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 use tokio::sync::mpsc::Sender;
+use tokio::sync::mpsc::error::TrySendError;
 use vf_core::{CaptureSource, DeviceInfo, DeviceKey, DeviceKind, PcmChunk, Result};
 use vf_meetings::Clock;
 
@@ -61,7 +62,10 @@ pub struct Feed(Arc<Mutex<Option<Sender<PcmChunk>>>>);
 impl Feed {
     pub fn send(&self, at_ms: u64, samples: Vec<f32>) {
         if let Some(tx) = self.0.lock().unwrap().as_ref() {
-            tx.try_send(PcmChunk { at_ms, samples }).expect("recorder keeps up");
+            // A recorder that has stopped by itself no longer listens.
+            if let Err(TrySendError::Full(_)) = tx.try_send(PcmChunk { at_ms, samples }) {
+                panic!("the recorder does not keep up");
+            }
         }
     }
     pub fn is_open(&self) -> bool {

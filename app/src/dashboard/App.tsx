@@ -1,15 +1,16 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { HashRouter, Link, NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router";
-import { commands } from "@/lib/bindings";
-import type { ModelRow_Serialize } from "@/lib/bindings";
-import { Logo, ToastProvider } from "@/dashboard/components/ui";
+import { commands, events } from "@/lib/bindings";
+import type { MeetingEvent, ModelRow_Serialize } from "@/lib/bindings";
+import { Logo, ToastProvider, useToast } from "@/dashboard/components/ui";
 import { SettingsProvider, useSettings } from "@/dashboard/settings";
-import { useLoad } from "@/dashboard/hooks";
+import { useEvent, useLoad } from "@/dashboard/hooks";
 import { DictationPage } from "@/dashboard/routes/Dictation";
-import { DictionaryPage } from "@/dashboard/routes/Dictionary";
+import { WordsPage } from "@/dashboard/routes/Words";
 import { MeetingsListPage } from "@/dashboard/routes/meetings/MeetingsList";
 import { MeetingRecorderPage } from "@/dashboard/routes/meetings/MeetingRecorder";
 import { MeetingDetailPage } from "@/dashboard/routes/meetings/MeetingDetail";
+import { stopped } from "@/dashboard/routes/meetings/news";
 import { SettingsPage } from "@/dashboard/routes/Settings";
 import { SpeechModelPage } from "@/dashboard/routes/SpeechModel";
 import { ThisComputerPage } from "@/dashboard/routes/ThisComputer";
@@ -39,6 +40,20 @@ function Shell() {
   const location = useLocation();
   const models = useLoad(() => commands.listModels());
   const modelChecked = useRef(false);
+  const toast = useToast();
+  const told = useRef<MeetingEvent | null>(null);
+  // The recorder page says this itself. It stays up for hours, because the window can be hidden during a call.
+  useEvent(events.meetingEvent, (e) => {
+    const over = stopped(e);
+    if (!over) return;
+    // It comes twice, at once and when the recording is saved. The second is news only if nothing could be kept.
+    const before = told.current;
+    told.current = e;
+    if (before?.id === e.id && (stopped(before)?.kept === over.kept || e.elapsed_ms >= 1000)) return;
+    if (location.pathname !== "/meetings/record") {
+      toast.push(`${over.says} ${over.kept}`, { tone: "error", ms: 12 * 3_600_000, action: { label: "Open it", run: () => navigate(`/meetings/${e.id}`) } });
+    }
+  });
   useLayoutEffect(() => {
     document.documentElement.scrollTop = 0;
   }, [location.pathname]);
@@ -85,7 +100,7 @@ export function AppRoutes() {
       <Route path="/onboarding" element={<OnboardingPage />} />
       <Route element={<Shell />}>
         <Route index element={<DictationPage />} />
-        <Route path="words" element={<DictionaryPage />} />
+        <Route path="words" element={<WordsPage />} />
         <Route path="meetings" element={<MeetingsListPage />} />
         <Route path="meetings/record" element={<MeetingRecorderPage />} />
         <Route path="meetings/:id" element={<MeetingDetailPage />} />

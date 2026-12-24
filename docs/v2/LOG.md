@@ -179,3 +179,14 @@ Notes on U13:
 - Opening Settings never opens the microphone. The strip shows while Test is on.
 - An e2e run failed once because the script took the last take's end event for its own. The script is fixed and the race is in Known failure modes.
 - With the compile cache filled, the first full build took 57 s and `check.sh` 33 s. 2,213 of 2,217 compiles were reused.
+
+| Unit | Commit | Verdict | Evidence |
+|---|---|---|---|
+| U14 Words and Meetings | merge: v2n-u14-words | VERIFIED headless and in Chromium; a real call, a really full disk, WebKitGTK and Orca NOT VERIFIED (`LAPTOP-CHECKS.md`) | Words is one list, and learned spellings wait for a yes. Dictionary snippets had no rule and never expanded; schema 5 adds it, and version 3 and 4 databases arrive with every row. A recording that can't be written stops and says so after 126 ms (folder deleted) and 177 ms (file-size limit), and keeps what it had. An interrupted transcript resumes once, then says it failed. 14 fixes removed one at a time, all caught by a test. `scripts/check.sh` exit 0, `scripts/agent-e2e.sh` PASS. The merge has the same tree. |
+
+Notes on U14:
+- A summary is written only when the user presses Summarize. A stored "after every meeting" still runs only if that user had also picked a summary service. An interrupted summary is never re-sent.
+- Renaming a meeting used to erase its notes. Fixed.
+- The whole-meeting light is drawn from the transcript, so it stays thin without one.
+- With the window closed, a recording that stops by itself is announced only when the window opens again. The pill could say it.
+- The switch for project file names is left for U19.
