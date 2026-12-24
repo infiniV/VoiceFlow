@@ -78,6 +78,7 @@ function record(
     t_llm_ms: null,
     t_paste_ms: 38,
     delivery,
+    saved: false,
     ...extra,
   };
 }
@@ -90,6 +91,7 @@ export function historyFixture(): DictationRecord_Serialize[] {
       app: "code",
       fin: "Remind me to rename the tauri-specta bindings after the merge.",
       edit_rate: 0.08,
+      saved: true,
     }),
     record(9, 60 * 26, "Draft a reply saying the meeting moved to three thirty.", {
       app: null,

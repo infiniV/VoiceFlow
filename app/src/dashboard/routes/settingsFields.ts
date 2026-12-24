@@ -84,8 +84,8 @@ export const fields: Field[] = [
   { path: "ui.overlay_position", section: "ui", label: "Pill position", kind: { type: "enum", options: opts(["Bottom", "Bottom"], ["Top", "Top"]) } },
   { path: "ui.reduced_motion", section: "ui", label: "Reduce motion", help: "Also follows your system setting.", kind: bool },
 
-  { path: "history.retention", section: "history", label: "Keep history for", kind: { type: "enum", options: opts(["Days7", "7 days"], ["Days30", "30 days"], ["Days90", "90 days"], ["Forever", "Forever"]) } },
-  { path: "history.keep_audio", section: "history", label: "Keep dictation audio", kind: bool },
+  { path: "history.retention", section: "history", label: "Keep history for", help: "Older entries are deleted daily and at startup. Starred entries are kept.", kind: { type: "enum", options: opts(["Days7", "7 days"], ["Days30", "30 days"], ["Days90", "90 days"], ["Forever", "Forever"]) } },
+  { path: "history.keep_audio", section: "history", label: "Keep dictation audio", help: "Saves each dictation as a WAV (about 2 MB per minute) so Home can play or re-transcribe it.", kind: bool },
 
   { path: "meetings.mic", section: "meetings", label: "Microphone", kind: { type: "device", kind: "Mic" } },
   { path: "meetings.loopback", section: "meetings", label: "System audio", kind: { type: "device", kind: "Loopback" } },

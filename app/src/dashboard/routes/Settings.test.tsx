@@ -40,6 +40,26 @@ describe("Settings field table (R50)", () => {
     expect(sent.meetings.auto_transcribe).toBe(true);
   });
 
+  it("asks before a shorter retention deletes entries (Handy #1262)", async () => {
+    const { calls, container } = renderRoute("/settings", { override: { historyRetentionPreview: () => 4 } });
+    await screen.findByRole("heading", { name: "Hotkeys" });
+    const row = container.querySelector('[data-field="history.retention"]') as HTMLElement;
+    fireEvent.change(within(row).getByRole("combobox"), { target: { value: "Days7" } });
+    expect(await within(row).findByText(/This will delete 4 entries/)).toBeInTheDocument();
+    expect(callsOf(calls, "historyRetentionPreview")[0].args).toEqual({ retention: "Days7" });
+    expect(callsOf(calls, "setSettings")).toHaveLength(0);
+    fireEvent.click(within(row).getByRole("button", { name: "Cancel" }));
+    expect(within(row).queryByText(/This will delete/)).not.toBeInTheDocument();
+    expect(callsOf(calls, "setSettings")).toHaveLength(0);
+    fireEvent.change(within(row).getByRole("combobox"), { target: { value: "Days30" } });
+    fireEvent.click(await within(row).findByRole("button", { name: "Delete 4" }));
+    await waitFor(() => expect(callsOf(calls, "setSettings")).toHaveLength(1));
+    expect((callsOf(calls, "setSettings")[0].args as { settings: ReturnType<typeof settingsFixture> }).settings.history.retention).toBe("Days30");
+    fireEvent.change(within(row).getByRole("combobox"), { target: { value: "Forever" } });
+    await waitFor(() => expect(callsOf(calls, "setSettings")).toHaveLength(2));
+    expect(callsOf(calls, "historyRetentionPreview")).toHaveLength(2);
+  });
+
   it("captures chords in normalized order", () => {
     const keys = [keyFromEvent({ key: "Meta", code: "MetaLeft" }), keyFromEvent({ key: "Control", code: "ControlLeft" }), keyFromEvent({ key: "K", code: "KeyK" })];
     expect(normalizeChord(keys.filter((k) => k !== null))).toEqual(["Ctrl", "Super", { Char: "k" }]);

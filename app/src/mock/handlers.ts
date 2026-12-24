@@ -329,5 +329,22 @@ export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandH
     },
     openDashboard: () => null,
     quit: () => null,
+    historySetSaved: ({ id, saved }) => {
+      if (!history.some((h) => h.id === id)) throw { code: "not_found", message: "dictation not found" };
+      history = history.map((h) => (h.id === id ? { ...h, saved } : h));
+      return null;
+    },
+    historyRetentionPreview: ({ retention }) => {
+      const days = { Days7: 7, Days30: 30, Days90: 90, Forever: null }[retention];
+      if (days == null) return 0;
+      const cutoff = Date.now() - days * 86_400_000;
+      return history.filter((h) => !h.saved && Date.parse(h.created_at) < cutoff).length;
+    },
+    historyRetranscribe: ({ id }) => {
+      const rec = history.find((h) => h.id === id);
+      if (!rec) throw { code: "not_found", message: "dictation not found" };
+      return rec.raw.replace("cooper net ease", "Kubernetes");
+    },
+    historyAudio: ({ id }) => `${pathsFixture().audio}/dictation-${id}.wav`,
   };
 }
