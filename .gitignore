@@ -14,3 +14,4 @@ app/dist/
 .idea/
 .vscode/
 app/src-tauri/transcribe-libs/
+dist-release/
