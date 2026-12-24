@@ -1,0 +1,76 @@
+use anyhow::{Context, bail};
+use rusqlite::Connection;
+use vf_core::Result;
+
+/// `MIGRATIONS[i]` moves `user_version` from `i` to `i + 1`.
+const MIGRATIONS: &[&str] = &[V1];
+
+pub const VERSION: i64 = MIGRATIONS.len() as i64;
+
+const V1: &str = r#"
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT NOT NULL);
+CREATE TABLE dictations (
+  id INTEGER PRIMARY KEY, created_at TEXT NOT NULL, app_id TEXT,
+  raw TEXT NOT NULL, after_rules TEXT NOT NULL, after_llm TEXT, pasted TEXT NOT NULL, fin TEXT,
+  edit_rate REAL, words INTEGER NOT NULL, chars INTEGER NOT NULL, audio_path TEXT, audio_ms INTEGER NOT NULL,
+  stt_model TEXT NOT NULL, llm_model TEXT, t_stt_ms INTEGER, t_tail_ms INTEGER, t_rules_ms INTEGER,
+  t_llm_ms INTEGER, t_paste_ms INTEGER, delivery TEXT NOT NULL);
+CREATE INDEX dictations_created ON dictations(created_at DESC);
+CREATE VIRTUAL TABLE dictations_fts USING fts5(pasted, fin, content='dictations', content_rowid='id');
+CREATE TRIGGER dictations_fts_ai AFTER INSERT ON dictations BEGIN
+  INSERT INTO dictations_fts(rowid, pasted, fin) VALUES (new.id, new.pasted, new.fin);
+END;
+CREATE TRIGGER dictations_fts_ad AFTER DELETE ON dictations BEGIN
+  INSERT INTO dictations_fts(dictations_fts, rowid, pasted, fin) VALUES ('delete', old.id, old.pasted, old.fin);
+END;
+CREATE TRIGGER dictations_fts_au AFTER UPDATE OF pasted, fin ON dictations BEGIN
+  INSERT INTO dictations_fts(dictations_fts, rowid, pasted, fin) VALUES ('delete', old.id, old.pasted, old.fin);
+  INSERT INTO dictations_fts(rowid, pasted, fin) VALUES (new.id, new.pasted, new.fin);
+END;
+CREATE TABLE dictionary (
+  id INTEGER PRIMARY KEY, term TEXT NOT NULL, heard_as TEXT NOT NULL DEFAULT '[]', kind TEXT NOT NULL,
+  expansion TEXT, apps TEXT NOT NULL DEFAULT '[]', source TEXT NOT NULL, status TEXT NOT NULL,
+  stt_bias INTEGER NOT NULL DEFAULT 1, case_sensitive INTEGER NOT NULL DEFAULT 0,
+  hits INTEGER NOT NULL DEFAULT 0, misses INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL, last_used_at TEXT, UNIQUE(term, kind));
+CREATE TABLE rules (
+  id INTEGER PRIMARY KEY, entry_id INTEGER REFERENCES dictionary(id) ON DELETE CASCADE,
+  pattern TEXT NOT NULL, mode TEXT NOT NULL, replace TEXT NOT NULL, apps TEXT NOT NULL DEFAULT '[]',
+  priority INTEGER NOT NULL DEFAULT 0, phase TEXT NOT NULL, status TEXT NOT NULL,
+  hit_count INTEGER NOT NULL DEFAULT 0, last_hit_at TEXT);
+CREATE INDEX rules_entry ON rules(entry_id);
+CREATE TABLE corrections (
+  id INTEGER PRIMARY KEY, dictation_id INTEGER REFERENCES dictations(id) ON DELETE CASCADE,
+  via TEXT NOT NULL, pasted TEXT NOT NULL, fin TEXT NOT NULL, ops TEXT NOT NULL,
+  edit_distance_words INTEGER NOT NULL, edit_rate REAL NOT NULL, stage TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE INDEX corrections_dictation ON corrections(dictation_id);
+CREATE TABLE providers (id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, base_url TEXT NOT NULL, default_model TEXT);
+CREATE TABLE recordings (
+  id INTEGER PRIMARY KEY, title TEXT, audio_path TEXT NOT NULL, duration_ms INTEGER NOT NULL DEFAULT 0,
+  channels INTEGER NOT NULL, sample_rate INTEGER NOT NULL DEFAULT 16000, sources TEXT NOT NULL,
+  language TEXT, state TEXT NOT NULL, transcript_state TEXT NOT NULL, transcript_model TEXT,
+  summary TEXT, summary_state TEXT NOT NULL, summary_model TEXT, notes TEXT, tags TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, imported_from_v1 INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX recordings_created ON recordings(created_at DESC);
+CREATE TABLE recording_segments (
+  id INTEGER PRIMARY KEY, recording_id INTEGER NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
+  start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL, speaker TEXT NOT NULL, text TEXT NOT NULL);
+CREATE INDEX recording_segments_recording ON recording_segments(recording_id, start_ms);
+"#;
+
+pub fn migrate(conn: &mut Connection) -> Result<()> {
+    let current: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if current > VERSION {
+        bail!("database schema version {current} is newer than this build supports ({VERSION})");
+    }
+    for (from, sql) in MIGRATIONS.iter().enumerate().skip(current as usize) {
+        let to = from + 1;
+        let tx = conn.transaction()?;
+        tx.execute_batch(sql).with_context(|| format!("migration {from} -> {to}"))?;
+        tx.pragma_update(None, "user_version", to as i64)?;
+        tx.commit()?;
+        log::info!("store migrated to schema {to}");
+    }
+    Ok(())
+}

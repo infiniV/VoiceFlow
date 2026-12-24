@@ -1,157 +1,99 @@
-#![allow(unused_variables, dead_code)] // W0 stub: U1.store removes this.
 //! SQLite store (CONTRACTS §6): migrations on `user_version`, one repo per table, and the v1 importer.
 
-use std::path::{Path, PathBuf};
-use vf_core::{
-    CorrectionEvent, DictationId, DictationRecord, DictionaryEntry, EntryId, EntryStatus, HistoryQuery, MeetingSegment,
-    Page, Provider, ProviderId, Recording, RecordingId, ReplacementRule, Result, Retention, Settings, Stats,
-};
+mod codec;
+mod dictations;
+mod import;
+mod learning;
+mod meetings;
+mod schema;
+
+use anyhow::{Context, ensure};
+use rusqlite::{Connection, OptionalExtension, params};
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
+use vf_core::{ProviderId, Result, Settings};
+
+pub use schema::VERSION as SCHEMA_VERSION;
 
 /// One WAL database. `Send + Sync`; every method is short and blocking.
-pub struct Store {}
+pub struct Store {
+    conn: Mutex<Connection>,
+}
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ImportReport {
     pub dictations: u32,
     pub recordings: u32,
     pub segments: u32,
+    /// The mapped v1 settings were written to the store (only when it held no settings document yet).
     pub settings: bool,
     /// The mapped v1 settings, when there were any.
     pub v1_settings: Option<Settings>,
-    /// v1 LLM presets that had a keyring entry to move (`VoiceFlow / llm:<preset>`), with their new provider ids.
+    /// v1 LLM presets whose keyring entry (`VoiceFlow / llm:<preset>`) should move to `provider:<id>`, with their
+    /// new provider ids. The store cannot see the keyring, so this lists every v1 preset; the runtime moves the
+    /// entries that exist.
     pub keyring: Vec<(String, ProviderId)>,
 }
 
 impl Store {
     /// Opens or creates the database and runs pending migrations.
     pub fn open(path: &Path) -> Result<Store> {
-        todo!()
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+        }
+        let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
+        let mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
+        ensure!(mode.eq_ignore_ascii_case("wal"), "could not enable WAL on {} (got {mode})", path.display());
+        Self::init(conn)
     }
 
     pub fn open_in_memory() -> Result<Store> {
-        todo!()
+        Self::init(Connection::open_in_memory()?)
+    }
+
+    fn init(mut conn: Connection) -> Result<Store> {
+        conn.busy_timeout(Duration::from_secs(5))?;
+        conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;")?;
+        schema::migrate(&mut conn)?;
+        Ok(Store { conn: Mutex::new(conn) })
+    }
+
+    fn db(&self) -> MutexGuard<'_, Connection> {
+        self.conn.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn meta(&self, key: &str) -> Result<Option<String>> {
-        todo!()
-    }
-    pub fn set_meta(&self, key: &str, value: &str) -> Result<()> {
-        todo!()
+        Ok(self.db().query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0)).optional()?)
     }
 
-    // settings
+    pub fn set_meta(&self, key: &str, value: &str) -> Result<()> {
+        self.db().execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
     /// The stored document, or `Settings::default()` when there is none.
     pub fn settings(&self) -> Result<Settings> {
-        todo!()
+        let json: Option<String> =
+            self.db().query_row("SELECT json FROM settings WHERE id = 1", [], |r| r.get(0)).optional()?;
+        match json {
+            Some(json) => serde_json::from_str(&json).context("parsing stored settings"),
+            None => Ok(Settings::default()),
+        }
     }
+
     pub fn save_settings(&self, s: &Settings) -> Result<()> {
-        todo!()
+        save_settings(&self.db(), s)
     }
+}
 
-    // dictations
-    pub fn insert_dictation(&self, d: &DictationRecord, audio_path: Option<&Path>) -> Result<DictationId> {
-        todo!()
-    }
-    pub fn dictation(&self, id: DictationId) -> Result<Option<DictationRecord>> {
-        todo!()
-    }
-    pub fn last_dictation(&self) -> Result<Option<DictationRecord>> {
-        todo!()
-    }
-    /// Newest first; `search` runs FTS over pasted and fin.
-    pub fn list_dictations(&self, q: &HistoryQuery) -> Result<Page<DictationRecord>> {
-        todo!()
-    }
-    pub fn set_fin(&self, id: DictationId, fin: &str, edit_rate: f32) -> Result<()> {
-        todo!()
-    }
-    pub fn delete_dictation(&self, id: DictationId) -> Result<()> {
-        todo!()
-    }
-    /// Deletes rows older than the retention window relative to `now` (RFC 3339) and returns their audio paths.
-    pub fn apply_retention(&self, retention: Retention, now: &str) -> Result<Vec<PathBuf>> {
-        todo!()
-    }
-    pub fn stats(&self, today: &str) -> Result<Stats> {
-        todo!()
-    }
-    /// Edit rates of the last `n` dictations that have a `fin`.
-    pub fn recent_edit_rates(&self, n: u32) -> Result<Vec<f32>> {
-        todo!()
-    }
-
-    // dictionary
-    pub fn dictionary(&self) -> Result<Vec<DictionaryEntry>> {
-        todo!()
-    }
-    /// Inserts when `id` is 0, else updates. Returns the id.
-    pub fn upsert_entry(&self, e: &DictionaryEntry) -> Result<EntryId> {
-        todo!()
-    }
-    pub fn set_entry_status(&self, id: EntryId, status: EntryStatus) -> Result<()> {
-        todo!()
-    }
-    pub fn delete_entry(&self, id: EntryId) -> Result<()> {
-        todo!()
-    }
-
-    // rules
-    pub fn rules(&self) -> Result<Vec<ReplacementRule>> {
-        todo!()
-    }
-    /// Inserts when `id` is 0, else updates. Returns the id.
-    pub fn upsert_rule(&self, r: &ReplacementRule) -> Result<i64> {
-        todo!()
-    }
-    pub fn record_rule_hits(&self, ids: &[i64], now: &str) -> Result<()> {
-        todo!()
-    }
-
-    // corrections
-    pub fn insert_correction(&self, c: &CorrectionEvent) -> Result<i64> {
-        todo!()
-    }
-    pub fn corrections(&self, limit: u32) -> Result<Vec<CorrectionEvent>> {
-        todo!()
-    }
-
-    // providers
-    pub fn providers(&self) -> Result<Vec<Provider>> {
-        todo!()
-    }
-    pub fn upsert_provider(&self, p: &Provider) -> Result<()> {
-        todo!()
-    }
-    pub fn delete_provider(&self, id: &ProviderId) -> Result<()> {
-        todo!()
-    }
-
-    // recordings
-    /// Inserts with a new id (the given id is ignored) and returns it.
-    pub fn insert_recording(&self, r: &Recording) -> Result<RecordingId> {
-        todo!()
-    }
-    pub fn update_recording(&self, r: &Recording) -> Result<()> {
-        todo!()
-    }
-    pub fn recording(&self, id: RecordingId) -> Result<Option<Recording>> {
-        todo!()
-    }
-    pub fn recordings(&self) -> Result<Vec<Recording>> {
-        todo!()
-    }
-    pub fn delete_recording(&self, id: RecordingId) -> Result<()> {
-        todo!()
-    }
-    pub fn set_segments(&self, id: RecordingId, segs: &[MeetingSegment]) -> Result<()> {
-        todo!()
-    }
-    pub fn segments(&self, id: RecordingId) -> Result<Vec<MeetingSegment>> {
-        todo!()
-    }
-
-    /// Imports `~/.VoiceFlow/VoiceFlow.db` once (CONTRACTS §6). Opens it read-only and never writes to it.
-    pub fn import_v1(&self, v1_db: &Path) -> Result<ImportReport> {
-        todo!()
-    }
+fn save_settings(conn: &Connection, s: &Settings) -> Result<()> {
+    conn.execute(
+        "INSERT INTO settings (id, json) VALUES (1, ?1) ON CONFLICT(id) DO UPDATE SET json = excluded.json",
+        [serde_json::to_string(s)?],
+    )?;
+    Ok(())
 }

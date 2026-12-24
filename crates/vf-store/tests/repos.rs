@@ -1,0 +1,447 @@
+use std::path::{Path, PathBuf};
+use vf_core::*;
+use vf_store::Store;
+
+fn dictation(created_at: &str, pasted: &str) -> DictationRecord {
+    DictationRecord {
+        id: None,
+        created_at: created_at.into(),
+        app: Some(AppId("foot".into())),
+        raw: format!("um {pasted}"),
+        after_rules: pasted.into(),
+        after_llm: Some(format!("{pasted}.")),
+        pasted: pasted.into(),
+        fin: None,
+        edit_rate: None,
+        audio_ms: 1500,
+        stt_model: ModelId("cohere-2-nano-q8".into()),
+        llm_model: Some("llama".into()),
+        t_stt_ms: 120,
+        t_tail_ms: 40,
+        t_rules_ms: 2,
+        t_llm_ms: Some(300),
+        t_paste_ms: 18,
+        delivery: Delivery::Pasted { method: InjectMethod::VirtualKeyboard },
+    }
+}
+
+fn touch(dir: &Path, name: &str) -> PathBuf {
+    let p = dir.join(name);
+    std::fs::write(&p, b"RIFF").unwrap();
+    p
+}
+
+#[test]
+fn store_is_send_and_sync() {
+    fn check<T: Send + Sync>() {}
+    check::<Store>();
+}
+
+#[test]
+fn open_creates_wal_schema_v1_and_reopens() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("nested/voiceflow.db");
+    {
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.meta("k").unwrap(), None);
+        s.set_meta("k", "v1").unwrap();
+        s.set_meta("k", "v2").unwrap();
+    }
+    let s = Store::open(&path).unwrap();
+    assert_eq!(s.meta("k").unwrap().as_deref(), Some("v2"));
+    drop(s);
+    let raw = rusqlite::Connection::open(&path).unwrap();
+    let v: i64 = raw.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+    let mode: String = raw.query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
+    assert_eq!((v, mode.as_str()), (vf_store::SCHEMA_VERSION, "wal"));
+    assert_eq!(vf_store::SCHEMA_VERSION, 1);
+}
+
+#[test]
+fn newer_schema_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("voiceflow.db");
+    rusqlite::Connection::open(&path).unwrap().pragma_update(None, "user_version", 99).unwrap();
+    let err = Store::open(&path).err().expect("must refuse").to_string();
+    assert!(err.contains("newer"), "{err}");
+}
+
+#[test]
+fn settings_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("voiceflow.db");
+    let s = Store::open(&path).unwrap();
+    assert_eq!(s.settings().unwrap(), Settings::default());
+    let mut doc = Settings::default();
+    doc.ui.theme = Theme::Dark;
+    doc.history.retention = Retention::Days7;
+    doc.hotkeys.toggle = Some("Ctrl+Shift+F9".parse().unwrap());
+    doc.text.cleanup.provider = Some(ProviderId("groq".into()));
+    s.save_settings(&doc).unwrap();
+    doc.output.prepend_space = true;
+    s.save_settings(&doc).unwrap();
+    drop(s);
+    assert_eq!(Store::open(&path).unwrap().settings().unwrap(), doc);
+}
+
+#[test]
+fn dictation_round_trip_fin_and_delete_with_audio() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Store::open(&dir.path().join("voiceflow.db")).unwrap();
+    let audio = touch(dir.path(), "a.wav");
+    let d = dictation("2026-12-24T10:00:00Z", "hello brave new world");
+    let id = s.insert_dictation(&d, Some(&audio)).unwrap();
+    let back = s.dictation(id).unwrap().unwrap();
+    assert_eq!(back, DictationRecord { id: Some(id), ..d.clone() });
+    assert_eq!(s.dictation_audio(id).unwrap(), Some(audio.clone()));
+
+    let mut bare = dictation("2026-12-24T11:00:00Z", "second");
+    bare.app = None;
+    bare.after_llm = None;
+    bare.llm_model = None;
+    bare.t_llm_ms = None;
+    bare.delivery = Delivery::Copied { reason: "no injector".into() };
+    let id2 = s.insert_dictation(&bare, None).unwrap();
+    assert_eq!(s.dictation(id2).unwrap().unwrap(), DictationRecord { id: Some(id2), ..bare });
+    assert_eq!(s.last_dictation().unwrap().unwrap().id, Some(id2));
+    assert_eq!(s.dictation_audio(id2).unwrap(), None);
+
+    s.set_fin(id, "hello brave old world", 0.25).unwrap();
+    let back = s.dictation(id).unwrap().unwrap();
+    assert_eq!((back.fin.as_deref(), back.edit_rate), (Some("hello brave old world"), Some(0.25)));
+    assert_eq!(s.recent_edit_rates(10).unwrap(), vec![0.25]);
+    assert!(s.set_fin(DictationId(999), "x", 0.0).is_err());
+
+    s.insert_correction(&CorrectionEvent {
+        dictation: id,
+        via: EntrySource::HistoryEdit,
+        pasted: d.pasted.clone(),
+        fin: "hello brave old world".into(),
+        ops: vec![EditOp::Sub { from: "new".into(), to: "old".into(), at: 2 }],
+        edit_distance_words: 1,
+        edit_rate: 0.25,
+        stage: Stage::Stt,
+        created_at: "2026-12-24T10:01:00Z".into(),
+    })
+    .unwrap();
+    s.delete_dictation(id).unwrap();
+    assert_eq!(s.dictation(id).unwrap(), None);
+    assert!(!audio.exists(), "audio deleted with the row");
+    assert!(s.corrections(10).unwrap().is_empty(), "corrections cascade");
+    s.delete_dictation(id).unwrap();
+}
+
+#[test]
+fn history_search_pages_and_tracks_edits() {
+    let s = Store::open_in_memory().unwrap();
+    let texts = [
+        "deploy the kubernetes cluster",
+        "lunch at noon",
+        "kubernetes pods are pending",
+        "write the quarterly report",
+        "Kubernetes upgrade tonight",
+    ];
+    let ids: Vec<_> = texts
+        .iter()
+        .enumerate()
+        .map(|(i, t)| s.insert_dictation(&dictation(&format!("2026-12-2{i}T09:00:00Z"), t), None).unwrap())
+        .collect();
+
+    let all = s.list_dictations(&HistoryQuery::default()).unwrap();
+    assert_eq!(all.total, 5);
+    assert_eq!(
+        all.items.iter().map(|d| d.id.unwrap()).collect::<Vec<_>>(),
+        ids.iter().rev().copied().collect::<Vec<_>>()
+    );
+
+    let q = |search: &str, offset, limit| {
+        s.list_dictations(&HistoryQuery { search: Some(search.into()), offset, limit }).unwrap()
+    };
+    let hits = q("kubernetes", 0, 0);
+    assert_eq!(hits.total, 3);
+    assert_eq!(hits.items.iter().map(|d| d.id.unwrap()).collect::<Vec<_>>(), vec![ids[4], ids[2], ids[0]]);
+    let page = q("kube", 1, 1);
+    assert_eq!((page.total, page.items.len(), page.items[0].id), (3, 1, Some(ids[2])));
+    assert_eq!(q("kubernetes pending", 0, 10).total, 1);
+    assert_eq!(q("\"OR NOT* ( ", 0, 10).total, 0, "FTS syntax in user text is quoted, not parsed");
+    assert_eq!(q(" ?! ", 0, 10).total, 0);
+    assert_eq!(s.list_dictations(&HistoryQuery { search: Some("   ".into()), offset: 0, limit: 2 }).unwrap().total, 5);
+
+    s.set_fin(ids[1], "lunch at one with kubernetes folks", 0.4).unwrap();
+    assert_eq!(q("kubernetes", 0, 0).total, 4, "fin is indexed");
+    s.set_fin(ids[1], "lunch at one", 0.2).unwrap();
+    assert_eq!(q("kubernetes", 0, 0).total, 3, "old fin leaves the index");
+    s.delete_dictation(ids[0]).unwrap();
+    assert_eq!(q("kubernetes", 0, 0).total, 2, "deleted rows leave the index");
+}
+
+#[test]
+fn retention_deletes_old_rows_and_their_audio() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Store::open(&dir.path().join("voiceflow.db")).unwrap();
+    let now = "2026-12-24T12:00:00+05:00";
+    let rows = [
+        ("2026-09-01T12:00:00Z", "a100", true),
+        ("2026-11-14T12:00:00+05:00", "a40", true),
+        ("2026-11-20T09:00:00", "v1 local 34d", false),
+        ("2026-12-14T12:00:00Z", "a10", true),
+        ("2026-12-23T12:00:00Z", "a1", true),
+    ];
+    let mut files = Vec::new();
+    for (at, name, with_audio) in rows {
+        let audio = with_audio.then(|| touch(dir.path(), &format!("{name}.wav")));
+        s.insert_dictation(&dictation(at, name), audio.as_deref()).unwrap();
+        files.push(audio);
+    }
+    assert!(s.apply_retention(Retention::Forever, now).unwrap().is_empty());
+    assert_eq!(s.list_dictations(&HistoryQuery::default()).unwrap().total, 5);
+
+    let mut gone = s.apply_retention(Retention::Days30, now).unwrap();
+    gone.sort();
+    let mut want = vec![files[0].clone().unwrap(), files[1].clone().unwrap()];
+    want.sort();
+    assert_eq!(gone, want);
+    assert!(want.iter().all(|p| !p.exists()));
+    assert!(files[3].as_ref().unwrap().exists() && files[4].as_ref().unwrap().exists());
+    let left: Vec<String> =
+        s.list_dictations(&HistoryQuery::default()).unwrap().items.into_iter().map(|d| d.pasted).collect();
+    assert_eq!(left, vec!["a1", "a10"], "the audio-less v1 row is deleted too");
+
+    let gone = s.apply_retention(Retention::Days7, now).unwrap();
+    assert_eq!(gone, vec![files[3].clone().unwrap()]);
+    assert_eq!(s.list_dictations(&HistoryQuery::default()).unwrap().total, 1);
+    assert_eq!(s.list_dictations(&HistoryQuery { search: Some("a10".into()), ..Default::default() }).unwrap().total, 0);
+    assert!(s.apply_retention(Retention::Days7, "not a date").is_err());
+}
+
+#[test]
+fn stats_count_words_today_and_median_latency() {
+    let s = Store::open_in_memory().unwrap();
+    assert_eq!(s.stats("2026-12-24").unwrap(), Stats::default());
+    let mut a = dictation("2026-12-23T09:00:00Z", "one two three");
+    (a.t_tail_ms, a.t_rules_ms, a.t_paste_ms) = (100, 0, 0);
+    let mut b = dictation("2026-12-24T09:00:00Z", "four five");
+    (b.t_tail_ms, b.t_rules_ms, b.t_paste_ms) = (10, 10, 10);
+    let mut c = dictation("2026-12-24T10:00:00+05:00", "six");
+    (c.t_tail_ms, c.t_rules_ms, c.t_paste_ms) = (50, 5, 5);
+    for d in [&a, &b, &c] {
+        s.insert_dictation(d, None).unwrap();
+    }
+    let st = s.stats("2026-12-24T23:00:00Z").unwrap();
+    assert_eq!(
+        st,
+        Stats { dictations: 3, words: 6, audio_ms: 4500, words_today: 3, release_to_paste_p50_ms: Some(60) }
+    );
+    s.insert_dictation(&dictation("2026-12-24T11:00:00Z", "seven"), None).unwrap();
+    assert_eq!(s.stats("2026-12-24").unwrap().release_to_paste_p50_ms, Some(60), "even count averages the middle two");
+}
+
+fn entry(term: &str) -> DictionaryEntry {
+    DictionaryEntry {
+        id: EntryId(0),
+        term: term.into(),
+        heard_as: vec!["cuber netties".into(), "cube ernetes".into()],
+        kind: EntryKind::Replacement,
+        expansion: Some("k8s".into()),
+        apps: vec![AppId("code".into())],
+        source: EntrySource::FixLast,
+        status: EntryStatus::Candidate,
+        stt_bias: true,
+        case_sensitive: false,
+        hits: 3,
+        misses: 1,
+        created_at: "2026-12-24T09:00:00Z".into(),
+        last_used_at: None,
+    }
+}
+
+fn rule(entry: Option<EntryId>, pattern: &str, priority: i32) -> ReplacementRule {
+    ReplacementRule {
+        id: 0,
+        entry,
+        pattern: pattern.into(),
+        mode: MatchMode::WordCi,
+        replace: "Kubernetes".into(),
+        apps: vec![],
+        priority,
+        phase: RulePhase::Both,
+        status: EntryStatus::Active,
+        hit_count: 0,
+        last_hit_at: None,
+    }
+}
+
+#[test]
+fn dictionary_and_rules_round_trip() {
+    let s = Store::open_in_memory().unwrap();
+    let e = entry("Kubernetes");
+    let id = s.upsert_entry(&e).unwrap();
+    assert_eq!(s.dictionary().unwrap(), vec![DictionaryEntry { id, ..e.clone() }]);
+    assert!(s.upsert_entry(&e).is_err(), "UNIQUE(term, kind)");
+    let mut vocab = entry("Kubernetes");
+    vocab.kind = EntryKind::Vocab;
+    vocab.expansion = None;
+    vocab.stt_bias = false;
+    vocab.case_sensitive = true;
+    let vid = s.upsert_entry(&vocab).unwrap();
+
+    let mut changed = DictionaryEntry { id, ..e.clone() };
+    changed.heard_as.push("koobernetes".into());
+    changed.last_used_at = Some("2026-12-24T10:00:00Z".into());
+    changed.kind = EntryKind::Snippet;
+    changed.source = EntrySource::Import;
+    assert_eq!(s.upsert_entry(&changed).unwrap(), id);
+    s.set_entry_status(id, EntryStatus::Active).unwrap();
+    changed.status = EntryStatus::Active;
+    assert_eq!(s.dictionary().unwrap(), vec![changed, DictionaryEntry { id: vid, ..vocab }]);
+    assert!(s.set_entry_status(EntryId(999), EntryStatus::Rejected).is_err());
+    assert!(s.upsert_entry(&DictionaryEntry { id: EntryId(999), ..e }).is_err());
+
+    let r1 = rule(Some(id), "cuber netties", 1);
+    let r1_id = s.upsert_rule(&r1).unwrap();
+    let mut r2 = rule(None, "kube", 5);
+    r2.mode = MatchMode::Fuzzy;
+    r2.phase = RulePhase::PostLlm;
+    r2.apps = vec![AppId("foot".into())];
+    r2.status = EntryStatus::Candidate;
+    let r2_id = s.upsert_rule(&r2).unwrap();
+    let r2 = ReplacementRule { id: r2_id, ..r2 };
+    let mut r1 = ReplacementRule { id: r1_id, ..r1 };
+    assert_eq!(s.rules().unwrap(), vec![r2.clone(), r1.clone()], "priority order");
+
+    s.record_rule_hits(&[r1_id, r1_id], "2026-12-24T11:00:00Z").unwrap();
+    r1.hit_count = 2;
+    r1.last_hit_at = Some("2026-12-24T11:00:00Z".into());
+    assert_eq!(s.rules().unwrap()[1], r1);
+    r1.mode = MatchMode::Exact;
+    r1.phase = RulePhase::PostStt;
+    r1.priority = 9;
+    s.upsert_rule(&r1).unwrap();
+    assert_eq!(s.rules().unwrap(), vec![r1, r2.clone()]);
+
+    s.delete_entry(id).unwrap();
+    assert_eq!(s.rules().unwrap(), vec![r2], "rules made from an entry go with it");
+    assert_eq!(s.dictionary().unwrap().len(), 1);
+}
+
+#[test]
+fn corrections_round_trip_newest_first() {
+    let s = Store::open_in_memory().unwrap();
+    let d = s.insert_dictation(&dictation("2026-12-24T09:00:00Z", "a b c"), None).unwrap();
+    let mk = |i: u32, stage| CorrectionEvent {
+        dictation: d,
+        via: EntrySource::FixLast,
+        pasted: "a b c".into(),
+        fin: format!("a b c{i}"),
+        ops: vec![
+            EditOp::Ins { to: "x".into(), at: i },
+            EditOp::Del { from: "b".into(), at: 1 },
+            EditOp::Sub { from: "c".into(), to: format!("c{i}"), at: 2 },
+        ],
+        edit_distance_words: i,
+        edit_rate: 0.5,
+        stage,
+        created_at: format!("2026-12-24T09:0{i}:00Z"),
+    };
+    let (c1, c2, c3) = (mk(1, Stage::Stt), mk(2, Stage::Rules), mk(3, Stage::Llm));
+    for c in [&c1, &c2, &c3] {
+        s.insert_correction(c).unwrap();
+    }
+    assert_eq!(s.corrections(2).unwrap(), vec![c3.clone(), c2.clone()]);
+    assert_eq!(s.corrections(10).unwrap(), vec![c3, c2, c1]);
+}
+
+#[test]
+fn providers_round_trip() {
+    let s = Store::open_in_memory().unwrap();
+    let mut groq = Provider {
+        id: ProviderId("groq".into()),
+        kind: ProviderKind::OpenAiCompatible,
+        name: "Groq".into(),
+        base_url: "https://api.groq.com/openai/v1".into(),
+        default_model: None,
+    };
+    let claude = Provider {
+        id: ProviderId("anthropic".into()),
+        kind: ProviderKind::Anthropic,
+        name: "Anthropic".into(),
+        base_url: "https://api.anthropic.com".into(),
+        default_model: Some("claude-haiku-5-5".into()),
+    };
+    s.upsert_provider(&groq).unwrap();
+    s.upsert_provider(&claude).unwrap();
+    groq.default_model = Some("llama".into());
+    groq.base_url = "http://proxy/v1".into();
+    s.upsert_provider(&groq).unwrap();
+    assert_eq!(s.providers().unwrap(), vec![claude.clone(), groq]);
+    s.delete_provider(&ProviderId("groq".into())).unwrap();
+    assert_eq!(s.providers().unwrap(), vec![claude]);
+}
+
+fn recording(title: &str, created_at: &str) -> Recording {
+    Recording {
+        id: RecordingId(0),
+        title: Some(title.into()),
+        audio_path: PathBuf::from(format!("/rec/{title}.wav")),
+        duration_ms: 60_000,
+        channels: 2,
+        sources: vec![DeviceKind::Mic, DeviceKind::Loopback],
+        state: RecordingState::Recording,
+        transcript: JobState::Running { progress: 0.5 },
+        summary: JobState::Failed { error: "timeout".into() },
+        summary_text: None,
+        notes: Some("notes".into()),
+        created_at: created_at.into(),
+        updated_at: created_at.into(),
+        imported_from_v1: false,
+    }
+}
+
+#[test]
+fn recordings_and_segments_round_trip() {
+    let s = Store::open_in_memory().unwrap();
+    let a = recording("standup", "2026-12-23T09:00:00Z");
+    let mut b = recording("retro", "2026-12-24T09:00:00Z");
+    b.title = None;
+    b.channels = 1;
+    b.sources = vec![DeviceKind::Loopback];
+    b.state = RecordingState::Recovered;
+    b.transcript = JobState::Queued;
+    b.summary = JobState::Idle;
+    b.notes = None;
+    b.imported_from_v1 = true;
+    let a_id = s.insert_recording(&Recording { id: RecordingId(77), ..a.clone() }).unwrap();
+    let b_id = s.insert_recording(&b).unwrap();
+    assert_ne!(a_id, RecordingId(77));
+    let mut a = Recording { id: a_id, ..a };
+    let b = Recording { id: b_id, ..b };
+    assert_eq!(s.recording(a_id).unwrap().as_ref(), Some(&a));
+    assert_eq!(s.recordings().unwrap(), vec![b.clone(), a.clone()]);
+
+    a.state = RecordingState::Finished;
+    a.transcript = JobState::Done;
+    a.summary = JobState::Done;
+    a.summary_text = Some("## TL;DR".into());
+    a.title = Some("Standup".into());
+    a.duration_ms = 61_234;
+    a.updated_at = "2026-12-23T10:00:00Z".into();
+    s.update_recording(&a).unwrap();
+    assert_eq!(s.recording(a_id).unwrap(), Some(a.clone()));
+    assert!(s.update_recording(&Recording { id: RecordingId(999), ..a.clone() }).is_err());
+
+    let segs = vec![
+        MeetingSegment { start_ms: 2000, end_ms: 3000, speaker: Speaker::Them, text: "hi".into() },
+        MeetingSegment { start_ms: 0, end_ms: 1500, speaker: Speaker::Me, text: "hello".into() },
+        MeetingSegment { start_ms: 3100, end_ms: 4000, speaker: Speaker::Unknown, text: "ok".into() },
+    ];
+    s.set_segments(a_id, &segs).unwrap();
+    assert_eq!(s.segments(a_id).unwrap(), vec![segs[1].clone(), segs[0].clone(), segs[2].clone()]);
+    s.set_segments(a_id, &segs[2..]).unwrap();
+    assert_eq!(s.segments(a_id).unwrap(), vec![segs[2].clone()]);
+    assert!(s.segments(b_id).unwrap().is_empty());
+
+    s.delete_recording(a_id).unwrap();
+    assert_eq!(s.recording(a_id).unwrap(), None);
+    assert!(s.segments(a_id).unwrap().is_empty(), "segments cascade");
+    assert_eq!(s.recordings().unwrap(), vec![b]);
+}
