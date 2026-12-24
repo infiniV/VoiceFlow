@@ -5949,6 +5949,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "vf-context"
+version = "2.0.0"
+dependencies = [
+ "log",
+ "tempfile",
+ "vf-text",
+]
+
+[[package]]
 name = "vf-core"
 version = "2.0.0"
 dependencies = [
@@ -6133,6 +6142,7 @@ dependencies = [
  "transcribe-cpp",
  "uuid",
  "vf-audio",
+ "vf-context",
  "vf-core",
  "vf-input",
  "vf-llm",

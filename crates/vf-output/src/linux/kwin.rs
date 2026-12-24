@@ -61,7 +61,7 @@ fn window(id: &str, app: &str) -> Option<Window> {
     let app = app.rsplit('/').next().unwrap_or(app);
     let app = app.strip_suffix(".desktop").unwrap_or(app);
     let app = (!app.is_empty()).then(|| AppId(app.into()));
-    (!id.is_empty()).then(|| Window { id: id.into(), app })
+    (!id.is_empty()).then(|| Window { id: id.into(), app, pid: None })
 }
 
 /// Follows the window in front until it is dropped.

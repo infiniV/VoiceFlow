@@ -97,6 +97,7 @@ async fn active_of(conn: &Connection, app: &Object) -> Result<Option<Window>> {
             return Ok(Some(Window {
                 id: format!("{}{}", window.0, window.1),
                 app: (!app.0.is_empty()).then_some(app),
+                pid: None,
             }));
         }
     }

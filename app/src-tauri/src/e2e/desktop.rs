@@ -12,6 +12,8 @@ use vf_output::desk::{Content, window};
 struct Win {
     id: String,
     app: Option<String>,
+    /// The process behind it, for the names of its project.
+    pid: Option<u32>,
 }
 
 /// Everything is optional; what is left out stays as it is.
@@ -36,7 +38,7 @@ pub fn change(app: &AppHandle, change: Change) -> Result<Value, AppError> {
         core.output.desk().ok_or_else(|| AppError::new("unsupported", "only a headless run has this desktop"))?;
     Ok(desk.with(|s| {
         if let Some(w) = change.focus {
-            s.focus = Some(window(&w.id, w.app.as_deref()));
+            s.focus = Some(vf_output::Window { pid: w.pid, ..window(&w.id, w.app.as_deref()) });
         }
         if let Some(ms) = change.late_ms {
             s.late = (ms > 0).then(|| Duration::from_millis(ms));

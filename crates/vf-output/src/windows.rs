@@ -105,7 +105,7 @@ impl Desktop for Win {
     fn focused(&self) -> Option<Window> {
         // SAFETY: GetForegroundWindow has no preconditions.
         let hwnd = unsafe { GetForegroundWindow() } as usize;
-        (hwnd != 0).then(|| Window { id: hwnd.to_string(), app: focused_app() })
+        (hwnd != 0).then(|| Window { id: hwnd.to_string(), app: focused_app(), pid: foreground_pid() })
     }
 
     fn blocked(&self) -> Option<String> {

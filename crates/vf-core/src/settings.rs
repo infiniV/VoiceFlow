@@ -101,6 +101,8 @@ pub struct Text {
     pub fillers: bool,
     pub spoken_punctuation: bool,
     pub scratch_that: bool,
+    /// Writes file names the way the project spells them.
+    pub file_names: bool,
     pub cleanup: Cleanup,
 }
 
@@ -308,7 +310,13 @@ impl Default for Stt {
 
 impl Default for Text {
     fn default() -> Self {
-        Text { fillers: true, spoken_punctuation: false, scratch_that: false, cleanup: Cleanup::default() }
+        Text {
+            fillers: true,
+            spoken_punctuation: false,
+            scratch_that: false,
+            file_names: true,
+            cleanup: Cleanup::default(),
+        }
     }
 }
 
@@ -563,6 +571,7 @@ mod tests {
                 fillers: false,
                 spoken_punctuation: true,
                 scratch_that: true,
+                file_names: false,
                 cleanup: Cleanup {
                     enabled: true,
                     provider: Some(ProviderId("groq".into())),

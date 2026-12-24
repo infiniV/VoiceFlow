@@ -359,7 +359,7 @@ mod tests {
     const SINK: InjectMethod = InjectMethod::FileSink;
 
     fn window(id: &str, app: &str) -> Window {
-        Window { id: id.into(), app: Some(AppId(app.into())) }
+        Window { id: id.into(), app: Some(AppId(app.into())), pid: None }
     }
 
     /// A desktop with an editor in front and something on the clipboard.
@@ -431,7 +431,7 @@ mod tests {
     #[test]
     fn a_window_nobody_can_name_leaves_the_text_on_the_clipboard_too() {
         let d = desk();
-        d.with(|s| (s.blind, s.focus) = (true, Some(Window { id: MAIN.into(), app: None })));
+        d.with(|s| (s.blind, s.focus) = (true, Some(Window { id: MAIN.into(), app: None, pid: None })));
         let p = pipeline(&d);
         assert_eq!(p.deliver("hello", None, &Default::default()).unwrap(), Delivery::Sent { method: SINK });
         assert_eq!((d.got(MAIN).as_str(), d.clipboard()), ("hello", text("hello")));

@@ -121,6 +121,18 @@ pub fn after_rules(core: &Core, settings: &Settings, app: Option<&AppId>, raw: &
     vf_text::replace::apply(&text, &core.store.rules().unwrap_or_default(), app, RulePhase::PostStt)
 }
 
+/// `text` with the file names of the project it goes to. Never waits: names that are not read yet are not used. What the
+/// rules in `hits` wrote stays as it is.
+pub fn with_names(core: &Core, names: &vf_context::Found, hits: &[i64], text: String) -> String {
+    let Some(names) = names.now() else { return text };
+    let rules = if hits.is_empty() { Vec::new() } else { core.store.rules().unwrap_or_default() };
+    let keep: Vec<&str> = rules.iter().filter(|r| hits.contains(&r.id)).map(|r| r.replace.as_str()).collect();
+    let t = Instant::now();
+    let (text, written) = names.apply(&text, &keep);
+    log::info!("file names: wrote {written} of {} in {} us", names.len(), t.elapsed().as_micros());
+    text
+}
+
 pub struct Polished {
     pub text: String,
     pub hits: Vec<i64>,

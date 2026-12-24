@@ -1196,6 +1196,8 @@ export type Text_Deserialize = {
 	fillers?: boolean,
 	spoken_punctuation?: boolean,
 	scratch_that?: boolean,
+	/**  Writes file names the way the project spells them. */
+	file_names?: boolean,
 	cleanup?: Cleanup_Deserialize,
 };
 
@@ -1203,6 +1205,8 @@ export type Text_Serialize = {
 	fillers: boolean,
 	spoken_punctuation: boolean,
 	scratch_that: boolean,
+	/**  Writes file names the way the project spells them. */
+	file_names: boolean,
 	cleanup: Cleanup_Serialize,
 };
 

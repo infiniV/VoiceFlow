@@ -139,6 +139,10 @@ pub async fn dispatch(app: AppHandle, command: &str, args: &Value) -> Result<Val
             faults::deafen(arg(args, "decodes")?);
             Ok(Value::Null)
         }
+        "hear" => {
+            faults::hear(arg(args, "text")?);
+            Ok(Value::Null)
+        }
         "fake_mic" => {
             let delay_ms = arg::<Option<u64>>(args, "delay_ms")?.unwrap_or(0);
             let told = arg::<Option<bool>>(args, "told")?.unwrap_or(true);

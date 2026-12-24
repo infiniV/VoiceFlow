@@ -84,7 +84,7 @@ impl Desktop for AnyDesktop {
     fn focused(&self) -> Option<Window> {
         if std::env::var_os("WAYLAND_DISPLAY").is_some() {
             // The protocol has no name for a window that lasts, and titles change while a program runs.
-            toplevel::focused().map(|app| Window { id: app.0.clone(), app: Some(app) })
+            toplevel::focused().map(|app| Window { id: app.0.clone(), app: Some(app), pid: None })
         } else if std::env::var_os("DISPLAY").is_some() {
             x11::focused()
         } else {
