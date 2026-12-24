@@ -76,6 +76,7 @@ export function record(
     after_rules: pasted,
     after_llm: null,
     pasted,
+    pauses: [],
     fin: null,
     edit_rate: null,
     audio_ms: 4200,

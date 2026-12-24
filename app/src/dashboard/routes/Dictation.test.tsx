@@ -44,7 +44,7 @@ describe("the latest take", () => {
 
   it("renders a take without times as one paragraph, and does not offer lost audio", async () => {
     const long = histories.long()[0];
-    renderRoute("/", { history: [{ ...long, pauses: undefined, has_audio: false }] });
+    renderRoute("/", { history: [{ ...long, pauses: [], has_audio: false }] });
     const take = await latest();
     expect(within(take).getByText(/^The upload queue.*unsure about\.$/)).toBeInTheDocument();
     expect(names(take)).toEqual(["Copy", "Fix a word", "Star", "Delete"]);

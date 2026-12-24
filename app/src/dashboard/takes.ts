@@ -1,10 +1,7 @@
-import type { DictationRecord_Serialize, Outcome } from "@/lib/bindings";
+import type { DictationRecord_Serialize as Take, Outcome } from "@/lib/bindings";
 import { clock, dayLabel, timeOfDay, words } from "@/lib/format";
 
-/** A moment the speaker paused: `word` words of `raw` come before it, and the voice comes back at `at_ms`. */
-export type Pause = { word: number; at_ms: number };
-/** Use DictationRecord_Serialize once bindings.ts has `pauses`. */
-export type Take = DictationRecord_Serialize & { pauses?: Pause[] };
+export type { Take };
 
 export const textOf = (t: Take) => t.fin ?? t.pasted;
 export const isRunning = (t: Take) => t.outcome === null;
@@ -99,7 +96,7 @@ export function paragraphs(t: Take): { at_ms: number; text: string }[] {
   let at_ms = 0;
   let last = 0;
   let shift = 0;
-  for (const p of t.pauses ?? []) {
+  for (const p of t.pauses) {
     const before = raw.slice(Math.max(0, p.word - NEAR), p.word);
     const after = raw.slice(p.word, p.word + NEAR);
     let best = { score: 0, at: -1 };
