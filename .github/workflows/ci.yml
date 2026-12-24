@@ -89,6 +89,8 @@ jobs:
           VF_AGENT_RESULTS: ${{ runner.temp }}/e2e
           XDG_RUNTIME_DIR: ${{ runner.temp }}
         run: bash scripts/agent-e2e.sh
+      - name: A dev build beside a release build
+        run: bash scripts/ci/check-isolation.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:

@@ -81,7 +81,25 @@ describe("the page", () => {
     expect(visible()).toHaveLength(13);
     expect(visible()).toEqual(rows.filter((r) => r.group !== "rare").map((r) => r.id));
     fireEvent.click(screen.getByText("Rarely needed"));
-    await waitFor(() => expect(visible()).toEqual(rows.filter((r) => r.id !== "older").map((r) => r.id)));
+    await waitFor(() => expect(visible()).toEqual(rows.filter((r) => r.id !== "older" && r.id !== "v1").map((r) => r.id)));
+  });
+
+  it("copies from the older VoiceFlow when asked, once", async () => {
+    const { calls, find } = await open({}, { v1: true });
+    fireEvent.click(screen.getByText("Rarely needed"));
+    await waitFor(() => expect(find("v1")).toBeInTheDocument());
+    expect(callsOf(calls, "importV1")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    expect(await screen.findByText("Copied 214 dictations and 1 meeting.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Copy" })).toBeNull();
+  });
+
+  it("says why nothing was copied, and can try again", async () => {
+    await open({}, { v1: true, override: { importV1: () => { throw { code: "internal", message: "the disk is full" }; } } });
+    fireEvent.click(screen.getByText("Rarely needed"));
+    fireEvent.click(await screen.findByRole("button", { name: "Copy" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Nothing was copied: the disk is full");
+    expect(screen.getByRole("button", { name: "Copy" })).toBeEnabled();
   });
 
   it.each([

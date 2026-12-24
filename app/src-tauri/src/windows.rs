@@ -3,7 +3,7 @@
 
 use crate::core::Core;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
-use vf_core::{OverlayMethod, Phase};
+use vf_core::{OverlayMethod, Phase, Profile, ProfileKind};
 
 pub const DASHBOARD: &str = "dashboard";
 /// The dashboard's type is sized for a laptop panel; most desktop windows read better a step larger.
@@ -11,6 +11,15 @@ const DASHBOARD_ZOOM: f64 = 1.15;
 pub const OVERLAY: &str = "overlay";
 /// Room for the widest card and its shadow. `scripts/pill-check.mjs` draws every state at this size.
 const OVERLAY_SIZE: (f64, f64) = (400.0, 104.0);
+
+/// Both windows share one webview folder. A test keeps it with the rest of its data.
+fn window<'a>(app: &'a AppHandle, label: &str, url: String) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
+    let w = WebviewWindowBuilder::new(app, label, WebviewUrl::App(url.into()));
+    match Profile::current() {
+        p if p.kind == ProfileKind::Test => w.data_directory(p.data_dir.join("webview")),
+        _ => w,
+    }
+}
 
 pub fn open_dashboard(app: &AppHandle, route: &str) -> tauri::Result<()> {
     if crate::core::headless() {
@@ -26,8 +35,8 @@ pub fn open_dashboard(app: &AppHandle, route: &str) -> tauri::Result<()> {
         return w.set_focus();
     }
     let url = if route.is_empty() { "index.html".to_string() } else { format!("index.html#{route}") };
-    WebviewWindowBuilder::new(app, DASHBOARD, WebviewUrl::App(url.into()))
-        .title("VoiceFlow")
+    window(app, DASHBOARD, url)
+        .title(Profile::current().name)
         .inner_size(1120.0, 760.0)
         .min_inner_size(820.0, 560.0)
         .zoom_hotkeys_enabled(true)
@@ -99,8 +108,8 @@ pub fn on_phase(core: &Core, phase: &Phase) {
 }
 
 fn create_overlay(app: &AppHandle) -> anyhow::Result<()> {
-    let w = WebviewWindowBuilder::new(app, OVERLAY, WebviewUrl::App("overlay.html".into()))
-        .title("VoiceFlow overlay")
+    let w = window(app, OVERLAY, "overlay.html".into())
+        .title(format!("{} overlay", Profile::current().name))
         .inner_size(OVERLAY_SIZE.0, OVERLAY_SIZE.1)
         .decorations(false)
         .transparent(true)

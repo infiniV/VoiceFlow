@@ -54,10 +54,15 @@ export type MockOptions = {
   history?: ReturnType<typeof historyFixture>;
   settings?: Settings_Deserialize;
   notes?: string;
+  /** What the last start says about the user's files. */
+  notices?: string[];
+  /** VoiceFlow 1's history is still there to copy. */
+  v1?: boolean;
 };
 
 export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandHandlers> {
   const live = opts.live ?? false;
+  let v1 = opts.v1 ?? false;
   let settings: Settings_Serialize = deepMerge(settingsFixture(), opts.settings);
   if (opts.onboarded === false) settings.general.onboarding_done = false;
   let history = opts.history ?? historyFixture();
@@ -126,6 +131,12 @@ export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandH
       return loaded ? { model: loaded.spec.id, backend: "vulkan:NVIDIA GeForce RTX 3060 Laptop GPU", load_ms: 812 } : null;
     },
     getPaths: () => pathsFixture(),
+    notices: () => opts.notices ?? [],
+    v1Waiting: () => v1,
+    importV1: () => {
+      v1 = false;
+      return { dictations: 214, meetings: 1 };
+    },
     resetAll: ({ confirm }) => {
       if (confirm !== "RESET") throw { code: "confirm", message: "Type RESET to confirm" };
       settings = settingsFixture();

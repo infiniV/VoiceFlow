@@ -2,13 +2,13 @@
 //! lock; reads the settings database read-only.
 #![allow(clippy::print_stderr, reason = "headless CLI reports progress and errors on stderr")]
 
-use crate::core::{data_dir, now_iso};
+use crate::core::now_iso;
 use anyhow::Context;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use tokio::sync::mpsc;
 use vf_core::{
-    DeviceKind, ExportFormat, JobState, MeetingSegment, ModelId, ModelSpec, ModelStatus, Paths, Recording, RecordingId,
+    DeviceKind, ExportFormat, JobState, MeetingSegment, ModelId, ModelSpec, ModelStatus, Recording, RecordingId,
     RecordingState, Settings, Speaker, SpeechEngine, SttOptions, SttResult, TimedText,
 };
 
@@ -57,7 +57,7 @@ async fn transcribe(
     if !file.is_file() {
         return Err(anyhow::anyhow!("{} is not a file", file.display()).into());
     }
-    let paths = Paths::under(data_dir());
+    let paths = vf_core::Profile::current().paths();
     let settings = match vf_store::read_settings(&paths.db) {
         Ok(s) => s.unwrap_or_default(),
         Err(e) => {

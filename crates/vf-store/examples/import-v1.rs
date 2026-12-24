@@ -27,6 +27,6 @@ fn main() -> anyhow::Result<()> {
     println!("v2 rows: dictations={dictations} recordings={} segments={segments}", recordings.len());
     println!("providers: {:?}", store.providers()?);
     println!("migrated_from_v1: {:?}", store.meta("migrated_from_v1")?);
-    println!("settings: {}", serde_json::to_string(&store.settings()?)?);
+    println!("settings: {}", serde_json::to_string(&store.load_settings()?.0)?);
     Ok(())
 }

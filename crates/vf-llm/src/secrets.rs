@@ -1,12 +1,11 @@
-//! Keyring service `VoiceFlow`, user `provider:<id>`; a 0600 file only when no keyring exists.
+//! The profile's keyring service, user `provider:<id>`; a 0600 file when no keyring exists or the profile has none.
 
 use anyhow::Context;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
-use vf_core::{ProviderId, Result};
+use vf_core::{Profile, ProviderId, Result};
 
-pub const SERVICE: &str = "VoiceFlow";
 const FALLBACK_FILE: &str = "secrets.json";
 
 /// Where API keys live. The default is the OS keyring with the file fallback; tests and embedders [`install`]
@@ -34,16 +33,16 @@ fn is_unavailable(e: &anyhow::Error) -> bool {
     e.downcast_ref::<Unavailable>().is_some()
 }
 
-/// The platform keyring through the `keyring` crate. Returns [`Unavailable`] when the platform has none.
-pub struct OsKeyring;
+/// This service in the platform keyring, through the `keyring` crate. Returns [`Unavailable`] when the platform has none.
+pub struct OsKeyring(pub &'static str);
 
 impl OsKeyring {
-    fn entries(user: &str) -> Result<Vec<keyring::Entry>> {
-        let mut entries = vec![keyring::Entry::new(SERVICE, user).map_err(keyring_err)?];
+    fn entries(&self, user: &str) -> Result<Vec<keyring::Entry>> {
+        let mut entries = vec![keyring::Entry::new(self.0, user).map_err(keyring_err)?];
         // Python keyring on Windows stores later entries under target `<user>@<service>` (v1 used it).
         if cfg!(windows) && user.starts_with(V1_PREFIX) {
-            let target = format!("{user}@{SERVICE}");
-            entries.push(keyring::Entry::new_with_target(&target, SERVICE, user).map_err(keyring_err)?);
+            let target = format!("{user}@{}", self.0);
+            entries.push(keyring::Entry::new_with_target(&target, self.0, user).map_err(keyring_err)?);
         }
         Ok(entries)
     }
@@ -60,7 +59,7 @@ fn keyring_err(e: keyring::Error) -> anyhow::Error {
 
 impl SecretStore for OsKeyring {
     fn get(&self, user: &str) -> Result<Option<String>> {
-        for entry in Self::entries(user)? {
+        for entry in self.entries(user)? {
             match entry.get_password() {
                 Ok(s) => return Ok(Some(s)),
                 Err(keyring::Error::NoEntry) => {}
@@ -71,11 +70,11 @@ impl SecretStore for OsKeyring {
     }
 
     fn set(&self, user: &str, secret: &str) -> Result<()> {
-        keyring::Entry::new(SERVICE, user).and_then(|e| e.set_password(secret)).map_err(keyring_err)
+        keyring::Entry::new(self.0, user).and_then(|e| e.set_password(secret)).map_err(keyring_err)
     }
 
     fn delete(&self, user: &str) -> Result<()> {
-        for entry in Self::entries(user)? {
+        for entry in self.entries(user)? {
             match entry.delete_credential() {
                 Ok(()) | Err(keyring::Error::NoEntry) => {}
                 Err(e) => return Err(keyring_err(e)),
@@ -225,18 +224,14 @@ impl<P: SecretStore, F: SecretStore> SecretStore for FallbackStore<P, F> {
     }
 }
 
-/// `$VOICEFLOW_DATA_DIR/secrets.json`, else `dirs::data_local_dir()/VoiceFlow/secrets.json` (CONTRACTS §2).
+/// `secrets.json` in the profile's data folder (CONTRACTS §2).
 pub fn fallback_path() -> PathBuf {
-    let dir = std::env::var_os("VOICEFLOW_DATA_DIR")
-        .map(PathBuf::from)
-        .or_else(|| dirs::data_local_dir().map(|d| d.join("VoiceFlow")))
-        .unwrap_or_else(|| PathBuf::from(".VoiceFlow"));
-    dir.join(FALLBACK_FILE)
+    Profile::current().data_dir.join(FALLBACK_FILE)
 }
 
-/// v1's fallback file, read only: `~/.VoiceFlow/secrets.json`, a map `preset -> key`.
+/// v1's fallback file beside its database, read only: a map `preset -> key`.
 pub fn v1_fallback_path() -> Option<PathBuf> {
-    dirs::home_dir().map(|h| h.join(".VoiceFlow").join(FALLBACK_FILE))
+    Some(Profile::current().v1_db()?.with_file_name(FALLBACK_FILE))
 }
 
 static STORE: RwLock<Option<Arc<dyn SecretStore>>> = RwLock::new(None);
@@ -251,7 +246,14 @@ fn store() -> Arc<dyn SecretStore> {
         return s.clone();
     }
     let mut w = STORE.write().unwrap_or_else(|p| p.into_inner());
-    w.get_or_insert_with(|| Arc::new(FallbackStore::new(OsKeyring, FileStore::new(fallback_path())))).clone()
+    w.get_or_insert_with(|| {
+        let file = FileStore::new(fallback_path());
+        match Profile::current().keyring() {
+            Some(service) => Arc::new(FallbackStore::new(OsKeyring(service), file)),
+            None => Arc::new(file),
+        }
+    })
+    .clone()
 }
 
 pub fn user(id: &ProviderId) -> String {
