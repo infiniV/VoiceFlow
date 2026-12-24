@@ -148,15 +148,11 @@ impl Core {
         let settings = self.settings();
         // Lazily, here rather than in probe(): one read-only `hyprctl binds -j` (capped at 500 ms) tells whether the
         // user added the portal hold bind, which no portal call reports.
-        let hold = match &self.caps.session {
-            vf_core::Session::Wayland { compositor: vf_core::Compositor::Hyprland }
-                if self.caps.hotkey.contains(&vf_core::HotkeyMethod::Portal) =>
-            {
-                vf_platform::hypr_binds::query()
-            }
-            _ => None,
-        };
-        let mut report = vf_platform::report_with_binds(&self.caps, &settings, hold);
+        let hyprland = vf_core::Session::Wayland { compositor: vf_core::Compositor::Hyprland };
+        let binds = (self.caps.session == hyprland).then(vf_platform::hypr_binds::query).flatten();
+        // Busy only while the keys are being changed, and that ends with a report of its own.
+        let reach = self.hotkeys.try_lock().ok().and_then(|h| h.as_ref().map(|h| h.reach())).unwrap_or_default();
+        let mut report = vf_platform::report_live(&self.caps, &settings, &vf_platform::Live { binds, reach });
         if let Some(why) = lock(&self.hotkey_error).clone() {
             let fix = match &self.caps.session {
                 vf_core::Session::Wayland { compositor } => std::env::current_exe().ok().and_then(|exe| {
@@ -421,6 +417,15 @@ async fn start_hotkeys(core: Arc<Core>) {
     match vf_input::start(&core.caps, &s.hotkeys.method, &s.hotkeys, tx).await {
         Ok(h) => {
             log::info!("hotkeys ready: {:?} {:?}", h.method(), h.triggers());
+            if let Some(mut changes) = h.changes() {
+                // The user can edit the desktop's settings file at any time, and the key then comes another way.
+                let core = core.clone();
+                tauri::async_runtime::spawn(async move {
+                    while changes.changed().await.is_ok() {
+                        CapabilitiesEvent(core.report()).emit(&core.app).ok();
+                    }
+                });
+            }
             *core.hotkeys.lock().await = Some(h);
             *lock(&core.hotkey_error) = None;
         }

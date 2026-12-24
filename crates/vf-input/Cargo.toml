@@ -16,9 +16,22 @@ handy-keys = "0.3.6"
 ashpd = { version = "0.14.3", default-features = false, features = ["tokio", "global_shortcuts"] }
 futures-util = { version = "0.3", default-features = false }
 x11rb = { version = "0.13", features = ["xinput"] }
+# The code made from protocols/*.xml names these four.
+bitflags = "2"
+wayland-backend = "0.3"
+wayland-client = "0.31.15"
+wayland-scanner = "0.31"
+rustix = { version = "1.1.7", features = ["event"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+tempfile = "3"
+wayland-server = "0.31"
 
 [lints]
 workspace = true

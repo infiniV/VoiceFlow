@@ -46,13 +46,25 @@ pub fn parse(json: &str) -> HoldBinds {
         } else if !s("description").trim_start().starts_with(DESCRIPTION_PREFIX) {
             continue;
         } else if b.get("release").and_then(|v| v.as_bool()).unwrap_or(false) {
-            let names_modifiers = b.get("modmask").and_then(|v| v.as_u64()).unwrap_or(0) != 0;
+            let modmask = b.get("modmask").and_then(|v| v.as_u64()).unwrap_or(0);
+            let names_modifiers = modmask & !own_modifier(s("key")) != 0;
             out.release = out.release.max(if names_modifiers { KeyUp::Sometimes } else { KeyUp::Always });
         } else {
             out.press = true;
         }
     }
     out
+}
+
+/// The bit a modifier key adds to its own bind from Hyprland 0.57 on: a line for `Super_L` alone reads as modmask 64.
+fn own_modifier(key: &str) -> u64 {
+    match key.to_ascii_lowercase().trim_end_matches(['l', 'r']) {
+        "shift_" => 1,
+        "control_" => 4,
+        "alt_" => 8,
+        "super_" => 64,
+        _ => 0,
+    }
 }
 
 /// Runs `hyprctl binds -j` (read-only, no prompts) with a 500 ms cap. None when Hyprland can't be asked.
@@ -103,6 +115,10 @@ mod tests {
         assert_eq!(parse(lua), HoldBinds { press: true, release: KeyUp::Sometimes }, "the release names Ctrl");
         let safe = lua.replace(r#""release": true, "modmask": 4"#, r#""release": true, "modmask": 0"#);
         assert_eq!(parse(&safe), HoldBinds { press: true, release: KeyUp::Always });
+        let safe_057 = lua.replace(r#""release": true, "modmask": 4"#, r#""release": true, "modmask": 64"#);
+        assert_eq!(parse(&safe_057), HoldBinds { press: true, release: KeyUp::Always }, "Super_L names only itself");
+        let lossy_057 = lua.replace(r#""modmask": 4"#, r#""modmask": 68"#);
+        assert_eq!(parse(&lossy_057), HoldBinds { press: true, release: KeyUp::Sometimes });
         let press_only = lua.replace(r#""release": true"#, r#""release": false"#);
         assert_eq!(parse(&press_only), HoldBinds { press: true, release: KeyUp::Never });
         let classic = r#"[{"release": false, "description": "", "dispatcher": "global", "arg": "io.github.infiniv.VoiceFlow:hold"}]"#;
