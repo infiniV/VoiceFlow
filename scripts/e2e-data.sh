@@ -99,7 +99,9 @@ failed_migration() {
   stop
   same left_alone "$(sum)" "$before"
   same version_kept "$(query voiceflow.db 'PRAGMA user_version')" 3
-  script voiceflow.db "ALTER TABLE dictations DROP COLUMN pauses; ALTER TABLE dictations DROP COLUMN levels"
+  # Every column that a version after 3 adds to a table has to go here, or the next start fails as well.
+  script voiceflow.db "ALTER TABLE dictations DROP COLUMN pauses; ALTER TABLE dictations DROP COLUMN levels;
+    ALTER TABLE dictations DROP COLUMN sent_to"
   name=failed_migration_then_ok
   start && expect "$FULL told=0"
   same copy_from_before "$(query backups/voiceflow-schema3.db 'SELECT count(*) FROM dictations')" 3
