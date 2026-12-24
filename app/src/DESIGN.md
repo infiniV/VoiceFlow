@@ -32,11 +32,10 @@ goes to what needs attention (degraded, failed, waiting).
 
 ## Type
 
-- **Display: Newsreader 500** (OFL, bundled from `@fontsource/newsreader`). Page titles,
-  onboarding headlines, meeting titles and settings section headings only. VoiceFlow's product is
-  written text, so the headings use a reading face for screens instead of a tech grotesk. It
-  replaces Space Grotesk, which was a stand-in for v1's Clash Display (not OFL) with no reason of
-  its own.
+- **Display: Jost 500** (OFL, bundled from `@fontsource/jost`). Page titles, onboarding headlines,
+  meeting titles and settings section headings only. The VoiceFlow wordmark is a geometric,
+  Futura-style sans (round o, pointed v and w); Jost is the OFL face of that family, so the headings
+  match the logo. The operator rejected the earlier serif (Newsreader) on sight.
 - **Body and UI: Inter 400/500/600.** Kept from v1: it stays legible at 12-15 px and has
   tabular figures for times, counts and the meeting timer.
 - **Mono: JetBrains Mono 400.** Only for things the user types or copies verbatim: hotkey chords,

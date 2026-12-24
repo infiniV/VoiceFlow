@@ -191,7 +191,7 @@ importers:
       '@fontsource/jetbrains-mono':
         specifier: 5.3.1
         version: 5.3.1
-      '@fontsource/newsreader':
+      '@fontsource/jost':
         specifier: ^5.3.1
         version: 5.3.1
       '@tauri-apps/api':
@@ -413,8 +413,8 @@ packages:
   '@fontsource/jetbrains-mono@5.3.1':
     resolution: {integrity: sha512-3OfoLKmS/+uhTMWUhJRlrzkw/1L0fFQ76nMa6KEa4XooF2vI1h8kFIf2G7LOt9GMiYnXWHBfFKwDjrpjqy/5bQ==}
 
-  '@fontsource/newsreader@5.3.1':
-    resolution: {integrity: sha512-J5p6/1kMOBRwz09Jg+7S2TI3nIe/zYrIIW9ZK1LA4Xm2onRR2vd5BYMoisQ3/jeu/i9bzbTuf6i8b6BJCrdRdw==}
+  '@fontsource/jost@5.3.1':
+    resolution: {integrity: sha512-6UPWMmnf1toSJKwYy/h1bVrUo+ORtkOwlJWwfxQHGpdPc1306UKajSAEAEVU0OKVila82QMdj2Am5ckzkhW+Bw==}
 
   '@humanfs/core@0.19.2':
     resolution: {integrity: sha512-UhXNm+CFMWcbChXywFwkmhqjs3PRCmcSa/hfBgLIb7oQ5HNb1wS0icWsGtSAUNgefHeI+eBrA8I1fxmbHsGdvA==}
@@ -1876,7 +1876,7 @@ snapshots:
 
   '@fontsource/jetbrains-mono@5.3.1': {}
 
-  '@fontsource/newsreader@5.3.1': {}
+  '@fontsource/jost@5.3.1': {}
 
   '@humanfs/core@0.19.2':
     dependencies:

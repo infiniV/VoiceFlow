@@ -16,7 +16,7 @@
   "dependencies": {
     "@fontsource/inter": "5.3.2",
     "@fontsource/jetbrains-mono": "5.3.1",
-    "@fontsource/newsreader": "^5.3.1",
+    "@fontsource/jost": "^5.3.1",
     "@tauri-apps/api": "2.13.0",
     "@tauri-apps/plugin-autostart": "2.7.0",
     "@tauri-apps/plugin-dialog": "2.9.0",
