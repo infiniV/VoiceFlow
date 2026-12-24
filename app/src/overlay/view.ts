@@ -28,7 +28,7 @@ const FRAME_MS = 1000 / 30;
 const TONE_MS = 260;
 
 export function toneFor(p: Phase): Tone | null {
-  if (p === "Idle" || p.Failed) return null;
+  if (p === "Idle") return null;
   if (p.Recording) return "rec";
   if (p.Delivering) return "done";
   return "busy";
@@ -68,8 +68,10 @@ function tail(text: string, max = 56): string {
 export type Overlay = {
   phase: (p: Phase) => void;
   level: (rms: number | null) => void;
-  partial: (text: string) => void;
+  partial: (s: number, text: string) => void;
   delivered: (d: DeliveredEvent) => void;
+  /** Why a take ended with nothing pasted. */
+  notice: (text: string | null) => void;
   setModel: (id: string) => void;
   setReduced: (on: boolean) => void;
   state: () => OverlayState;
@@ -215,6 +217,9 @@ export function createOverlay(root: HTMLElement, opts: { pasteHint?: string } = 
     }, afterMs);
   };
 
+  /** The words of take `s`; a newer take's words are not its own. */
+  const words = (s: number) => (s === take ? tail(partialText) : "");
+
   return {
     el: pill,
     state: () => state,
@@ -250,13 +255,10 @@ export function createOverlay(root: HTMLElement, opts: { pasteHint?: string } = 
         draw(0);
         return;
       }
-      if (p.Transcribing) return show("busy", tail(partialText) || "Transcribing");
+      if (p.Starting) return show("busy", "Starting");
+      if (p.Transcribing) return show("busy", words(p.Transcribing.s) || "Transcribing");
       if (p.Cleaning) return show("busy", tail(p.Cleaning.text) || "Polishing");
-      if (p.Delivering) return show("busy", tail(partialText) || "Pasting");
-      if (p.Failed) {
-        show("failed", p.Failed.message || "Dictation failed");
-        hide(3500);
-      }
+      if (p.Delivering) return show("busy", words(p.Delivering.s) || "Pasting");
     },
     level: (rms) => {
       lastLevelAt = performance.now();
@@ -266,11 +268,19 @@ export function createOverlay(root: HTMLElement, opts: { pasteHint?: string } = 
         draw(0);
       }
     },
-    partial: (t) => {
+    partial: (s, t) => {
+      if (s !== take) return;
       partialText = t.trim(); // each partial is all the text so far
       if (state === "recording" || state === "busy") text.textContent = tail(partialText);
     },
+    // The last take may end while the user talks again; the pill stays with the microphone.
+    notice: (t) => {
+      if (!t || state === "recording") return;
+      show("failed", t);
+      hide(3500);
+    },
     delivered: (d) => {
+      if (state === "recording") return;
       setTone("done");
       if (d.delivery.Copied) {
         show("copied", "Copied", opts.pasteHint ?? "Ctrl+V to paste");

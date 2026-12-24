@@ -361,7 +361,8 @@ pub fn transcribe_file(
     let started = Instant::now();
     let pcm = read_wav(wav, ch)?;
     let max = engine.max_samples();
-    let spans = engine.vad_spans(&pcm).unwrap_or_else(|| vec![(0, pcm.len())]);
+    let gated = if opts.no_vad { None } else { engine.vad_spans(&pcm) };
+    let spans = gated.unwrap_or_else(|| vec![(0, pcm.len())]);
     let plan = chunks(&spans, pcm.len(), max);
     let total: usize = plan.iter().map(|(s, e)| e - s).sum::<usize>().max(1);
     let mut done = 0;
@@ -435,7 +436,7 @@ mod tests {
             self.pending.clear();
         }
         fn vad_spans(&mut self, _: &[f32]) -> Option<Vec<(usize, usize)>> {
-            None
+            self.vad.then(Vec::new)
         }
     }
 
@@ -470,6 +471,32 @@ mod tests {
         let r = d.finish(&mut e, Instant::now()).unwrap();
         assert_eq!(e.decodes, vec![3 * RATE]);
         assert_eq!(r.text, format!("w{}", 3 * RATE));
+    }
+
+    #[test]
+    fn no_vad_decodes_a_file_the_voice_gate_calls_silent() {
+        let dir = std::env::temp_dir().join(format!("vf-stt-ungated-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("quiet.wav");
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 16_000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut w = hound::WavWriter::create(&path, spec).unwrap();
+        for _ in 0..RATE {
+            w.write_sample(100i16).unwrap();
+        }
+        w.finalize().unwrap();
+        let mut e = Fake { vad: true, decodes: vec![], pending: vec![] };
+        let mut text = |no_vad| {
+            let opts = SttOptions { no_vad, ..Default::default() };
+            transcribe_file(&mut e, &path, Channel::Mono, &opts, &mut |_| {}).unwrap().text
+        };
+        assert_eq!(text(false), "");
+        assert_eq!(text(true), format!("w{RATE}"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

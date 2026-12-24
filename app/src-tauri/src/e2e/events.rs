@@ -59,6 +59,7 @@ pub fn start(app: &AppHandle, path: &Path) {
     record::<PhaseEvent>(app, &log, "PhaseEvent");
     record::<PartialEvent>(app, &log, "PartialEvent");
     record::<DeliveredEvent>(app, &log, "DeliveredEvent");
+    record::<TakeEvent>(app, &log, "TakeEvent");
     record::<ModelEvent>(app, &log, "ModelEvent");
     record::<MeetingEvent>(app, &log, "MeetingEvent");
     record::<JobEvent>(app, &log, "JobEvent");

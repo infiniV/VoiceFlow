@@ -23,6 +23,9 @@ fn dictation(created_at: &str, pasted: &str) -> DictationRecord {
         t_paste_ms: 18,
         delivery: Delivery::Pasted { method: InjectMethod::VirtualKeyboard },
         saved: false,
+        outcome: Some(Outcome::Delivered),
+        ended_at: None,
+        has_audio: false,
     }
 }
 
@@ -55,7 +58,7 @@ fn open_creates_wal_schema_and_reopens() {
     let v: i64 = raw.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
     let mode: String = raw.query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
     assert_eq!((v, mode.as_str()), (vf_store::SCHEMA_VERSION, "wal"));
-    assert_eq!(vf_store::SCHEMA_VERSION, 2);
+    assert_eq!(vf_store::SCHEMA_VERSION, 3);
 }
 
 #[test]
@@ -93,7 +96,7 @@ fn dictation_round_trip_fin_and_delete_with_audio() {
     let d = dictation("2026-12-24T10:00:00Z", "hello brave new world");
     let id = s.insert_dictation(&d, Some(&audio)).unwrap();
     let back = s.dictation(id).unwrap().unwrap();
-    assert_eq!(back, DictationRecord { id: Some(id), ..d.clone() });
+    assert_eq!(back, DictationRecord { id: Some(id), has_audio: true, ..d.clone() });
     assert_eq!(s.dictation_audio(id).unwrap(), Some(audio.clone()));
 
     let mut bare = dictation("2026-12-24T11:00:00Z", "second");
@@ -493,7 +496,12 @@ fn today_is_the_users_day_not_the_utc_day() {
     s.insert_dictation(&dictation("2026-12-24T10:59:00.000Z", "late last night"), None).unwrap();
     s.insert_dictation(&dictation("2026-12-24T11:01:00.000Z", "just past midnight today"), None).unwrap();
     s.insert_dictation(&dictation("2026-12-25T01:00:00.000Z", "same day"), None).unwrap();
-    assert_eq!(s.words_on_local_day("2026-12-24T23:30:00.000Z").unwrap(), 6);
+    s.insert_dictation(
+        &DictationRecord { pasted: String::new(), ..dictation("2026-12-25T02:00:00.000Z", "never landed") },
+        None,
+    )
+    .unwrap();
+    assert_eq!(s.stats("2026-12-24T23:30:00.000Z").unwrap().words_today, 6);
 }
 
 #[test]
@@ -641,4 +649,119 @@ fn data_from_before_the_removals_still_loads() {
         assert_eq!(settings.output.mode, OutputMode::Paste);
         assert_eq!(settings.text.cleanup.instruction, "Be brief");
     }
+}
+
+const NOW: &str = "2026-12-24T12:00:00Z";
+
+/// Begins a take whose audio file exists, as the app does at key down.
+fn begin(s: &Store, dir: &Path, uid: &str, created_at: &str) -> (DictationRecord, PathBuf) {
+    let audio = PathBuf::from(format!("{uid}.wav"));
+    let file = touch(dir, &format!("{uid}.wav"));
+    let mut d = DictationRecord { raw: String::new(), outcome: None, ..dictation(created_at, "") };
+    let language = Language::Code("de".into());
+    d.id = Some(s.begin_take(&vf_store::NewTake { uid, audio: &audio, language: &language, record: &d }).unwrap());
+    (d, file)
+}
+
+fn end(s: &Store, d: &mut DictationRecord, text: &str, outcome: Outcome, at: &str) {
+    (d.raw, d.pasted) = (text.into(), text.into());
+    (d.outcome, d.ended_at) = (Some(outcome), Some(at.into()));
+    s.finish_take(d).unwrap();
+}
+
+#[test]
+fn a_take_has_a_row_before_it_ends_and_keeps_a_star_given_meanwhile() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Store::open(&dir.path().join("voiceflow.db")).unwrap();
+    let (mut d, file) = begin(&s, dir.path(), "a", NOW);
+    let id = d.id.unwrap();
+    assert_eq!(s.unfinished_takes().unwrap().len(), 1);
+    assert_eq!(s.take_by_uid("a").unwrap().unwrap().id, Some(id));
+    assert_eq!(s.take_language(id).unwrap(), Some(Language::Code("de".into())));
+    assert_eq!(s.dictation_audio(id).unwrap(), Some(file.canonicalize().unwrap()));
+    assert_eq!(s.last_dictation().unwrap(), None, "there is no text to paste yet");
+    assert_eq!(s.stats(NOW).unwrap().dictations, 0);
+    assert!(s.apply_retention(Retention::Days7, "2027-12-24T12:00:00Z").unwrap().is_empty());
+
+    s.set_saved(id, true).unwrap();
+    end(&s, &mut d, "hello there", Outcome::Kept { why: Kept::Quiet }, NOW);
+    assert!(s.unfinished_takes().unwrap().is_empty());
+    let back = s.last_dictation().unwrap().unwrap();
+    assert_eq!(back, DictationRecord { saved: true, has_audio: true, ..d });
+    let q = HistoryQuery { search: Some("hello".into()), ..Default::default() };
+    assert_eq!(s.list_dictations(&q).unwrap().total, 1, "the text is searchable");
+}
+
+#[test]
+fn audio_goes_a_day_after_the_take_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Store::open(&dir.path().join("voiceflow.db")).unwrap();
+    let day_ago = "2026-12-23T11:59:00Z";
+    let rows = [
+        ("old", "text", Outcome::Delivered, day_ago),
+        ("empty", "", Outcome::Empty { why: Empty::NoSpeech }, day_ago),
+        ("starred", "", Outcome::Cancelled, day_ago),
+        ("recent", "", Outcome::Failed { error: "boom".into() }, "2026-12-23T12:01:00Z"),
+    ];
+    let mut takes = Vec::new();
+    for (uid, text, outcome, at) in rows {
+        // Key down long ago: only the end of the take counts.
+        let (mut d, file) = begin(&s, dir.path(), uid, "2026-12-01T00:00:00Z");
+        end(&s, &mut d, text, outcome, at);
+        takes.push((d.id.unwrap(), file));
+    }
+    let (_, running) = begin(&s, dir.path(), "running", "2026-12-01T00:00:00Z");
+    let before_2 = touch(dir.path(), "before-2.wav");
+    s.insert_dictation(&dictation("2026-12-01T00:00:00Z", "kept on purpose"), Some(&before_2)).unwrap();
+    s.set_saved(takes[2].0, true).unwrap();
+
+    assert_eq!(s.sweep_audio(NOW).unwrap().len(), 2);
+    let left: Vec<bool> = takes.iter().map(|(_, f)| f.exists()).collect();
+    assert_eq!(left, [false, false, true, true]);
+    assert!(running.exists() && before_2.exists());
+    assert!(!s.dictation(takes[0].0).unwrap().unwrap().has_audio);
+    assert_eq!(s.dictation(takes[1].0).unwrap(), None, "no text and no audio: nothing to keep");
+    assert!(s.sweep_audio(NOW).unwrap().is_empty());
+}
+
+/// v1 rows point into `~/.VoiceFlow`. Nothing the store does may delete a file outside its own folder.
+#[test]
+fn files_outside_the_data_folder_are_never_deleted() {
+    let (home, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let s = Store::open(&data.path().join("voiceflow.db")).unwrap();
+    let v1 = touch(home.path(), "v1.wav");
+    let up = touch(home.path(), "up.wav");
+    let sideways = Path::new("..").join(home.path().file_name().unwrap()).join("up.wav");
+    let mut paths = vec![v1.clone(), data.path().join(&sideways), sideways];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(home.path(), data.path().join("link")).unwrap();
+        paths.push(PathBuf::from("link/v1.wav"));
+    }
+    let old =
+        DictationRecord { ended_at: Some("2026-09-01T12:00:00Z".into()), ..dictation("2026-09-01T12:00:00Z", "old") };
+    let add = || paths.iter().map(|p| s.insert_dictation(&old, Some(p)).unwrap()).collect::<Vec<_>>();
+
+    add();
+    assert!(s.sweep_audio(NOW).unwrap().is_empty());
+    assert!(s.apply_retention(Retention::Days7, NOW).unwrap().is_empty());
+    assert_eq!(s.list_dictations(&HistoryQuery::default()).unwrap().total, 0, "the rows go all the same");
+    for id in add() {
+        s.drop_audio(id).unwrap();
+    }
+    for id in add() {
+        s.delete_dictation(id).unwrap();
+    }
+    assert!(v1.exists() && up.exists());
+}
+
+#[test]
+fn a_row_with_an_unknown_outcome_does_not_hide_the_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("voiceflow.db");
+    let s = Store::open(&path).unwrap();
+    s.insert_dictation(&dictation(NOW, "one"), None).unwrap();
+    rusqlite::Connection::open(&path).unwrap().execute("UPDATE dictations SET outcome = '\"Teleported\"'", []).unwrap();
+    let page = s.list_dictations(&HistoryQuery::default()).unwrap();
+    assert!(matches!(page.items[0].outcome, Some(Outcome::Failed { .. })));
 }

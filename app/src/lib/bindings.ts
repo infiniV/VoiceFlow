@@ -36,6 +36,7 @@ export const commands = {
 	historyList: (query: HistoryQuery_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Page<DictationRecord_Serialize>>("history_list", { query }, options),
 	/** Returns the spellings this edit suggests. None applies until `suggestion_answer` says yes. */
 	historyEdit: (id: DictationId, fin: string, options?: InvokeOptions) => __TAURI_INVOKE<Suggestion[]>("history_edit", { id, fin }, options),
+	/** Deletes the row and its audio. `busy` while the take is still running. */
 	historyDelete: (id: DictationId, options?: InvokeOptions) => __TAURI_INVOKE<null>("history_delete", { id }, options),
 	stats: (options?: InvokeOptions) => __TAURI_INVOKE<Stats_Serialize>("stats", undefined, options),
 	learningMetrics: (options?: InvokeOptions) => __TAURI_INVOKE<LearningMetrics>("learning_metrics", undefined, options),
@@ -73,7 +74,11 @@ export const commands = {
 	historySetSaved: (id: DictationId, saved: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("history_set_saved", { id, saved }, options),
 	/** How many dictations `retention` would delete now (starred rows are never counted). */
 	historyRetentionPreview: (retention: Retention, options?: InvokeOptions) => __TAURI_INVOKE<number>("history_retention_preview", { retention }, options),
-	/** Transcribes the dictation's saved audio again and returns the new after-rules text without saving it. */
+	/**
+	 * Transcribes the take's saved audio again and returns the new after-rules text. A take that has no text (failed,
+	 * empty or cancelled) also keeps it, as `Kept(Retry)`; other takes are left as they are. Pastes nothing. Error codes:
+	 * `not_found`, `busy` (still running), `no_audio`, `no_speech`, `model_missing`.
+	 */
 	historyRetranscribe: (id: DictationId, model: ModelId | null, options?: InvokeOptions) => __TAURI_INVOKE<string>("history_retranscribe", { id, model }, options),
 	/** The dictation's saved WAV, if it still exists on disk. */
 	historyAudio: (id: DictationId, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("history_audio", { id }, options),
@@ -92,6 +97,7 @@ export const events = {
 	modelEvent: makeEvent<ModelEvent, ModelEvent>("model-event"),
 	partialEvent: makeEvent<PartialEvent, PartialEvent>("partial-event"),
 	phaseEvent: makeEvent<PhaseEvent, PhaseEvent>("phase-event"),
+	takeEvent: makeEvent<TakeEvent_Serialize, TakeEvent_Deserialize>("take-event"),
 };
 
 /** Built-in Tauri events */
@@ -331,6 +337,12 @@ export type DictationRecord_Deserialize = {
 	delivery: Delivery_Deserialize,
 	/**  Starred in history; the retention sweep keeps it. */
 	saved?: boolean,
+	/**  `None` while the take is recorded or processed. `delivery` means something only after `Delivered`. */
+	outcome?: Outcome | null,
+	/**  Set on takes 2.0 recorded: their audio goes a day after this. */
+	ended_at?: string | null,
+	/**  The audio can be played and tried again. */
+	has_audio?: boolean,
 };
 
 export type DictationRecord_Serialize = {
@@ -354,6 +366,12 @@ export type DictationRecord_Serialize = {
 	delivery: Delivery_Serialize,
 	/**  Starred in history; the retention sweep keeps it. */
 	saved: boolean,
+	/**  `None` while the take is recorded or processed. `delivery` means something only after `Delivered`. */
+	outcome: Outcome | null,
+	/**  Set on takes 2.0 recorded: their audio goes a day after this. */
+	ended_at: string | null,
+	/**  The audio can be played and tried again. */
+	has_audio: boolean,
 };
 
 export type DictionaryEntry = DictionaryEntry_Serialize | DictionaryEntry_Deserialize;
@@ -391,6 +409,12 @@ export type DictionaryEntry_Serialize = {
 	created_at: string,
 	last_used_at: string | null,
 };
+
+export type Empty = "NoSpeech" | 
+/**  The microphone sent nothing, or digital silence. */
+"DeadMic" | 
+/**  Something like a voice was there, and no words came out of it. */
+"MissedSpeech";
 
 export type EngineInfo = {
 	model: ModelId,
@@ -456,11 +480,13 @@ export type HistoryQuery_Serialize = {
 
 export type History_Deserialize = {
 	retention?: Retention,
+	/**  Keep a delivered dictation's audio for a day. One that was not delivered always keeps it that long. */
 	keep_audio?: boolean,
 };
 
 export type History_Serialize = {
 	retention: Retention,
+	/**  Keep a delivered dictation's audio for a day. One that was not delivered always keeps it that long. */
 	keep_audio: boolean,
 };
 
@@ -516,6 +542,15 @@ export type JobState = "Idle" | "Queued" | ({ Running: {
 } }) & { Failed?: never } | "Done" | ({ Failed: {
 	error: string,
 } }) & { Running?: never };
+
+/**  Why a text was not pasted: no key press ended the take, so nobody was waiting for it. */
+export type Kept = "Quiet" | "TimeLimit" | "MicLost" | 
+/**  The audio file could not be written any more. */
+"DiskError" | 
+/**  The app stopped during the take; the next start transcribed it. */
+"Restart" | 
+/**  The user tried a take again from history. */
+"Retry";
 
 /**
  *  Modifiers come first in declaration order, so the derived `Ord` sorts a chord
@@ -663,6 +698,23 @@ export type NamedKey = "Space" | "Insert" | "Pause" | "ScrollLock" | "CapsLock" 
 
 export type Os = "Linux" | "MacOs" | "Windows";
 
+/**  How a take ended. Its audio is kept for a day whichever it was. */
+export type Outcome = 
+/**  Pasted or copied; `DictationRecord::delivery` says which. */
+"Delivered" | 
+/**  The text is in history and nowhere else. */
+({ Kept: {
+	why: Kept,
+} }) & { Empty?: never; Failed?: never } | 
+/**  No text came out. */
+({ Empty: {
+	why: Empty,
+} }) & { Failed?: never; Kept?: never } | "Cancelled" | ({ Failed: {
+	error: string,
+} }) & { Empty?: never; Kept?: never } | 
+/**  Under 300 ms. The row and the audio are dropped. */
+"TooShort";
+
 export type Output = Output_Serialize | Output_Deserialize;
 
 export type OutputMode = OutputMode_Serialize | OutputMode_Deserialize;
@@ -708,6 +760,7 @@ export type Page<T> = {
 
 /**  One per finished VAD segment. */
 export type PartialEvent = {
+	s: SessionId,
 	text: string,
 };
 
@@ -719,26 +772,29 @@ export type Paths = {
 	models: string,
 	recordings: string,
 	audio: string,
+	/**  One WAV per dictation, from key down until about a day after it ended. */
+	takes: string,
 	exports: string,
 	logs: string,
 };
 
-export type Phase = "Idle" | ({ Recording: {
+/**  What the pill and the tray show, derived from [`Machine`]. A take that is recording hides one still in the pipeline. */
+export type Phase = "Idle" | 
+/**  The key is down and the microphone is not open yet: nothing is heard. */
+({ Starting: {
+	s: SessionId,
+} }) & { Cleaning?: never; Delivering?: never; Recording?: never; Transcribing?: never } | ({ Recording: {
 	s: SessionId,
 	mode: Mode,
 	since_ms: number,
-} }) & { Cleaning?: never; Delivering?: never; Failed?: never; Transcribing?: never } | ({ Transcribing: {
+} }) & { Cleaning?: never; Delivering?: never; Starting?: never; Transcribing?: never } | ({ Transcribing: {
 	s: SessionId,
-} }) & { Cleaning?: never; Delivering?: never; Failed?: never; Recording?: never } | 
-/**  `text` is the after-rules text, delivered as-is if cleanup fails. */
-({ Cleaning: {
+} }) & { Cleaning?: never; Delivering?: never; Recording?: never; Starting?: never } | ({ Cleaning: {
 	s: SessionId,
 	text: string,
-} }) & { Delivering?: never; Failed?: never; Recording?: never; Transcribing?: never } | ({ Delivering: {
+} }) & { Delivering?: never; Recording?: never; Starting?: never; Transcribing?: never } | ({ Delivering: {
 	s: SessionId,
-} }) & { Cleaning?: never; Failed?: never; Recording?: never; Transcribing?: never } | ({ Failed: {
-	message: string,
-} }) & { Cleaning?: never; Delivering?: never; Recording?: never; Transcribing?: never };
+} }) & { Cleaning?: never; Recording?: never; Starting?: never; Transcribing?: never };
 
 export type PhaseEvent = Phase;
 
@@ -930,6 +986,27 @@ export type Suggestion = {
 	entry: EntryId,
 	heard: string,
 	term: string,
+};
+
+/**  A take ended and its row is written. Also sent for a take that the last run left unfinished. */
+export type TakeEvent = TakeEvent_Serialize | TakeEvent_Deserialize;
+
+/**  A take ended and its row is written. Also sent for a take that the last run left unfinished. */
+export type TakeEvent_Deserialize = {
+	/**  `None` when the row could not be saved. */
+	id?: DictationId | null,
+	outcome: Outcome,
+	/**  What to tell the user, if they need to know. */
+	notice?: string | null,
+};
+
+/**  A take ended and its row is written. Also sent for a take that the last run left unfinished. */
+export type TakeEvent_Serialize = {
+	/**  `None` when the row could not be saved. */
+	id: DictationId | null,
+	outcome: Outcome,
+	/**  What to tell the user, if they need to know. */
+	notice: string | null,
 };
 
 export type Text = Text_Serialize | Text_Deserialize;

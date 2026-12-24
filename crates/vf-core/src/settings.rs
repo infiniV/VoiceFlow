@@ -14,6 +14,8 @@ pub const KNOWN_MODELS: &[&str] = &[
     "qwen3-asr-1.7b-q4",
     "gigaam-v4-q8",
 ];
+/// 2: recent audio is kept and an idle speech model is unloaded.
+pub const SETTINGS_VERSION: u32 = 2;
 pub const DEFAULT_MODEL: &str = "cohere-2-nano-q8";
 pub const CUSTOM_MODEL_PREFIX: &str = "custom:";
 
@@ -184,10 +186,11 @@ pub enum OverlayPosition {
     Top,
 }
 
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 #[serde(default)]
 pub struct History {
     pub retention: Retention,
+    /// Keep a delivered dictation's audio for a day. One that was not delivered always keeps it that long.
     pub keep_audio: bool,
 }
 
@@ -227,9 +230,9 @@ pub struct Meetings {
 /// How long the dictation STT worker may sit idle before it exits to return its memory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, specta::Type)]
 pub enum UnloadAfter {
-    #[default]
     Never,
     Min5,
+    #[default]
     Min15,
     Hour1,
 }
@@ -251,7 +254,7 @@ pub const MAX_INSTRUCTION_CHARS: usize = 8_000;
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            version: 1,
+            version: SETTINGS_VERSION,
             general: General::default(),
             hotkeys: Hotkeys::default(),
             audio: Audio::default(),
@@ -297,7 +300,7 @@ impl Default for Stt {
             language: Language::Auto,
             compute: ComputePref::Auto,
             alt_language: Language::Code("en".into()),
-            unload_after: UnloadAfter::Never,
+            unload_after: UnloadAfter::default(),
         }
     }
 }
@@ -327,6 +330,12 @@ impl Default for Ui {
     }
 }
 
+impl Default for History {
+    fn default() -> Self {
+        History { retention: Retention::default(), keep_audio: true }
+    }
+}
+
 impl Default for Meetings {
     fn default() -> Self {
         Meetings {
@@ -353,6 +362,7 @@ impl Settings {
     pub fn from_json(json: &str) -> serde_json::Result<Settings> {
         let mut doc: serde_json::Value = serde_json::from_str(json)?;
         carry_selected_prompt(&mut doc);
+        take_new_defaults(&mut doc);
         serde_json::from_value(doc)
     }
 
@@ -397,6 +407,22 @@ impl Settings {
     }
 }
 
+/// Version 1 stored every field, so its old defaults look like choices. Audio off and never unloading were defaults.
+fn take_new_defaults(doc: &mut serde_json::Value) {
+    if doc.get("version").and_then(|v| v.as_u64()).unwrap_or(1) >= u64::from(SETTINGS_VERSION) {
+        return;
+    }
+    if let Some(history) = doc.get_mut("history").and_then(|h| h.as_object_mut()) {
+        history.remove("keep_audio");
+    }
+    if let Some(stt) = doc.get_mut("stt").and_then(|s| s.as_object_mut())
+        && stt.get("unload_after").is_some_and(|u| u == "Never")
+    {
+        stt.remove("unload_after");
+    }
+    doc["version"] = SETTINGS_VERSION.into();
+}
+
 /// The prompt library became one instruction: the prompt that was selected.
 fn carry_selected_prompt(doc: &mut serde_json::Value) {
     let Some(cleanup) = doc.pointer_mut("/text/cleanup").and_then(|c| c.as_object_mut()) else { return };
@@ -434,7 +460,7 @@ mod tests {
                 language: Language::Code("de".into()),
                 compute: ComputePref::Gpu,
                 alt_language: Language::Code("fr".into()),
-                unload_after: UnloadAfter::Min15,
+                unload_after: UnloadAfter::Hour1,
             },
             text: Text {
                 fillers: false,
@@ -462,7 +488,7 @@ mod tests {
                 }],
             },
             ui: Ui { theme: Theme::Dark, overlay: false, overlay_position: OverlayPosition::Top, reduced_motion: true },
-            history: History { retention: Retention::Days30, keep_audio: true },
+            history: History { retention: Retention::Days30, keep_audio: false },
             meetings: Meetings {
                 mic: Some(DeviceKey("mic".into())),
                 loopback: Some(DeviceKey("monitor".into())),
@@ -578,11 +604,29 @@ mod tests {
 
     #[test]
     fn unload_after_durations() {
-        assert_eq!(Settings::default().stt.unload_after, UnloadAfter::Never);
+        assert_eq!(Settings::default().stt.unload_after, UnloadAfter::Min15);
         assert_eq!(UnloadAfter::Never.duration(), None);
         assert_eq!(UnloadAfter::Min5.duration(), Some(std::time::Duration::from_secs(300)));
         assert_eq!(UnloadAfter::Min15.duration(), Some(std::time::Duration::from_secs(900)));
         assert_eq!(UnloadAfter::Hour1.duration(), Some(std::time::Duration::from_secs(3600)));
+    }
+
+    #[test]
+    fn a_version_1_document_takes_the_new_defaults_once() {
+        let v1 = |unload: &str| {
+            format!(
+                r#"{{"version":1,"stt":{{"unload_after":"{unload}"}},"history":{{"retention":"Days30","keep_audio":false}}}}"#
+            )
+        };
+        let s = Settings::from_json(&v1("Never")).unwrap();
+        assert_eq!((s.version, s.stt.unload_after), (SETTINGS_VERSION, UnloadAfter::Min15));
+        assert_eq!(s.history, History { retention: Retention::Days30, keep_audio: true });
+        assert_eq!(Settings::from_json(&v1("Min5")).unwrap().stt.unload_after, UnloadAfter::Min5);
+
+        let mut off = s;
+        off.history.keep_audio = false;
+        off.stt.unload_after = UnloadAfter::Never;
+        assert_eq!(Settings::from_json(&serde_json::to_string(&off).unwrap()).unwrap(), off);
     }
 
     #[test]

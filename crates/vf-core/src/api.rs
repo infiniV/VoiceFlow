@@ -11,6 +11,8 @@ pub struct Paths {
     pub models: PathBuf,
     pub recordings: PathBuf,
     pub audio: PathBuf,
+    /// One WAV per dictation, from key down until about a day after it ended.
+    pub takes: PathBuf,
     pub exports: PathBuf,
     pub logs: PathBuf,
 }
@@ -23,6 +25,7 @@ impl Paths {
             models: data_dir.join("models"),
             recordings: data_dir.join("recordings"),
             audio: data_dir.join("audio"),
+            takes: data_dir.join("takes"),
             exports: data_dir.join("exports"),
             logs: data_dir.join("logs"),
             data_dir,

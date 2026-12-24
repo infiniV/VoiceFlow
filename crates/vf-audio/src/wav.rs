@@ -38,6 +38,14 @@ impl WavWriter {
         Ok(())
     }
 
+    /// Hands everything written so far to the system, so killing the process loses none of it.
+    pub fn flush(&mut self) -> Result<()> {
+        if let Some(out) = self.out.as_mut() {
+            out.flush()?;
+        }
+        Ok(())
+    }
+
     /// Returns the number of frames written.
     pub fn finalize(mut self) -> Result<u64> {
         self.rewrite_header()?;
@@ -63,6 +71,15 @@ impl WavWriter {
         self.header_at_frames = frames;
         Ok(())
     }
+}
+
+/// Makes the header of a mono 16-bit file match its length after a crash. Returns the number of samples.
+pub fn repair_mono(path: &Path, sample_rate: u32) -> Result<u64> {
+    let mut file = File::options().write(true).open(path)?;
+    let samples = file.metadata()?.len().saturating_sub(44) / 2;
+    file.write_all(&header(1, sample_rate, u32::try_from(samples * 2)?))?;
+    file.sync_data()?;
+    Ok(samples)
 }
 
 impl Drop for WavWriter {
@@ -171,6 +188,21 @@ mod tests {
         assert_eq!(samples.len() as u32, frames * 2);
         let file_len = std::fs::metadata(&path).unwrap().len();
         assert!(file_len >= 44 + u64::from(frames) * 4);
+    }
+
+    #[test]
+    fn repair_keeps_every_flushed_sample() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cut.wav");
+        let mut w = WavWriter::create(&path, 1, 16_000).unwrap();
+        w.write(&tone(24_000, 0)).unwrap();
+        w.flush().unwrap();
+        std::mem::forget(w); // a killed process runs no Drop
+        assert_eq!(hound::WavReader::open(&path).unwrap().duration(), 0);
+        assert_eq!(repair_mono(&path, 16_000).unwrap(), 24_000);
+        assert_eq!(hound::WavReader::open(&path).unwrap().duration(), 24_000);
+        std::fs::write(&path, b"").unwrap();
+        assert_eq!(repair_mono(&path, 16_000).unwrap(), 0);
     }
 
     #[test]
