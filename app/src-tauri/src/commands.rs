@@ -866,6 +866,18 @@ pub async fn history_retranscribe(app: AppHandle, id: DictationId, model: Option
 pub async fn history_audio(app: AppHandle, id: DictationId) -> Res<Option<PathBuf>> {
     Ok(core::get(&app).store.dictation_audio(id)?.filter(|p| p.is_file()))
 
+#[tauri::command]
+pub async fn prompts_export(app: AppHandle, path: PathBuf) -> Res<u32> {
+    Ok(crate::prompts::write_file(&path, &core::get(&app).settings().text.cleanup.prompts)?)
+}
+
+/// The current prompts with the file's merged in. Does not save; the UI saves via `set_settings`.
+#[tauri::command]
+pub async fn prompts_import(app: AppHandle, path: PathBuf) -> Res<Vec<vf_core::CleanupPrompt>> {
+    let imported = crate::prompts::read_file(&path).map_err(|e| AppError::new("invalid", format!("{e:#}")))?;
+    Ok(crate::prompts::merge(&core::get(&app).settings().text.cleanup.prompts, imported))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

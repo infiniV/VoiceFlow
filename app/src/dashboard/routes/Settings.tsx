@@ -2,13 +2,14 @@ import { useEffect, useState } from "react";
 import { useLocation } from "react-router";
 import { Plus, Trash2, Zap } from "lucide-react";
 import { commands } from "@/lib/bindings";
-import type { AppOverride_Serialize, Chord, DeviceInfo, Key, Language, ModelRow_Serialize, ProviderKind, ProviderRow_Serialize, Retention, Settings_Serialize } from "@/lib/bindings";
+import type { AppOverride_Serialize, Chord, CleanupPrompt, DeviceInfo, Key, Language, ModelRow_Serialize, ProviderKind, ProviderRow_Serialize, Retention, Settings_Serialize } from "@/lib/bindings";
 import { chordLabel } from "@/lib/format";
 import { getPath, setPath } from "@/lib/merge";
 import { errorMessage } from "@/lib/platform";
 import { Badge, Button, IconButton, Input, PageHeader, Panel, Select, Switch, useToast } from "@/dashboard/components/ui";
 import { useLoad } from "@/dashboard/hooks";
 import { useSettings } from "@/dashboard/settings";
+import { PromptSelect, PromptsEditor } from "@/dashboard/components/PromptsEditor";
 import { fields, languages, sections } from "@/dashboard/routes/settingsFields";
 import type { Field } from "@/dashboard/routes/settingsFields";
 
@@ -115,7 +116,7 @@ function TextField({ value, onCommit, placeholder, multiline, label }: { value: 
   );
 }
 
-function PerAppEditor({ value, onChange }: { value: AppOverride_Serialize[]; onChange: (v: AppOverride_Serialize[]) => void }) {
+function PerAppEditor({ value, onChange, prompts }: { value: AppOverride_Serialize[]; onChange: (v: AppOverride_Serialize[]) => void; prompts: CleanupPrompt[] }) {
   const update = (i: number, patch: Partial<AppOverride_Serialize>) => onChange(value.map((row, j) => (j === i ? { ...row, ...patch } : row)));
   return (
     <div className="w-full space-y-2">
@@ -142,19 +143,20 @@ function PerAppEditor({ value, onChange }: { value: AppOverride_Serialize[]; onC
               </option>
             ))}
           </Select>
+          <PromptSelect label="Prompt" empty="Default prompt" prompts={prompts} value={row.prompt} onChange={(prompt) => update(i, { prompt })} />
           <IconButton label="Remove override" onClick={() => onChange(value.filter((_, j) => j !== i))}>
             <Trash2 size={15} />
           </IconButton>
         </div>
       ))}
-      <Button size="sm" onClick={() => onChange([...value, { app: "", chord: null, cleanup: null, style: null }])}>
+      <Button size="sm" onClick={() => onChange([...value, { app: "", chord: null, cleanup: null, style: null, prompt: null }])}>
         <Plus size={14} /> Add app
       </Button>
     </div>
   );
 }
 
-function Control({ field, settings, lookups, onChange }: { field: Field; settings: Settings_Serialize; lookups: Lookups; onChange: (v: unknown) => void }) {
+function Control({ field, settings, lookups, onChange, onSave }: { field: Field; settings: Settings_Serialize; lookups: Lookups; onChange: (v: unknown) => void; onSave: (next: Settings_Serialize) => void }) {
   const value = getPath(settings, field.path);
   const k = field.kind;
   switch (k.type) {
@@ -247,7 +249,11 @@ function Control({ field, settings, lookups, onChange }: { field: Field; setting
         </Select>
       );
     case "perApp":
-      return <PerAppEditor value={value as AppOverride_Serialize[]} onChange={onChange} />;
+      return <PerAppEditor value={value as AppOverride_Serialize[]} onChange={onChange} prompts={settings.text.cleanup.prompts} />;
+    case "prompts":
+      return <PromptsEditor settings={settings} onSave={onSave} />;
+    case "promptSelect":
+      return <PromptSelect label={field.label} empty="Built-in" prompts={settings.text.cleanup.prompts} value={value as string | null} onChange={onChange} />;
   }
 }
 
@@ -426,13 +432,13 @@ export function SettingsPage() {
               {fields
                 .filter((f) => f.section === s.id)
                 .map((f) => (
-                  <div key={f.path} data-field={f.path} className={`flex gap-6 py-4 ${f.kind.type === "perApp" ? "flex-col" : "items-center justify-between"}`}>
+                  <div key={f.path} data-field={f.path} className={`flex gap-6 py-4 ${f.kind.type === "perApp" || f.kind.type === "prompts" ? "flex-col" : "items-center justify-between"}`}>
                     <div className="min-w-0">
                       <p className="text-sm font-medium">{f.label}</p>
                       {f.help && <p className="mt-0.5 text-[13px] text-muted">{f.help}</p>}
                     </div>
                     <div className="flex flex-col items-end gap-2">
-                      <Control field={f} settings={settings} lookups={lookups} onChange={(v) => change(f.path, v)} />
+                      <Control field={f} settings={settings} lookups={lookups} onChange={(v) => change(f.path, v)} onSave={(next) => void save(next)} />
                       {f.path === "history.retention" && pendingRetention && (
                         <RetentionConfirm
                           count={pendingRetention.count}

@@ -7,6 +7,7 @@ pub mod events;
 mod history_audio;
 mod idle;
 mod media;
+mod prompts;
 mod runtime;
 pub mod transcribe_cli;
 mod tray;
@@ -70,6 +71,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             history_retention_preview,
             history_retranscribe,
             history_audio,
+            prompts_export,
+            prompts_import,
             open_dashboard,
             quit,
         ])

@@ -117,6 +117,8 @@ pub struct CleanupCtx {
     pub style: Style,
     pub app: Option<AppId>,
     pub vocabulary: Vec<String>,
+    /// The selected prompt template; `None` uses the built-in prompt with `style`.
+    pub prompt: Option<String>,
 }
 
 /// Cleans `text`; rejects output whose word count differs by more than 40% or that adds content.

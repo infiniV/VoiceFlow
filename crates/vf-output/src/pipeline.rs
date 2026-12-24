@@ -267,6 +267,7 @@ mod tests {
                 chord: Some(PasteChord::CtrlShiftV),
                 cleanup: None,
                 style: None,
+                prompt: None,
             }],
             ..Default::default()
         };

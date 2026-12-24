@@ -10,7 +10,9 @@ export type FieldKind =
   | { type: "model" }
   | { type: "language" }
   | { type: "provider" }
-  | { type: "perApp" };
+  | { type: "perApp" }
+  | { type: "prompts" }
+  | { type: "promptSelect" };
 
 export type SectionId = "general" | "hotkeys" | "audio" | "stt" | "text" | "cleanup" | "output" | "ui" | "history" | "meetings";
 
@@ -70,6 +72,8 @@ export const fields: Field[] = [
   { path: "text.cleanup.provider", section: "cleanup", label: "Provider", kind: { type: "provider" } },
   { path: "text.cleanup.model", section: "cleanup", label: "Model", kind: { type: "text", placeholder: "Provider default" } },
   { path: "text.cleanup.style", section: "cleanup", label: "Style", kind: { type: "enum", options: styles } },
+  { path: "text.cleanup.prompts", section: "cleanup", label: "Prompts", help: "Named instructions. ${output} is the text, ${app} the app, ${vocabulary} your learned terms. Handy prompt files import as-is.", kind: { type: "prompts" } },
+  { path: "text.cleanup.prompt", section: "cleanup", label: "Default prompt", help: "Built-in uses the Style above. Per-app overrides can pick another.", kind: { type: "promptSelect" } },
 
   { path: "output.mode", section: "output", label: "Delivery", kind: { type: "enum", options: opts(["Paste", "Paste"], ["Type", "Type it out"], ["ClipboardOnly", "Clipboard only"]) } },
   {
@@ -82,7 +86,7 @@ export const fields: Field[] = [
   { path: "output.restore_clipboard", section: "output", label: "Restore clipboard after paste", kind: bool },
   { path: "output.prepend_space", section: "output", label: "Add a leading space", kind: bool },
   { path: "output.append_space", section: "output", label: "Add a trailing space", help: "Lets back-to-back dictations flow.", kind: bool },
-  { path: "output.per_app", section: "output", label: "Per-app overrides", help: "Different paste shortcut, cleanup or style for one app.", kind: { type: "perApp" } },
+  { path: "output.per_app", section: "output", label: "Per-app overrides", help: "Different paste shortcut, cleanup, style or prompt for one app.", kind: { type: "perApp" } },
 
   { path: "ui.theme", section: "ui", label: "Theme", kind: { type: "enum", options: opts(["System", "System"], ["Dark", "Dark"], ["Light", "Light"]) } },
   { path: "ui.overlay", section: "ui", label: "Show the recording pill", kind: bool },
