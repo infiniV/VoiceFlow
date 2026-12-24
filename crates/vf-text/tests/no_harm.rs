@@ -106,3 +106,30 @@ fn one_correction_never_changes_the_next_dictation() {
     }
     assert!(failures.is_empty(), "{} of {} changed:\n{}", failures.len(), EDITS.len(), failures.join("\n"));
 }
+
+#[test]
+fn an_old_snippet_writes_its_longer_text() {
+    let store = vf_store::Store::open_in_memory().unwrap();
+    store
+        .save_entry(&vf_core::DictionaryEntry {
+            id: vf_core::EntryId(0),
+            term: "sig".into(),
+            heard_as: vec![],
+            kind: vf_core::EntryKind::Snippet,
+            expansion: Some("Best,\nsig team".into()),
+            apps: vec![],
+            source: EntrySource::Manual,
+            status: vf_core::EntryStatus::Active,
+            stt_bias: false,
+            case_sensitive: false,
+            hits: 0,
+            misses: 0,
+            created_at: "now".into(),
+            last_used_at: None,
+        })
+        .unwrap();
+    let rules = store.rules().unwrap();
+    let said = replace::apply("Ship it on Friday. Sig", &rules, None, RulePhase::PostStt).0;
+    assert_eq!(said, "Ship it on Friday. Best,\nsig team");
+    assert_eq!(replace::apply(&said, &rules, None, RulePhase::PostLlm).0, said, "it does not grow after the AI pass");
+}

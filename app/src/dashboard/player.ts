@@ -4,8 +4,8 @@ import { errorMessage, fileSrc } from "@/lib/platform";
 
 export type Playing = { id: number; ms: number };
 
-/** Plays one take's recording at a time. `onGone` is told when there is nothing to play. */
-export function usePlayer(onGone: (says: string) => void) {
+/** Plays one recording at a time, a take unless `find` knows other files. `onGone` is told when there is nothing to play. */
+export function usePlayer(onGone: (says: string) => void, find: (id: number) => Promise<string | null> = commands.historyAudio) {
   const [playing, setPlaying] = useState<Playing | null>(null);
   const audio = useRef<HTMLAudioElement>(null);
   const asked = useRef(0);
@@ -21,7 +21,7 @@ export function usePlayer(onGone: (says: string) => void) {
     stop();
     const ask = asked.current;
     try {
-      const path = await commands.historyAudio(id);
+      const path = await find(id);
       if (ask !== asked.current) return;
       if (!path) return onGone("The recording is gone.");
       const el = (audio.current ??= new Audio());
@@ -39,5 +39,11 @@ export function usePlayer(onGone: (says: string) => void) {
       onGone(`The recording can't be played: ${errorMessage(e)}`);
     }
   };
-  return { playing, play, stop };
+  /** Moves within what is playing. */
+  const seek = (ms: number) => {
+    if (!playing || !audio.current) return;
+    audio.current.currentTime = ms / 1000;
+    setPlaying({ ...playing, ms });
+  };
+  return { playing, play, stop, seek };
 }

@@ -603,6 +603,43 @@
   .note.bad {
     border-top-color: var(--alert);
   }
+  /* Light with a job in a meeting: a side while it is recorded, and a whole recording to press. */
+  .strip-live,
+  .strip-whole {
+    display: block;
+    width: 100%;
+    height: clamp(48px, 13vh, 96px);
+    mask-image: linear-gradient(90deg, transparent, #000 24px calc(100% - 24px), transparent);
+  }
+  .strip-whole {
+    height: 48px;
+  }
+  .flip {
+    transform: scaleY(-1);
+  }
+  .scrub {
+    position: relative;
+  }
+  /* The slider lies over the light, and its thumb is the line that says where you are. */
+  .scrub input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    background: none;
+    cursor: pointer;
+    appearance: none;
+  }
+  .scrub input::-webkit-slider-runnable-track {
+    height: 100%;
+  }
+  .scrub input::-webkit-slider-thumb {
+    width: 2px;
+    height: 100%;
+    background: var(--ink);
+    appearance: none;
+  }
   /* Settings: groups of rows, and a last group that starts folded. */
   .group {
     margin-top: var(--s6);
@@ -633,14 +670,9 @@
     display: grid;
     grid-template-columns: 74px minmax(0, 1fr);
     gap: 0 var(--s4);
-    width: 100%;
     padding: 9px 10px;
     margin-inline: -10px;
     border-radius: 10px;
-    text-align: left;
-  }
-  .turn:hover {
-    background: var(--raised);
   }
   .turn[aria-current] {
     background: var(--select);
