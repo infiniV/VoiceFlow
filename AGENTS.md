@@ -29,6 +29,8 @@ Each gate exists because an agent made the mistake once.
 | ESLint | `console.log`, `debugger`, `@tauri-apps/api` imports outside `src/lib`, `src/mock`, tests, `lucide-react` anywhere (actions are words) | `app/eslint.config.js` |
 | profile rules | an app id, data folder or keyring name spelled out in code, a file deleted without `remove_inside` | `scripts/lint-repo.mjs` |
 | two builds side by side (Linux) | a dev build that shares a file, id, key or autostart entry with a release build | `scripts/ci/check-isolation.sh` |
+| macOS and Windows config | a missing permission text, entitlement or C++ runtime, a minimum macOS too old for recording a meeting, a new cpal nobody checked for it | `scripts/lint-repo.mjs` rule 10 |
+| live desktops (CI, by hand or weekly) | on a real macOS and Windows: a key not heard, a paste that does not land, a pill that is missing, in the wrong place, not see-through or in the way | `.github/workflows/live-desktop.yml`, `scripts/ci/live-*`, `scripts/ci/pill_picture.py` |
 | damaged data (Linux) | a bad settings value or row, a newer or damaged database, a failed or killed migration, a read-only folder that stops the start or loses the rest | `scripts/e2e-data.sh`, run by `agent-e2e.sh` |
 | release profile | a package or installer built without `VOICEFLOW_CHANNEL=release` | `scripts/release/is-release.sh` |
 | pill check (Linux, needs a Chromium) | two pill states that look alike in greyscale, wrong or cut-off words, text under 4.5:1, a page loaded during a take that misses it, motion while hidden or with reduced motion, more than 30 frames a second | `scripts/pill-check.mjs` |

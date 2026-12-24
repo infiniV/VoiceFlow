@@ -1,7 +1,8 @@
 name: Live desktop
 
-# macOS and Windows on their real desktops: the hold hotkey is heard and text lands in another app. Runs on demand and
-# weekly. The runners have no microphone or speakers, so audio is not covered here.
+# macOS and Windows on their real desktops: the hold hotkey is heard, text lands in another app, and the pill shows in
+# its place without taking the focus. Runs on demand and weekly. The runners have no microphone or speakers, so audio is
+# not covered here. The pictures are in the run's files: look at them, a script only sees that something is there.
 on:
   workflow_dispatch:
   schedule:
@@ -22,13 +23,22 @@ jobs:
       matrix:
         os: [macos-15, macos-26, macos-15-intel]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: app/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: pnpm -C app install --frozen-lockfile
       - run: bash scripts/ci/live-macos.sh live-out
+        env:
+          APPLE_SIGNING_IDENTITY: "-" # signed for this machine only
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -38,12 +48,19 @@ jobs:
 
   windows:
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: app/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: pnpm -C app install --frozen-lockfile
       - run: scripts/ci/live-windows.ps1 -Out live-out
         shell: pwsh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
