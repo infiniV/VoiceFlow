@@ -1,6 +1,8 @@
 use std::path::PathBuf;
+use vf_core::{ExportFormat, ModelId};
 
-pub const USAGE: &str = "usage: voiceflow [ptt start|stop|toggle|cancel] [doctor [--json]]";
+pub const USAGE: &str = "usage: voiceflow [ptt start|stop|toggle|cancel] [doctor [--json]]
+       voiceflow transcribe <file> [--format txt|srt|md|json] [--model <id>] [--out <path>]";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PttAction {
@@ -22,6 +24,13 @@ pub enum Cli {
         json: bool,
     },
     SttWorker,
+    /// Headless: decodes `file`, transcribes it with `model` (else the stored `stt.model`) and prints `format`.
+    Transcribe {
+        file: PathBuf,
+        format: ExportFormat,
+        model: Option<ModelId>,
+        out: Option<PathBuf>,
+    },
     /// `voiceflow e2e call <command> '<json args>' --out <file>`: forwarded to the running instance, which runs the
     /// command's handler and writes `{"ok": ..}` or `{"err": ..}` to `out`.
     #[cfg(feature = "e2e")]
@@ -39,6 +48,7 @@ pub fn parse(args: &[String]) -> Result<Cli, String> {
         ["stt-worker"] => Ok(Cli::SttWorker),
         ["doctor"] => Ok(Cli::Doctor { json: false }),
         ["doctor", "--json"] => Ok(Cli::Doctor { json: true }),
+        ["transcribe", rest @ ..] => parse_transcribe(rest),
         ["ptt", action, rest @ ..] => {
             let action = match *action {
                 "start" => PttAction::Start,
@@ -62,6 +72,32 @@ pub fn parse(args: &[String]) -> Result<Cli, String> {
         }
         _ => Err(format!("unknown command: {}", args.join(" "))),
     }
+}
+
+fn parse_transcribe(args: &[&str]) -> Result<Cli, String> {
+    let (mut file, mut format, mut model, mut out) = (None, ExportFormat::Txt, None, None);
+    let mut it = args.iter();
+    while let Some(&arg) = it.next() {
+        let mut value = || it.next().copied().ok_or_else(|| format!("{arg} needs a value"));
+        match arg {
+            "--format" => {
+                format = match value()? {
+                    "txt" => ExportFormat::Txt,
+                    "srt" => ExportFormat::Srt,
+                    "md" => ExportFormat::Md,
+                    "json" => ExportFormat::Json,
+                    other => return Err(format!("unknown format '{other}' (txt, srt, md or json)")),
+                }
+            }
+            "--model" => model = Some(ModelId(value()?.to_string())),
+            "--out" => out = Some(PathBuf::from(value()?)),
+            flag if flag.starts_with("--") => return Err(format!("unknown option '{flag}'")),
+            path if file.is_none() => file = Some(PathBuf::from(path)),
+            extra => return Err(format!("unexpected argument '{extra}'")),
+        }
+    }
+    let file = file.ok_or("transcribe needs a file")?;
+    Ok(Cli::Transcribe { file, format, model, out })
 }
 
 /// The argv a second instance forwards, minus the executable path.
@@ -93,6 +129,33 @@ mod tests {
         }
         assert!(p("ptt jump").is_err());
         assert!(p("bogus").is_err());
+    }
+
+    #[test]
+    fn parses_transcribe() {
+        assert_eq!(
+            p("transcribe talk.m4a"),
+            Ok(Cli::Transcribe { file: "talk.m4a".into(), format: ExportFormat::Txt, model: None, out: None })
+        );
+        assert_eq!(
+            p("transcribe --format srt talk.m4a --model whisper-base-q8 --out /tmp/t.srt"),
+            Ok(Cli::Transcribe {
+                file: "talk.m4a".into(),
+                format: ExportFormat::Srt,
+                model: Some(ModelId("whisper-base-q8".into())),
+                out: Some("/tmp/t.srt".into()),
+            })
+        );
+        for (f, want) in [("md", ExportFormat::Md), ("json", ExportFormat::Json), ("txt", ExportFormat::Txt)] {
+            assert!(
+                matches!(p(&format!("transcribe a.mp3 --format {f}")), Ok(Cli::Transcribe { format, .. }) if format == want)
+            );
+        }
+        assert!(p("transcribe a.mp3 --format docx").is_err());
+        assert!(p("transcribe a.mp3 --format").is_err());
+        assert!(p("transcribe").is_err());
+        assert!(p("transcribe a.mp3 b.mp3").is_err());
+        assert!(p("transcribe a.mp3 --speed 2").is_err());
     }
 
     #[test]

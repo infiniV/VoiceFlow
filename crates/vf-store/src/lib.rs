@@ -87,10 +87,41 @@ impl Store {
     }
 }
 
+/// The settings document in the database at `path`, opened read-only without migrating. `None` when the file or
+/// the document does not exist.
+pub fn read_settings(path: &Path) -> Result<Option<Settings>> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .with_context(|| format!("opening {} read-only", path.display()))?;
+    let json: Option<String> = conn.query_row("SELECT json FROM settings WHERE id = 1", [], |r| r.get(0)).optional()?;
+    json.map(|j| serde_json::from_str(&j).context("parsing stored settings")).transpose()
+}
+
 fn save_settings(conn: &Connection, s: &Settings) -> Result<()> {
     conn.execute(
         "INSERT INTO settings (id, json) VALUES (1, ?1) ON CONFLICT(id) DO UPDATE SET json = excluded.json",
         [serde_json::to_string(s)?],
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_settings_is_read_only_and_tolerates_a_missing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v.db");
+        assert_eq!(read_settings(&path).unwrap(), None);
+        assert!(!path.exists());
+        let store = Store::open(&path).unwrap();
+        assert_eq!(read_settings(&path).unwrap(), None);
+        let mut s = Settings::default();
+        s.stt.model = vf_core::ModelId("whisper-base-q8".into());
+        store.save_settings(&s).unwrap();
+        assert_eq!(read_settings(&path).unwrap(), Some(s));
+    }
 }

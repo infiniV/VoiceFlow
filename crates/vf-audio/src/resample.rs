@@ -23,6 +23,11 @@ impl Resampler {
         Ok(Resampler { channels: in_channels as usize, fft, pending: Vec::new(), out })
     }
 
+    /// Output frames of latency the resampler adds at the start (0 at 16 kHz).
+    pub fn output_delay(&self) -> usize {
+        self.fft.as_ref().map_or(0, |f| f.output_delay())
+    }
+
     pub fn process(&mut self, interleaved: &[f32]) -> Vec<f32> {
         let mono =
             interleaved.chunks_exact(self.channels).map(|frame| frame.iter().sum::<f32>() / self.channels as f32);

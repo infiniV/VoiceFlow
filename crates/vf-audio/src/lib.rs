@@ -1,6 +1,7 @@
 //! Mic capture with pre-roll, loopback capture, resampling, level metering and crash-safe WAV writing.
 
 mod capture;
+pub mod decode;
 mod devices;
 mod level;
 mod resample;

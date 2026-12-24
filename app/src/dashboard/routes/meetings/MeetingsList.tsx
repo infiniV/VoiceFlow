@@ -24,7 +24,7 @@ export function MeetingsListPage() {
   const navigate = useNavigate();
 
   const importFile = async () => {
-    const path = await pickFile("Import recording", ["wav", "mp3", "m4a"]);
+    const path = await pickFile("Import recording", ["wav", "mp3", "m4a", "mp4", "aac", "ogg", "oga", "flac"]);
     if (!path) return;
     try {
       const rec = await commands.recordingImport(path);
