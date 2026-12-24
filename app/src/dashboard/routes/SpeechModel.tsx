@@ -111,7 +111,7 @@ type Actions = Record<"download" | "stop" | "remove" | "use", (id: string) => Pr
 
 function Models({ label, list, on, engine }: { label: string; list: Listed[]; on: Actions; engine?: string }) {
   return (
-    <ul className="rows mt-6 first-of-type:mt-6" aria-label={label}>
+    <ul className={engine ? "rows mt-6" : "rows"} aria-label={label}>
       {list.map((m) => (
         <Model key={m.row.spec.id} listed={m} on={on} engine={engine} />
       ))}

@@ -226,6 +226,7 @@ describe("the talk key", () => {
 
   it("says when the desktop does not pass the key on", async () => {
     const { row } = await open();
+    expect(row("talk").getByText("Hold it and talk, or tap it once to start and again to finish.")).toBeInTheDocument();
     expect(await row("talk").findByText(/needs one change/)).toBeInTheDocument();
     expect(row("talk").getByRole("link", { name: "See how" })).toHaveAttribute("href", "/settings/computer");
   });

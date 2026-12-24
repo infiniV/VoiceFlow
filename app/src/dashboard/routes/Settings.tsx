@@ -124,7 +124,7 @@ function Page({ settings: s, save }: { settings: Settings_Serialize; save: (p: S
     return { label: def.label, help: def.help, hidden: !shown(def) };
   };
   const plain = (id: RowId, control: ReactNode, more: { help?: ReactNode; below?: ReactNode } = {}) => (
-    <Option key={id} data-row={id} {...row(id)} {...more}>
+    <Option key={id} data-row={id} {...row(id)} {...more} help={more.help ?? row(id).help}>
       {control}
     </Option>
   );
