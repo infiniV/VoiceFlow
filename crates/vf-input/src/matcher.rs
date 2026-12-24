@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use vf_core::Hotkeys;
 
 /// Turns a raw key stream (modifier state plus the key that changed) into press/release edges
-/// per bound action. Shared by the handy-keys and X11 backends.
+/// per bound action.
 #[derive(Debug, Default)]
 pub struct Matcher {
     bound: Vec<(Action, Hotkey, String)>,
