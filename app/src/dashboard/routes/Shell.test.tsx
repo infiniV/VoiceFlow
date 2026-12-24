@@ -13,4 +13,15 @@ describe("shell", () => {
     renderRoute("/", { onboarded: false });
     expect(await screen.findByText("Hold a key. Speak. Release.")).toBeInTheDocument();
   });
+
+  it("sends an onboarded install with no usable model to the model step", async () => {
+    renderRoute("/", { modelReady: false });
+    expect(await screen.findByText("Choose how VoiceFlow listens.")).toBeInTheDocument();
+  });
+
+  it("stays on Home when the selected model is ready", async () => {
+    renderRoute("/");
+    expect(await screen.findByText("Ctrl+Super")).toBeInTheDocument();
+    expect(screen.queryByText("Choose how VoiceFlow listens.")).not.toBeInTheDocument();
+  });
 });
