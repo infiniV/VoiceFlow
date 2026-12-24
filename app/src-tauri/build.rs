@@ -25,7 +25,7 @@ fn ship_transcribe_libs() {
         assert!(copied > 0, "no transcribe.cpp libraries found in {dirs:?}");
     }
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
-        println!("cargo:rustc-link-arg-bins=-Wl,-rpath,$ORIGIN:$ORIGIN/../lib/VoiceFlow");
+        println!("cargo:rustc-link-arg-bins=-Wl,-rpath,$ORIGIN:$ORIGIN/../lib/voiceflow:$ORIGIN/../lib/VoiceFlow");
     }
 }
 

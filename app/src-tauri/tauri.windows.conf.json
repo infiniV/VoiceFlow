@@ -1,0 +1,10 @@
+{
+  "bundle": {
+    "windows": {
+      "bundleVCRuntime": true,
+      "allowDowngrades": false,
+      "webviewInstallMode": { "type": "embedBootstrapper" },
+      "nsis": { "installMode": "currentUser" }
+    }
+  }
+}
