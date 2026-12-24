@@ -3,6 +3,7 @@
 
 use crate::core::{Core, lock, now_iso};
 use crate::events::{DeliveredEvent, LevelEvent, PhaseEvent};
+use crate::pill::{self, End};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -143,10 +144,17 @@ impl Actor {
                 tauri::async_runtime::spawn(async move {
                     let settings = core.settings();
                     let t = Instant::now();
+                    let mut end = End::Sent;
                     let delivery = match core.output.deliver(&text, app.as_ref(), &settings.output).await {
-                        Ok(d) => d,
+                        Ok(d @ Delivery::Pasted { .. }) => d,
+                        Ok(d) => {
+                            end = End::Copied { app };
+                            d
+                        }
                         Err(e) => {
                             log::error!("deliver failed: {e:#}");
+                            // Not even copied, but the history has it.
+                            end = End::NoText { kept: true };
                             Delivery::Copied { reason: format!("{e:#}") }
                         }
                     };
@@ -159,6 +167,7 @@ impl Actor {
                     }
                     log::info!("delivered {} chars via {delivery:?} in {t_paste} ms", text.chars().count());
                     DeliveredEvent { text, delivery: delivery.clone() }.emit(&core.app).ok();
+                    pill::ended(&core, s, end);
                     core.send(Input::Delivered { s, delivery });
                 });
             }
@@ -250,6 +259,9 @@ impl Actor {
                 }
             },
         };
+        if matches!(capture, Capture::None) {
+            pill::ended(&core, s, End::NoMic);
+        }
         log::info!("session {} begins (app {:?}, {} vocab terms)", s.0, app, vocabulary.len());
         let pcm = Arc::new(Mutex::new(Vec::new()));
         let pump = tokio::spawn(pump(core.clone(), s, opts, rx, settings.history.keep_audio.then(|| pcm.clone())));
@@ -314,6 +326,14 @@ impl Actor {
                     Input::SttFailed { s, error: format!("{e:#}") }
                 }
             };
+            // The same rule as the reducer's: this take goes back to idle without a word.
+            match &input {
+                Input::SttDone { text, .. } if text.trim().is_empty() || audio_ms < Policy::default().min_audio_ms => {
+                    pill::empty(&core, s);
+                }
+                Input::SttFailed { .. } => pill::ended(&core, s, End::NoText { kept: false }),
+                _ => {}
+            }
             core.send(input);
         });
     }
@@ -350,6 +370,7 @@ async fn pump(
     let mut samples = 0u64;
     while let Some(chunk) = rx.recv().await {
         samples += chunk.samples.len() as u64;
+        pill::heard(&core, s, &chunk.samples);
         if let Some(pcm) = &pcm {
             crate::history_audio::keep(&mut lock(pcm), &chunk.samples);
         }

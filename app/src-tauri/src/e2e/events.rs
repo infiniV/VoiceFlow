@@ -57,6 +57,7 @@ pub fn start(app: &AppHandle, path: &Path) {
     };
     let log = LOG.get_or_init(|| Arc::new(Mutex::new(Log { file, seq: 0 }))).clone();
     record::<PhaseEvent>(app, &log, "PhaseEvent");
+    record::<PillEvent>(app, &log, "PillEvent");
     record::<PartialEvent>(app, &log, "PartialEvent");
     record::<DeliveredEvent>(app, &log, "DeliveredEvent");
     record::<ModelEvent>(app, &log, "ModelEvent");

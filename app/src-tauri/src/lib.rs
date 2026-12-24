@@ -10,6 +10,7 @@ pub mod e2e;
 pub mod events;
 mod history_audio;
 mod idle;
+pub mod pill;
 mod runtime;
 pub mod transcribe_cli;
 mod tray;
@@ -32,6 +33,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             dictation_start,
             dictation_stop,
             dictation_cancel,
+            pill_state,
             paste_last,
             list_devices,
             mic_test,
@@ -82,6 +84,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .events(tauri_specta::collect_events![
             PhaseEvent,
             LevelEvent,
+            PillEvent,
             PartialEvent,
             DeliveredEvent,
             ModelEvent,
