@@ -138,7 +138,7 @@ export function MeetingRecorderPage() {
       )}
       {recording && (
         <>
-          <div className="my-6">
+          <div className="my-4">
             <Side name={`You, ${micName || "from the microphone"}`} level={now.level_l} />
             <Side
               name="Everyone else, from the computer"

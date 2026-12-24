@@ -578,7 +578,8 @@
   .strip-whole {
     display: block;
     width: 100%;
-    height: 96px;
+    height: clamp(48px, 13vh, 96px);
+    mask-image: linear-gradient(90deg, transparent, #000 24px calc(100% - 24px), transparent);
   }
   .strip-whole {
     height: 48px;

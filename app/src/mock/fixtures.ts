@@ -314,7 +314,8 @@ export function segmentsFixture(): MeetingSegment[] {
   let t = 0;
   return lines.map(([speaker, text]) => {
     const start_ms = t;
-    t += 4000 + text.length * 60;
+    // Spread over the 31 minutes of the first recording.
+    t += (4000 + text.length * 60) * 38;
     return { start_ms, end_ms: t, speaker, text };
   });
 }

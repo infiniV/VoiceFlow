@@ -10,9 +10,9 @@ const RATE = 20;
 const SPEED = 60;
 const SMOOTH = 0.05;
 
-const base = { cy: 0.62, lit: 1, crest: 0.75, fade: [0.15, 0.15], calm: 0 } as const;
-const LIVE: Look = { ...base, slope: 0.02, thin: 0.12, wide: 0.6, wave: 0.07, bend: 0.5, seed: 1.2 };
-const WHOLE: Look = { ...base, slope: 0.01, thin: 0.14, wide: 0.6, wave: 0.06, bend: 0.4, seed: 1.2 };
+const base = { cy: 0.66, lit: 1, crest: 0.75, fade: [0.15, 0.15], calm: 0 } as const;
+const LIVE: Look = { ...base, slope: 0.02, thin: 0.12, wide: 0.4, wave: 0.07, bend: 0.5, seed: 1.2 };
+const WHOLE: Look = { ...base, slope: 0.01, thin: 0.14, wide: 0.42, wave: 0.06, bend: 0.4, seed: 1.2 };
 /** The other side is another stretch of the ribbon, hung upside down below the first. */
 const OTHER_SEED = 3;
 
