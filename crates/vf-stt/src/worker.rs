@@ -54,6 +54,11 @@ const CHUNK: usize = RATE / 10;
 /// Too short for a word, and the model refuses the shortest of them.
 const MIN_DECODE: usize = RATE / 10;
 
+/// Audio without a voice is decoded again with at least `CHECK_SILENCE` after it and no shorter than `CHECK_TOTAL`, to
+/// see whether the model still hears words. Measured on 537 empty taps: docs/v2/evidence/speech.md.
+const CHECK_SILENCE: usize = 3 * RATE;
+const CHECK_TOTAL: usize = 6 * RATE;
+
 /// When a take is cut into segments, in samples. The VAD only finds the pauses: it never decides what is decoded.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Cuts {
@@ -79,6 +84,7 @@ pub struct Dictation {
     pcm: Vec<f32>,
     seg_start: usize,
     frames_scored: usize,
+    /// End of the last voice in the open segment. `None`: the VAD heard none, which it also says of a whisper.
     last_speech_end: Option<usize>,
     pieces: Vec<TimedText>,
     language: Option<String>,
@@ -110,12 +116,12 @@ impl Dictation {
     /// Decodes the open segment up to `end` and starts the next one there.
     fn decode_to(&mut self, engine: &mut dyn Engine, end: usize) {
         let start = std::mem::replace(&mut self.seg_start, end);
-        self.last_speech_end = None;
+        let voice = self.last_speech_end.take().is_some() || engine.vad_frame().is_none();
         if end <= start || self.fault.is_some() {
             return;
         }
         let t = Instant::now();
-        match engine.decode(&self.pcm[start..end], &self.opts, false) {
+        match decode_checked(engine, &self.pcm[start..end], &self.opts, false, voice) {
             Ok(d) => {
                 if self.language.is_none() {
                     self.language = d.language;
@@ -193,6 +199,32 @@ impl Dictation {
                 tail_ms: received.elapsed().as_millis() as u64,
             },
         })
+    }
+}
+
+/// Decodes `pcm`. Given a second of room noise the model may answer "Okay." or "Thank you.", so where the VAD heard no
+/// `voice` the words must survive a second decode with silence after them. Whispers do, invented words do not.
+fn decode_checked(
+    engine: &mut dyn Engine,
+    pcm: &[f32],
+    opts: &SttOptions,
+    timestamps: bool,
+    voice: bool,
+) -> Result<Decoded, Fault> {
+    let d = engine.decode(pcm, opts, timestamps)?;
+    if voice || d.text.trim().is_empty() {
+        return Ok(d);
+    }
+    let room = engine.max_samples().saturating_sub(CHECK_SILENCE);
+    let mut check = pcm[pcm.len().saturating_sub(room)..].to_vec();
+    check.resize((check.len() + CHECK_SILENCE).max(CHECK_TOTAL), 0.0);
+    match engine.decode(&check, opts, false) {
+        Ok(c) if c.text.trim().is_empty() => {
+            log::info!("stt-worker: no voice in {} ms and no words in a second look", ms(pcm.len()));
+            Ok(Decoded::default())
+        }
+        Err(f) if f.gpu => Err(f),
+        _ => Ok(d),
     }
 }
 
@@ -384,8 +416,15 @@ pub fn transcribe_file(
     let started = Instant::now();
     let pcm = read_wav(wav, ch)?;
     let max = engine.max_samples();
-    let spans = engine.vad_spans(&pcm).unwrap_or_else(|| vec![(0, pcm.len())]);
-    let plan = chunks(&spans, &pcm, max);
+    let whole = [(0, pcm.len())];
+    let heard = engine.vad_spans(&pcm);
+    let plan = match &heard {
+        // A short file is a take tried again. A long one without a voice is a silent meeting channel.
+        Some(spans) if spans.is_empty() && pcm.len() <= max => whole.to_vec(),
+        Some(spans) => chunks(spans, &pcm, max),
+        None => chunks(&whole, &pcm, max),
+    };
+    let voice = heard.is_none_or(|spans| !spans.is_empty());
     let total: usize = plan.iter().map(|(s, e)| e - s).sum::<usize>().max(1);
     let mut done = 0;
     let mut segments = Vec::new();
@@ -395,7 +434,7 @@ pub fn transcribe_file(
         progress(1.0);
     }
     for (s, e) in plan {
-        let d = engine.decode(&pcm[s..e], opts, true)?;
+        let d = decode_checked(engine, &pcm[s..e], opts, true, voice)?;
         language = language.or(d.language);
         if d.segments.is_empty() {
             let text = d.text.trim().to_string();
@@ -429,6 +468,8 @@ mod tests {
 
     struct Fake {
         vad: bool,
+        /// Makes up a word for audio this short, as the real model does.
+        invents_under: usize,
         decodes: Vec<usize>,
         pending: Vec<f32>,
     }
@@ -439,7 +480,8 @@ mod tests {
         }
         fn decode(&mut self, pcm: &[f32], _: &SttOptions, _: bool) -> Result<Decoded, Fault> {
             self.decodes.push(pcm.len());
-            Ok(Decoded { text: format!("w{}", pcm.len()), ..Default::default() })
+            let heard = pcm.iter().any(|v| *v != 0.0) || pcm.len() < self.invents_under;
+            Ok(Decoded { text: if heard { format!("w{}", pcm.len()) } else { String::new() }, ..Default::default() })
         }
         fn vad_frame(&self) -> Option<usize> {
             self.vad.then_some(512)
@@ -457,8 +499,9 @@ mod tests {
         fn vad_reset(&mut self) {
             self.pending.clear();
         }
-        fn vad_spans(&mut self, _: &[f32]) -> Option<Vec<(usize, usize)>> {
-            None
+        fn vad_spans(&mut self, pcm: &[f32]) -> Option<Vec<(usize, usize)>> {
+            let voice = pcm.iter().any(|v| v.abs() > SPEECH_LEVEL);
+            self.vad.then(|| if voice { vec![(0, pcm.len())] } else { vec![] })
         }
     }
 
@@ -480,7 +523,7 @@ mod tests {
     }
 
     fn fake(vad: bool) -> Fake {
-        Fake { vad, decodes: vec![], pending: vec![] }
+        Fake { vad, invents_under: 2 * RATE, decodes: vec![], pending: vec![] }
     }
 
     #[test]
@@ -488,6 +531,55 @@ mod tests {
         let mut e = fake(true);
         let whisper = vec![SPEECH_LEVEL / 2.0; 5 * RATE];
         assert_eq!(take(&mut e, Cuts::default(), &whisper, 1600).text, format!("w{}", 5 * RATE));
+    }
+
+    #[test]
+    fn words_invented_for_an_empty_tap_are_dropped() {
+        let mut e = fake(true);
+        assert_eq!(take(&mut e, Cuts::default(), &quiet(900), 1600).text, "");
+        assert_eq!(e.decodes, [900 * 16, 6_000 * 16], "asked again with silence after it");
+        take(&mut e, Cuts::default(), &tone(900), 1600);
+        assert_eq!(e.decodes.len(), 1, "a voice is never asked twice");
+
+        let after_a_cut = [tone(27_000), quiet(400), tone(4_000), quiet(1_400)].concat();
+        let cuts = Cuts { pause: RATE / 2, min_segment: RATE, whole: true };
+        let r = take(&mut e, cuts, &after_a_cut, 1600);
+        assert_eq!(r.segments.len(), 2, "nothing made up for the silence at the end: {:?}", r.segments);
+
+        let mut no_vad = fake(false);
+        assert_eq!(take(&mut no_vad, Cuts::default(), &tone(900), 1600).text, "w14400");
+        assert_eq!(no_vad.decodes.len(), 1);
+    }
+
+    #[test]
+    fn a_long_whisper_is_checked_within_the_model_limit() {
+        let mut e = fake(true);
+        let r = take(&mut e, Cuts::default(), &vec![SPEECH_LEVEL / 2.0; 40 * RATE], 1600);
+        assert_eq!(r.segments.len(), 2);
+        assert!(e.decodes.iter().all(|n| *n <= 28 * RATE), "{:?}", e.decodes);
+    }
+
+    #[test]
+    fn a_file_without_a_voice_is_decoded_unless_it_is_long() {
+        let dir = std::env::temp_dir().join(format!("vf-stt-whisper-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut text = |level: f32, seconds: usize| {
+            let path = dir.join("a.wav");
+            let spec = hound::WavSpec {
+                channels: 1,
+                sample_rate: 16_000,
+                bits_per_sample: 32,
+                sample_format: hound::SampleFormat::Float,
+            };
+            let mut w = hound::WavWriter::create(&path, spec).unwrap();
+            (0..seconds * RATE).for_each(|_| w.write_sample(level).unwrap());
+            w.finalize().unwrap();
+            transcribe_file(&mut fake(true), &path, Channel::Mono, &SttOptions::default(), &mut |_| {}).unwrap().text
+        };
+        assert_eq!(text(SPEECH_LEVEL / 2.0, 5), "w80000", "a whispered take tried again");
+        assert_eq!(text(0.0, 1), "", "an empty one stays empty");
+        assert_eq!(text(SPEECH_LEVEL / 2.0, 60), "", "a silent meeting channel is not decoded");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

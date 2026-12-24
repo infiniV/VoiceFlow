@@ -10,7 +10,7 @@ use std::path::Path;
 use std::time::Instant;
 use vf_core::{ComputePref, EngineInfo, Language, ModelFamily, ModelId, ModelRole, ModelSpec, SessionId, SttOptions};
 use vf_stt::tc::TcEngine;
-use vf_stt::worker::{Cuts, Decoded, Dictation, Engine, Fault};
+use vf_stt::worker::{Cuts, Decoded, Dictation, Engine, Fault, SPEECH};
 
 /// The app's engine, counting what it decodes.
 struct Counted {
@@ -21,6 +21,8 @@ struct Counted {
     decodes: usize,
     samples: usize,
     ms: f64,
+    voice_peak: f32,
+    voice: usize,
 }
 
 impl Counted {
@@ -62,7 +64,10 @@ impl Engine for Counted {
         self.engine.vad_frame()
     }
     fn vad_feed(&mut self, pcm: &[f32]) -> Vec<f32> {
-        self.engine.vad_feed(pcm)
+        let probs = self.engine.vad_feed(pcm);
+        self.voice_peak = probs.iter().fold(self.voice_peak, |a, p| a.max(*p));
+        self.voice += probs.iter().filter(|p| **p >= SPEECH).count() * self.engine.vad_frame().unwrap_or(0);
+        probs
     }
     fn vad_reset(&mut self) {
         self.engine.vad_reset();
@@ -107,8 +112,17 @@ pub fn run(clips: &[Clip], policy: &str, a: &Args, gpu: bool, out: &mut impl Wri
         }
         None => None,
     };
-    let mut e =
-        Counted { engine: TcEngine::default(), model: model.into(), known, cache, decodes: 0, samples: 0, ms: 0.0 };
+    let mut e = Counted {
+        engine: TcEngine::default(),
+        model: model.into(),
+        known,
+        cache,
+        decodes: 0,
+        samples: 0,
+        ms: 0.0,
+        voice_peak: 0.0,
+        voice: 0,
+    };
     let spec = ModelSpec {
         id: ModelId("custom:bench".into()),
         name: "bench".into(),
@@ -138,7 +152,7 @@ pub fn run(clips: &[Clip], policy: &str, a: &Args, gpu: bool, out: &mut impl Wri
     for (i, c) in clips.iter().enumerate() {
         let pcm = read(&c.audio)?;
         total += ms(pcm.len());
-        (e.decodes, e.samples, e.ms) = (0, 0, 0.0);
+        (e.decodes, e.samples, e.ms, e.voice_peak, e.voice) = (0, 0, 0.0, 0.0, 0);
         e.vad_reset();
         let mut d = Dictation::new(SessionId(i as u64 + 1), opts.clone(), cuts);
         for chunk in pcm.chunks(RATE / 10) {
@@ -150,6 +164,8 @@ pub fn run(clips: &[Clip], policy: &str, a: &Args, gpu: bool, out: &mut impl Wri
             set: c.set.clone(),
             audio_ms: ms(pcm.len()),
             held_audio_ms: ms(held),
+            voice_peak: e.voice_peak,
+            voice_ms: ms(e.voice),
             ..Default::default()
         };
         match d.finish(&mut e, Instant::now()) {

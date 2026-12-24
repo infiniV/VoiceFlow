@@ -204,7 +204,17 @@ def whispered_windows():
             add(r["source"], "whispered-windows", f"{r['id'].split('/')[1]}-{w}", x[at : at + n], "")
 
 
-for step in (lemon, indian, accents, technical, disfluent, hush, degraded, whispered_windows):
+def taps():
+    """The key pressed by accident: 0.1 to 2.5 s of a quiet or noisy room with nobody talking, one per hush clip."""
+    rnd = random.Random(9)
+    for r in [r for r in rows if r["set"] == "hush" and r["group"] in ("silence", "noise", "nonverbal")]:
+        x, _ = sf.read(r["audio"], dtype="float32")
+        n = min(len(x), int(rnd.uniform(0.1, 2.5) * RATE))
+        at = rnd.randrange(len(x) - n + 1)
+        add(r["source"], "taps", r["id"].split("/")[1], x[at : at + n], "", group=r["group"])
+
+
+for step in (lemon, indian, accents, technical, disfluent, hush, degraded, whispered_windows, taps):
     n = len(rows)
     step()
     print(f"{step.__name__}: {len(rows) - n} clips", file=sys.stderr)

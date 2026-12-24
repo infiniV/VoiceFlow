@@ -45,6 +45,9 @@ struct Row {
     held_audio_ms: u64,
     release_audio_ms: u64,
     cuts_ms: Vec<u64>,
+    /// Highest speech probability of the VAD over the clip, and the audio it called speech.
+    voice_peak: f32,
+    voice_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]

@@ -24,15 +24,35 @@ fn fault(e: transcribe_cpp::Error, gpu: bool) -> Fault {
     Fault { message: e.to_string(), gpu: gpu_fault }
 }
 
+/// `text` up to the first phrase that repeats four times in a row, with one copy of it. A decode only runs out of room
+/// when it is caught in such a loop.
+fn before_loop(text: &str) -> &str {
+    const LONGEST: usize = 12;
+    const TIMES: usize = 4;
+    let bare = |w: &str| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    let words: Vec<(usize, String)> =
+        text.split_whitespace().map(|w| (w.as_ptr() as usize - text.as_ptr() as usize + w.len(), bare(w))).collect();
+    for at in 0..words.len() {
+        for len in 1..=LONGEST.min((words.len() - at) / TIMES) {
+            if (at..at + len * (TIMES - 1)).all(|i| words[i].1 == words[i + len].1) {
+                return text[..words[at + len - 1].0].trim_end_matches(|c: char| c == ',' || c.is_whitespace());
+            }
+        }
+    }
+    text
+}
+
 /// A decode that ran out of room or began to repeat itself still heard something: keep that text. Only a decode that
 /// was cancelled, or that failed before the first word, is an error.
 fn kept(r: Result<Transcript, transcribe_cpp::Error>) -> Result<Transcript, transcribe_cpp::Error> {
     use transcribe_cpp::Error as E;
     match r {
-        Err(E::OutputTruncated { partial: Some(p), .. } | E::OutputRepetition { partial: Some(p), .. })
+        Err(E::OutputTruncated { partial: Some(mut p), .. } | E::OutputRepetition { partial: Some(mut p), .. })
             if !p.text.trim().is_empty() =>
         {
-            log::warn!("stt-worker: the model stopped early; keeping {} characters", p.text.len());
+            let all = p.text.len();
+            p.text.truncate(before_loop(&p.text).len());
+            log::warn!("stt-worker: the model stopped early; keeping {} of {all} characters", p.text.len());
             Ok(*p)
         }
         r => r,
@@ -170,6 +190,20 @@ impl Engine for TcEngine {
 mod tests {
     use super::*;
     use transcribe_cpp::Error as E;
+
+    #[test]
+    fn a_loop_is_kept_once() {
+        for (text, want) in [
+            ("So, this is the, the, the, the, the, the,,,,, the,", "So, this is the"),
+            ("Rename it. Thank you. Thank you. Thank you. Thank you. Thank", "Rename it. Thank you."),
+            ("No, no, no, that is wrong.", "No, no, no, that is wrong."),
+            ("run the test and run the test and run the build", "run the test and run the test and run the build"),
+            ("naïve é é é é é", "naïve é"),
+            ("", ""),
+        ] {
+            assert_eq!(before_loop(text), want);
+        }
+    }
 
     #[test]
     fn a_decode_that_was_cut_off_keeps_its_text() {
