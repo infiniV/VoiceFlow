@@ -53,7 +53,7 @@ sleep 1
 start() { # start NAME PROGRAM
   background "$1.log" "$2"
   for _ in $(seq 150); do
-    if grep -q tray-ready "$home/run/$1.log" || ! kill -0 "${pids[-1]}" 2>/dev/null; then break; fi
+    if grep -qs tray-ready "$home/run/$1.log" || ! kill -0 "${pids[-1]}" 2>/dev/null; then break; fi
     sleep 0.1
   done
   if grep -q tray-ready "$home/run/$1.log"; then ok "$1: runs"; return; fi

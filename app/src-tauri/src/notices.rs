@@ -59,8 +59,11 @@ fn settings(lost: &[String]) -> String {
         return "VoiceFlow couldn't read your settings, so they are back to the usual ones.".into();
     }
     let last = names.pop().unwrap_or_default();
-    let list = if names.is_empty() { last } else { format!("{} and {last}", names.join(", ")) };
-    format!("VoiceFlow couldn't read your setting for {list}, so it is back to the usual one.")
+    if names.is_empty() {
+        return format!("VoiceFlow couldn't read your setting for {last}, so it is back to the usual one.");
+    }
+    let rest = names.join(", ");
+    format!("VoiceFlow couldn't read your settings for {rest} and {last}, so they are back to the usual ones.")
 }
 
 /// What Settings calls the field.
@@ -107,6 +110,6 @@ mod tests {
         for s in &all {
             assert!(s.ends_with('.') && !s.contains(". ") && !s.contains('\u{2014}') && !s.contains("  "), "{s}");
         }
-        assert!(all.last().unwrap().contains("for the language and reduced motion,"), "{all:?}");
+        assert!(all.last().unwrap().contains("settings for the language and reduced motion, so they are"), "{all:?}");
     }
 }
