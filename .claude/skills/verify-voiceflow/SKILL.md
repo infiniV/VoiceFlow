@@ -123,6 +123,9 @@ Each row is a mistake this project already made, with the check that catches it.
 | Failure | Check |
 |---|---|
 | **A dev build opened the user's own data**, or its start was swallowed by the running release app. | `scripts/ci/check-isolation.sh` runs both under a fake HOME and a private bus. The app exits 2 when a dev or test folder touches the release one. |
+| **`reset_all` said yes with files still there**, and a link in our folder could have taken somebody else's file with it. | `scripts/e2e-privacy.sh` lists what is left in the folder and reads the linked file outside again. |
+| **Words in a log**: an error of an AI service quotes the text it was sent, a panic message quotes a string, a microphone is named after its owner. | `privacy.no_words_in_logs_crash_or_report` puts one word in all of those places and looks for it. |
+| **"No connection" from an instrument that counts nothing.** | `scripts/e2e-privacy.sh --self-test` (no build needed) shows both of them a real request first. |
 | **One bad settings value or database row stopped the start or hid the rest.** | `scripts/e2e-data.sh` (`VF_CASES=wrong_setting scripts/e2e-data.sh` runs one case). |
 | **Hyprland 0.56 takes Lua dispatchers.** `hyprctl dispatch focuswindow …` fails silently. | Agent recipes never dispatch. If a script must: `hyprctl dispatch 'hl.dsp.focus({ window = "address:0x…" })'`. `grep -rnE 'hyprctl dispatch [a-z]' scripts/` must print nothing. |
 | **Focus stolen by other windows** broke half the desktop e2e runs (holds cancelled when the operator clicked elsewhere). This is why the headless file sink exists. | Assert delivery on `delivered.txt` and `delivery == {"Pasted":{"method":"FileSink"}}`; never assert on a real focused window. |

@@ -49,6 +49,7 @@ repo/                                  git worktree, branch v2 (from main)
                    selection, word aligner, learning promotion, edit-rate metrics
     vf-llm/        TextGenerator impls (OpenAI-compatible, Anthropic), cleanup + validator,
                    summary + title, keyring secrets, latency probe, live model list
+    vf-net/        the one HTTP client, and the offline switch it obeys
     vf-store/      SQLite schema + migrations, settings doc, dictations, dictionary, rules,
                    corrections, providers, recordings, segments, v1 importer
     vf-meetings/   recorder (clock, pause/resume, stereo interleave), recovery, job queue,
@@ -65,7 +66,7 @@ repo/                                  git worktree, branch v2 (from main)
   .github/workflows/ci.yml
 ```
 
-Dependency rule: every `vf-*` crate depends on `vf-core` and on no other `vf-*` crate. Only `app/src-tauri` depends on several. This lets ten W1 workers build in parallel without waiting on each other.
+Dependency rule: every `vf-*` crate depends on `vf-core` and on no other `vf-*` crate, except that `vf-llm` and `vf-stt` use `vf-net` for every request. Only `app/src-tauri` depends on several. This lets ten W1 workers build in parallel without waiting on each other.
 
 Places and names come from `vf_core::Profile::current()`; nothing else spells them out (`scripts/lint-repo.mjs`).
 
@@ -80,7 +81,7 @@ Places and names come from `vf_core::Profile::current()`; nothing else spells th
 
 A dev or test build whose folder is, holds or lies in the release folder or `~/.VoiceFlow` stops with one sentence (exit 2).
 
-`dirs::data_local_dir()` is `~/.local/share` on Linux, `~/Library/Application Support` on macOS, `%LOCALAPPDATA%` on Windows. Children of the data directory: `voiceflow.db`, `models/`, `recordings/`, `audio/`, `exports/`, `logs/`, `backups/` (the database before a migration, the newest two). Files are deleted only through `vf_core::remove_inside`, which refuses anything outside the data directory, `..` and links.
+`dirs::data_local_dir()` is `~/.local/share` on Linux, `~/Library/Application Support` on macOS, `%LOCALAPPDATA%` on Windows. Children of the data directory: `voiceflow.db`, `models/`, `recordings/`, `audio/`, `exports/`, `logs/`, `backups/` (the database before a migration, the newest two). Files are deleted only through `vf_core::remove_inside`, which refuses anything outside the data directory, `..` and links, and `vf_core::clear_inside`, which empties one of our folders and takes a link away without what it leads to. `logs/` holds `voiceflow.log` (1 MB, two older), `speech.log` of the speech worker (1 MB, one older) and `crash.json`; none of them has dictated text, dictionary words, window titles, device names, keys or the home path.
 
 Opening the database (`vf_store::open_for_app`) never stops the start. Newer, not migrated or closed to us: the file stays as it is, the app works in `voiceflow-side.db`, and that is merged when the file opens again. Damaged: kept as `voiceflow-damaged-<time>.db`, and what can be read goes into a new one. Read-only folder: in memory. The user gets one sentence each time (`app/src-tauri/src/notices.rs`).
 
@@ -343,7 +344,7 @@ The shapes named here but not in §3 (`Paths`, `ModelRow`, `HistoryQuery`, `Page
 | Group | Commands |
 |---|---|
 | settings | `get_settings`, `set_settings(Settings) -> Settings` (validated, normalized) |
-| system | `get_capabilities -> CapabilityReport`, `get_paths -> Paths`, `reset_all(confirm: String)` |
+| system | `get_capabilities -> CapabilityReport`, `get_paths -> Paths`, `reset_all(confirm: String, models: bool) -> Erased` (what could not be erased), `report_text -> String`, `report_save(path)` (writes what `report_text` returned last), `crashed_before -> bool`. With `general.offline` on, every command that needs the network fails with code `offline` |
 | dictation | `dictation_start`, `dictation_stop`, `dictation_cancel`, `pill_state -> PillEvent`, `paste_last` |
 | audio | `list_devices -> Vec<DeviceInfo>`, `mic_test(on: bool)` |
 | models | `list_models -> Vec<ModelRow>`, `download_model(id)`, `cancel_download(id)`, `delete_model(id)`, `select_model(id)`, `import_model_file(path)` |
@@ -410,5 +411,7 @@ CREATE TABLE recording_segments (
   id INTEGER PRIMARY KEY, recording_id INTEGER NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
   start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL, speaker TEXT NOT NULL, text TEXT NOT NULL);
 ```
+
+Schema 6 adds `dictations.sent_to`: NULL for a take from before it, else `"Nobody"` or `{"Service": name}`. It is stored before the request goes out.
 
 v1 import (research 01 §3c): runs only when the user presses "Copy from the older VoiceFlow" in Settings, never by itself, and once (`meta.migrated_from_v1`). It opens v1 read-only, copies history into `dictations` (`raw = after_rules = pasted = text`), copies recordings and segments with `imported_from_v1 = 1`, copies their audio into our own folders (this needs the space a second time), maps settings per the table in research 01 §3c, and copies keyring entries `VoiceFlow / llm:<preset>` to `provider:<id>`. It never writes to `~/.VoiceFlow`. If it fails half way, what it copied is removed again.

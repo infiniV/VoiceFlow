@@ -159,7 +159,8 @@ INSERT INTO recordings VALUES (1, "old meeting", "recordings/1.wav", 1, "[]", "2
     UPDATE recordings SET audio_path = '$v1/recordings/1.wav' WHERE id = 2"
   call recording_delete '{"id":2}' >/dev/null
   call history_delete '{"id":1}' >/dev/null
-  same erased "$(call reset_all '{"confirm":"RESET"}' | tr -d ' ')" '{"ok":null}'
+  # The link is named: what it leads to is still there.
+  same erased "$(call reset_all '{"confirm":"RESET","models":false}' | grep -c '"left": *\["The recordings of your meetings were partly links[^"]*"\]')" 1
   expect "takes=0 words=0 meetings=0 look=System keep=Forever told=0"
   same ours_are_gone "$(ls "$D/audio" "$D/recordings" | grep -c v1-)" 0
   same v1_untouched "$(cd "$v1" && find . -type f -exec sha256sum {} + | sort)" "$before"
