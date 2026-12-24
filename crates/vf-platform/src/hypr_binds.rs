@@ -3,12 +3,6 @@
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// The GlobalShortcuts id VoiceFlow registers for the hold key (app id + action id).
-pub const HOLD_SHORTCUT: &str = "io.github.infiniv.VoiceFlow:hold";
-/// Our snippet's bind descriptions start with this. Lua binds (Hyprland 0.56+) show `"dispatcher": "__lua"` and
-/// an opaque `arg`, so the description is the only trace of the target there.
-const DESCRIPTION_PREFIX: &str = "VoiceFlow:";
-
 /// What the user's binds tell us about the key coming up.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum KeyUp {
@@ -32,18 +26,28 @@ impl HoldBinds {
     }
 }
 
-/// Parses `hyprctl binds -j`. Unparseable output reads as no binds.
+/// Finds this profile's binds in `hyprctl binds -j`. Unparseable output reads as no binds.
 pub fn parse(json: &str) -> HoldBinds {
+    let me = vf_core::Profile::current();
+    parse_for(me.name, &me.app_id, json)
+}
+
+fn parse_for(name: &str, app_id: &str, json: &str) -> HoldBinds {
+    // The GlobalShortcuts id of the hold key (app id + action id).
+    let hold = format!("{}:hold", app_id);
+    // Our snippet's bind descriptions start with this. Lua binds (Hyprland 0.56+) show `"dispatcher": "__lua"` and an
+    // opaque `arg`, so the description is the only trace of the target there.
+    let ours = format!("{}:", name);
     let Ok(serde_json::Value::Array(binds)) = serde_json::from_str::<serde_json::Value>(json) else {
         return HoldBinds::default();
     };
     let mut out = HoldBinds::default();
     for b in &binds {
         let s = |k: &str| b.get(k).and_then(|v| v.as_str()).unwrap_or_default();
-        if s("dispatcher") == "global" && s("arg").trim() == HOLD_SHORTCUT {
+        if s("dispatcher") == "global" && s("arg").trim() == hold {
             // hyprlang's `global` reports both edges from one bind.
             out = HoldBinds { press: true, release: KeyUp::Always };
-        } else if !s("description").trim_start().starts_with(DESCRIPTION_PREFIX) {
+        } else if !s("description").trim_start().starts_with(&ours) {
             continue;
         } else if b.get("release").and_then(|v| v.as_bool()).unwrap_or(false) {
             let names_modifiers = b.get("modmask").and_then(|v| v.as_u64()).unwrap_or(0) != 0;
@@ -91,6 +95,18 @@ pub fn query() -> Option<HoldBinds> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse(json: &str) -> HoldBinds {
+        parse_for("VoiceFlow", "io.github.infiniv.VoiceFlow", json)
+    }
+
+    #[test]
+    fn binds_of_another_profile_are_not_ours() {
+        let theirs = r#"[{"description": "VoiceFlow: dictate", "dispatcher": "__lua"},
+          {"description": "", "dispatcher": "global", "arg": "io.github.infiniv.VoiceFlow:hold"}]"#;
+        assert!(parse(theirs).any());
+        assert!(!parse_for("VoiceFlow Dev", "io.github.infiniv.VoiceFlow.Dev", theirs).any());
+    }
 
     #[test]
     fn finds_lua_binds_by_description_and_classic_binds_by_target() {

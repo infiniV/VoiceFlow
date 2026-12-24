@@ -139,6 +139,7 @@ jobs:
           BUNDLE: target/${{ matrix.target }}/release/bundle
         run: |
           app="$BUNDLE/macos/VoiceFlow.app"
+          scripts/release/is-release.sh "$app/Contents/MacOS/voiceflow"
           codesign --verify --deep --strict --verbose=2 "$app"
           # Without these two strings macOS kills the app the first time it opens the microphone or a system-audio tap.
           plutil -extract NSMicrophoneUsageDescription raw "$app/Contents/Info.plist"
@@ -189,6 +190,7 @@ jobs:
       - run: pnpm -C app exec tauri build --no-bundle --features vulkan --config src-tauri/tauri.vulkan.conf.json
       - name: Collect the files to sign
         run: |
+          scripts/release/is-release.sh target/release/voiceflow.exe
           # The updater reads the installer type from this marker. The bundler would write it after signing and break the
           # signature, so write it now and bundle with --no-binary-patching.
           python - <<'P'

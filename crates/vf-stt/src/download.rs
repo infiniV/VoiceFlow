@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
-use vf_core::{ModelFamily, ModelId, ModelRole, ModelSpec, ModelStatus, Result};
+use vf_core::{ModelFamily, ModelId, ModelRole, ModelSpec, ModelStatus, Result, remove_inside};
 
 const PROGRESS_EVERY: Duration = Duration::from_millis(100);
 const IMPORT_SUFFIX: &str = ".vfmodel.json";
@@ -115,7 +115,7 @@ impl Downloader {
         }
         let hash = sha256_file(&part).await?;
         if !hash.eq_ignore_ascii_case(&spec.sha256) {
-            let _ = tokio::fs::remove_file(&part).await;
+            let _ = remove_inside(&self.dir, &part);
             bail!("checksum mismatch for {}: got {hash}, want {}", spec.id, spec.sha256);
         }
         let dest = self.path(spec);
@@ -136,7 +136,7 @@ impl Downloader {
             return Attempt::Done;
         }
         if spec.bytes > 0 && have > spec.bytes {
-            let _ = tokio::fs::remove_file(part).await;
+            let _ = remove_inside(&self.dir, part);
             return Box::pin(self.fetch(spec, url, part, cancel, progress)).await;
         }
         let mut req = self.http.get(url);
@@ -152,7 +152,7 @@ impl Downloader {
             206 => (have, true),
             200 => (0, false),
             416 if have > 0 => {
-                let _ = tokio::fs::remove_file(part).await;
+                let _ = remove_inside(&self.dir, part);
                 return Attempt::Failed(anyhow!("server refused range {have}-; partial discarded"));
             }
             _ => return Attempt::Failed(anyhow!("HTTP {status}")),
@@ -215,10 +215,9 @@ impl Downloader {
 
     pub fn delete(&self, spec: &ModelSpec) -> Result<()> {
         for p in [self.path(spec), self.part(spec), self.dir.join(format!("{}{IMPORT_SUFFIX}", spec.file))] {
-            match std::fs::remove_file(&p) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(anyhow!("delete {}: {e}", p.display())),
+            let gone = remove_inside(&self.dir, &p).with_context(|| format!("delete {}", p.display()))?;
+            if !gone && p.exists() {
+                bail!("{} is a link to a file outside VoiceFlow's folder, so it stays", p.display());
             }
         }
         Ok(())

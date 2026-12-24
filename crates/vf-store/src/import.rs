@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use vf_core::{
     Chord, ComputePref, DEFAULT_MODEL, Delivery, DeviceKind, Hotkeys, JobState, Language, MeetingSegment, ModelId,
-    Provider, ProviderId, ProviderKind, RecordingState, Result, Retention, Settings, Speaker, Theme,
+    Provider, ProviderId, ProviderKind, RecordingState, Result, Retention, Settings, Speaker, Theme, remove_inside,
 };
 
 const MARKER: &str = "migrated_from_v1";
@@ -52,10 +52,15 @@ fn uri_path(p: &Path) -> String {
     out
 }
 
+/// Opens `path` as a file nobody changes: SQLite takes no lock and makes no file beside it.
+pub(crate) fn frozen(path: &Path) -> String {
+    format!("file:{}?mode=ro&immutable=1", uri_path(path))
+}
+
 /// Opens v1 read-only and immutable, so SQLite takes no locks and creates no `-wal`, `-shm` or `-journal` file.
 fn open_v1(path: &Path) -> Result<Connection> {
     ensure!(path.is_file(), "no v1 database at {}", path.display());
-    let uri = format!("file:{}?mode=ro&immutable=1", uri_path(path));
+    let uri = frozen(path);
     let conn = Connection::open_with_flags(
         &uri,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -75,8 +80,60 @@ fn pick(cols: &HashSet<String>, name: &str) -> String {
     if cols.contains(name) { name.to_string() } else { format!("NULL AS {name}") }
 }
 
-fn v1_path(root: &Path, rel: Option<String>) -> Option<PathBuf> {
-    rel.filter(|r| !r.is_empty()).map(|r| root.join(r))
+/// v1's audio files, copied into our folder: v1's name for one, and its new path relative to ours.
+#[derive(Default)]
+struct Copies(HashMap<String, PathBuf>);
+
+impl Copies {
+    /// A file v1 names and no longer has is left out, and its row comes without audio.
+    fn make(v1: &Connection, from: &Path, to: &Path) -> Result<Copies> {
+        let mut copies = Copies::default();
+        let all = [("history", "audio"), ("recordings", "recordings")]
+            .iter()
+            .try_for_each(|(table, folder)| copies.add(v1, table, from, to, Path::new(folder)));
+        if let Err(e) = all {
+            copies.undo(to);
+            return Err(e);
+        }
+        Ok(copies)
+    }
+
+    fn add(&mut self, v1: &Connection, table: &str, from: &Path, to: &Path, folder: &Path) -> Result<()> {
+        if !columns(v1, table)?.contains("audio_relpath") {
+            return Ok(());
+        }
+        std::fs::create_dir_all(to.join(folder))?;
+        let mut stmt = v1.prepare(&format!("SELECT DISTINCT audio_relpath FROM {table} WHERE audio_relpath <> ''"))?;
+        for rel in stmt.query_map([], |r| r.get::<_, String>(0))? {
+            let rel = rel?;
+            let src = from.join(&rel);
+            let Some(name) = src.file_name().filter(|_| src.is_file()).map(|n| n.to_string_lossy().into_owned()) else {
+                continue;
+            };
+            let mut dest = folder.join(format!("v1-{name}"));
+            for n in 2.. {
+                if !to.join(&dest).exists() {
+                    break;
+                }
+                dest = folder.join(format!("v1-{n}-{name}"));
+            }
+            self.0.insert(rel, dest.clone());
+            std::fs::copy(&src, to.join(&dest)).with_context(|| format!("copying {}", src.display()))?;
+        }
+        Ok(())
+    }
+
+    fn get(&self, rel: Option<String>) -> Option<String> {
+        rel.and_then(|r| self.0.get(&r)).map(|p| path_text(p))
+    }
+
+    fn undo(&self, to: &Path) {
+        for path in self.0.values() {
+            if let Err(e) = remove_inside(to, path) {
+                log::warn!("a half-made copy stays at {}: {e}", path.display());
+            }
+        }
+    }
 }
 
 fn read_settings(v1: &Connection) -> Result<HashMap<String, String>> {
@@ -88,7 +145,7 @@ fn read_settings(v1: &Connection) -> Result<HashMap<String, String>> {
     Ok(kv)
 }
 
-fn import_history(v1: &Connection, tx: &Connection, root: &Path, stt_model: &str) -> Result<u32> {
+fn import_history(v1: &Connection, tx: &Connection, audio: &Copies, stt_model: &str) -> Result<u32> {
     let cols = columns(v1, "history")?;
     if cols.is_empty() {
         return Ok(0);
@@ -114,18 +171,9 @@ fn import_history(v1: &Connection, tx: &Connection, root: &Path, stt_model: &str
         let chars = r.get::<_, Option<i64>>(1)?.unwrap_or(text.chars().count() as i64);
         let words = r.get::<_, Option<i64>>(2)?.unwrap_or(text.split_whitespace().count() as i64);
         let created_at: String = r.get(3)?;
-        let audio = v1_path(root, r.get(4)?);
+        let audio_path = audio.get(r.get(4)?);
         let audio_ms = r.get::<_, Option<i64>>(5)?.unwrap_or(0);
-        ins.execute(params![
-            created_at,
-            text,
-            words,
-            chars,
-            audio.as_deref().map(path_text),
-            audio_ms,
-            stt_model,
-            delivery
-        ])?;
+        ins.execute(params![created_at, text, words, chars, audio_path, audio_ms, stt_model, delivery])?;
         n += 1;
     }
     Ok(n)
@@ -157,7 +205,7 @@ fn sources(json: Option<&str>) -> Vec<DeviceKind> {
 }
 
 /// Returns (recordings, segments) imported.
-fn import_recordings(v1: &Connection, tx: &Connection, root: &Path) -> Result<(u32, u32)> {
+fn import_recordings(v1: &Connection, tx: &Connection, audio: &Copies) -> Result<(u32, u32)> {
     let cols = columns(v1, "recordings")?;
     if cols.is_empty() {
         return Ok((0, 0));
@@ -225,7 +273,7 @@ fn import_recordings(v1: &Connection, tx: &Connection, root: &Path) -> Result<(u
         ins.execute(params![
             new_id,
             r.get::<_, Option<String>>(1)?,
-            v1_path(root, r.get(2)?).as_deref().map(path_text).unwrap_or_default(),
+            audio.get(r.get(2)?).unwrap_or_default(),
             r.get::<_, Option<i64>>(3)?.unwrap_or(0),
             channels,
             r.get::<_, Option<i64>>(4)?.unwrap_or(16_000),
@@ -410,25 +458,38 @@ fn validated(mut s: Settings) -> Settings {
 impl Store {
     /// Imports `~/.VoiceFlow/VoiceFlow.db` once (CONTRACTS §6). Opens it read-only and never writes to it.
     ///
-    /// Runs in one transaction and records `meta.migrated_from_v1`; a second call returns an empty report. Audio
-    /// stays where v1 put it and is referenced by absolute path. The mapped settings are saved only when the store
+    /// Copies the audio into our folder, then adds the rows in one transaction and records `meta.migrated_from_v1`; a
+    /// second call returns an empty report. A failed import leaves nothing behind. The mapped settings are saved only when the store
     /// holds no settings document yet; v1's LLM endpoint becomes a provider row unless one with that id exists.
     pub fn import_v1(&self, v1_db: &Path) -> Result<ImportReport> {
         let v1_db = std::path::absolute(v1_db)?;
         let v1 = open_v1(&v1_db)?;
         let root = v1_db.parent().map(Path::to_path_buf).unwrap_or_default();
 
-        let mut conn = self.db();
-        let tx = conn.transaction()?;
-        if tx.query_row("SELECT 1 FROM meta WHERE key = ?1", [MARKER], |_| Ok(())).optional()?.is_some() {
+        if self.imported_v1()? {
             return Ok(ImportReport::default());
         }
+        let ours = self.root.as_ref().context("there is no folder to copy to")?;
+        let audio = Copies::make(&v1, &root, ours)?;
+        let done = self.import_rows(&v1, &v1_db, &audio);
+        if done.is_err() {
+            audio.undo(ours);
+        }
+        done
+    }
 
-        let kv = read_settings(&v1)?;
+    /// Has v1's history been copied already?
+    pub fn imported_v1(&self) -> Result<bool> {
+        Ok(self.meta(MARKER)?.is_some())
+    }
+
+    fn import_rows(&self, v1: &Connection, v1_db: &Path, audio: &Copies) -> Result<ImportReport> {
+        let mut conn = self.db();
+        let tx = conn.transaction()?;
+        let kv = read_settings(v1)?;
         let stt_model = format!("v1:{}", kv.get("model").map_or("tiny", |m| m.trim()));
-        let mut report =
-            ImportReport { dictations: import_history(&v1, &tx, &root, &stt_model)?, ..Default::default() };
-        (report.recordings, report.segments) = import_recordings(&v1, &tx, &root)?;
+        let mut report = ImportReport { dictations: import_history(v1, &tx, audio, &stt_model)?, ..Default::default() };
+        (report.recordings, report.segments) = import_recordings(v1, &tx, audio)?;
 
         if !kv.is_empty() {
             let (settings, provider) = map_settings(&kv);
@@ -446,7 +507,7 @@ impl Store {
         }
         report.keyring = V1_PRESETS.iter().map(|(p, _, _)| (p.to_string(), provider_id(p))).collect();
 
-        tx.execute("INSERT INTO meta (key, value) VALUES (?1, ?2)", params![MARKER, path_text(&v1_db)])?;
+        tx.execute("INSERT INTO meta (key, value) VALUES (?1, ?2)", params![MARKER, path_text(v1_db)])?;
         tx.commit()?;
         log::info!(
             "imported v1: {} dictations, {} recordings, {} segments",

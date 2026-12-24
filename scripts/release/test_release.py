@@ -64,10 +64,11 @@ class Stubs:
         run("gcc", "-shared", "-fPIC", f"-Wl,-soname,{soname},--no-as-needed", "-o", out, self.dir / "e.c", *links)
         return out
 
-    def program(self, out, needs):
+    def program(self, out, needs, channel="release"):
         src = self.dir / "main.c"
         # libappindicator-sys opens this by name; `strings` shows it but NEEDED does not.
-        src.write_text('#include <stdio.h>\nint main(void) { puts("libayatana-appindicator3.so.1"); return 0; }\n')
+        src.write_text('#include <stdio.h>\nint main(void) { puts("libayatana-appindicator3.so.1"); '
+                       f'puts("voiceflow-channel={channel}"); return 0; }}\n')
         out.parent.mkdir(parents=True, exist_ok=True)
         links = [self.lib(n) for n in needs]
         run("gcc", "-o", out, src, "-Wl,--no-as-needed,--allow-shlib-undefined", *links)
@@ -263,6 +264,8 @@ def pad(mb):
     return lambda p: p.path(f"{DOC}/padding").write_bytes(os.urandom(mb * 1_000_000))
 
 
+case("a dev build", "deb rpm AppImage", "holds a dev build",
+     lambda p: p.stubs.program(p.path("usr/bin/voiceflow"), LINKS, channel="dev"))
 case("a linked library is not declared", "deb", "libgtk-layer-shell.so.0", drop("depends", "layer-shell"))
 case("a linked library is not declared", "rpm", "libgtk-layer-shell.so.0", drop("depends", "layer-shell"))
 case("a linked library is not in the image", "AppImage", "libgtk-layer-shell.so.0", remove("usr/lib/libgtk-layer-shell.so.0"))
