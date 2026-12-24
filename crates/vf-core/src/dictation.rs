@@ -627,7 +627,10 @@ mod tests {
         // Ten parts that each take the longest wait, 1.5 s, and the gap between two.
         assert_eq!(after(decoded.clone()).step(Event::Tick, 1_000 + 10 * 1_650), []);
         let late = after(decoded).step(Event::Tick, 1_000 + 60_000);
-        assert!(matches!(&late[..], [Effect::Finish { outcome: Outcome::Failed { .. }, .. }]), "{late:?}");
+        assert!(
+            matches!(&late[..], [Effect::Cue(Cue::Error), Effect::Finish { outcome: Outcome::Failed { .. }, .. }]),
+            "{late:?}"
+        );
     }
 
     #[test]
