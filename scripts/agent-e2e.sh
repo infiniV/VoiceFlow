@@ -242,11 +242,11 @@ key true "\"audio\":\"$CLIP\""; sleep 0.1; key false
 key true
 "$A" wait PhaseEvent --contains Delivering --since "$m" --timeout 30 >/dev/null
 m=$("$A" mark)
-call hotkey "{\"action\":\"language_hold\",\"down\":true,\"audio\":\"$CLIP\"}" >/dev/null
+call hotkey "{\"action\":\"hold-language\",\"down\":true,\"audio\":\"$CLIP\"}" | grep -q '"ok"' || say "INFO the language key was refused"
 key false
 "$A" wait AudioFileEnd --contains Dictation --since "$m" --timeout 20 >/dev/null || say "INFO the second take never recorded"
 during=$(($(sink_size) - n))
-call hotkey '{"action":"language_hold","down":false}' >/dev/null
+call hotkey '{"action":"hold-language","down":false}' >/dev/null
 "$A" wait PhaseEvent --contains '"Idle"' --since "$m" --timeout 60 >/dev/null
 got=$(tail -c +$((n + 1)) "$SINK" | tr '\033' '^')
 both=$(grep -o "fellow Ameri[ck]ans" <<<"$got" | wc -l)
