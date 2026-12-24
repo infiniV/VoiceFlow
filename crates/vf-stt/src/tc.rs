@@ -2,7 +2,9 @@
 use crate::worker::{Decoded, Engine, Fault, RATE};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
-use transcribe_cpp::{Backend, Model, ModelOptions, RunOptions, Session, TimestampKind, VadOptions, VadSession};
+use transcribe_cpp::{
+    Backend, Model, ModelOptions, RunOptions, Session, TimestampKind, Transcript, VadOptions, VadSession,
+};
 use vf_core::{ComputePref, EngineInfo, Language, ModelSpec, SttOptions};
 
 /// The VAD model file the worker looks for next to the speech model (catalog id `silero-vad`).
@@ -20,6 +22,21 @@ fn fault(e: transcribe_cpp::Error, gpu: bool) -> Fault {
     use transcribe_cpp::ErrorKind as K;
     let gpu_fault = gpu && matches!(e.kind(), K::Backend | K::OutOfMemory | K::Other);
     Fault { message: e.to_string(), gpu: gpu_fault }
+}
+
+/// A decode that ran out of room or began to repeat itself still heard something: keep that text. Only a decode that
+/// was cancelled, or that failed before the first word, is an error.
+fn kept(r: Result<Transcript, transcribe_cpp::Error>) -> Result<Transcript, transcribe_cpp::Error> {
+    use transcribe_cpp::Error as E;
+    match r {
+        Err(E::OutputTruncated { partial: Some(p), .. } | E::OutputRepetition { partial: Some(p), .. })
+            if !p.text.trim().is_empty() =>
+        {
+            log::warn!("stt-worker: the model stopped early; keeping {} characters", p.text.len());
+            Ok(*p)
+        }
+        r => r,
+    }
 }
 
 /// The VAD model in `dir`: the catalog file, else any `silero*` model.
@@ -96,13 +113,7 @@ impl Engine for TcEngine {
         if let Language::Code(c) = &opts.language {
             run.language = Some(c.clone());
         }
-        let t = match session.run(pcm, &run) {
-            Ok(t) => t,
-            Err(e) => match e.partial() {
-                Some(p) if matches!(e.kind(), transcribe_cpp::ErrorKind::OutputRepetition) => p.clone(),
-                _ => return Err(fault(e, gpu)),
-            },
-        };
+        let t = kept(session.run(pcm, &run)).map_err(|e| fault(e, gpu))?;
         Ok(Decoded {
             text: t.text,
             language: t.language,
@@ -151,6 +162,32 @@ impl Engine for TcEngine {
                 log::warn!("stt-worker: vad run: {e}");
                 None
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use transcribe_cpp::Error as E;
+
+    #[test]
+    fn a_decode_that_was_cut_off_keeps_its_text() {
+        let partial = |text: &str| Some(Box::new(Transcript { text: text.into(), ..Default::default() }));
+        let message = || "cap reached".to_string();
+        let text = |r| kept(r).map(|t| t.text).ok();
+        for cut in [
+            E::OutputTruncated { message: message(), partial: partial("rename the") },
+            E::OutputRepetition { message: message(), partial: partial("rename the") },
+        ] {
+            assert_eq!(text(Err(cut)).as_deref(), Some("rename the"));
+        }
+        for lost in [
+            E::OutputTruncated { message: message(), partial: None },
+            E::OutputTruncated { message: message(), partial: partial(" ") },
+            E::Aborted { message: message(), partial: partial("rename the") },
+        ] {
+            assert_eq!(text(Err(lost)), None);
         }
     }
 }
