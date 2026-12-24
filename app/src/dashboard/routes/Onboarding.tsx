@@ -2,13 +2,15 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { ArrowLeft, Check, Download, Keyboard, Lock, Mic } from "lucide-react";
 import { commands, events } from "@/lib/bindings";
-import type { Key, ModelRow_Serialize } from "@/lib/bindings";
+import type { Chord, Key, ModelRow_Serialize } from "@/lib/bindings";
 import { bytes, chordLabel, keyLabel, percent } from "@/lib/format";
-import { errorMessage } from "@/lib/platform";
+import { copyText, errorMessage } from "@/lib/platform";
 import { levelToAmp } from "@/overlay/view";
 import { Badge, Button, Logo, Progress, Select, useToast } from "@/dashboard/components/ui";
 import { useEvent, useLoad } from "@/dashboard/hooks";
 import { useSettings } from "@/dashboard/settings";
+import { ChordInput } from "@/dashboard/components/ChordInput";
+import { Snippet } from "@/dashboard/components/Snippet";
 
 const STEPS = ["Welcome", "Mic test", "Model", "Hotkey test", "Done"] as const;
 const BARS = 24;
@@ -82,7 +84,7 @@ export function OnboardingPage() {
             />
           )}
           {step === 2 && <ModelStep rows={stt} picked={picked} onPick={(id) => setChosen(id)} onDownload={download} />}
-          {step === 3 && <HotkeyStep chord={settings?.hotkeys.hold ?? null} />}
+          {step === 3 && <HotkeyStep chord={settings?.hotkeys.hold ?? null} onChord={(hold) => save({ hotkeys: { hold } })} />}
           {step === 4 && (
             <div>
               <h1 className="font-display text-4xl leading-[1.05] font-medium">You're ready to dictate.</h1>
@@ -273,30 +275,43 @@ function ModelStep({
   );
 }
 
-function matches(chord: Key[], e: KeyboardEvent): boolean {
-  const mods = chord.filter((k): k is "Ctrl" | "Shift" | "Alt" | "Super" => k === "Ctrl" || k === "Shift" || k === "Alt" || k === "Super");
-  if (!mods.length) return false;
-  const want = { Ctrl: e.ctrlKey, Shift: e.shiftKey, Alt: e.altKey, Super: e.metaKey };
-  return mods.every((m) => want[m]);
-}
+const MODIFIERS = new Set<Key>(["Ctrl", "Shift", "Alt", "Super", "Fn"]);
 
-function HotkeyStep({ chord }: { chord: Key[] | null }) {
+function HotkeyStep({ chord, onChord }: { chord: Key[] | null; onChord: (c: Chord | null) => Promise<unknown> }) {
   const [ok, setOk] = useState(false);
+  const report = useLoad(() => commands.getCapabilities());
+  useEvent(events.capabilitiesEvent, (r) => report.setData(r));
+  const toast = useToast();
+  // Passes only when the real global hotkey starts a recording; a keypress inside this window proves nothing. The
+  // test recording is cancelled so nothing is transcribed or pasted.
   useEvent(events.phaseEvent, (p) => {
-    if (typeof p === "object" && p.Recording) setOk(true);
+    if (typeof p === "object" && p.Recording) {
+      setOk(true);
+      void commands.dictationCancel().catch(() => {});
+    }
   });
-  useEffect(() => {
-    if (!chord) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (matches(chord, e)) setOk(true);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [chord]);
+  const copy = async (text: string) => {
+    try {
+      await copyText(text);
+      toast.push("Copied");
+    } catch (e) {
+      toast.push(errorMessage(e), { tone: "error" });
+    }
+  };
+  // The System check rebuilds the bind snippet from the saved chord.
+  const change = async (c: Chord | null) => {
+    await onChord(c);
+    void report.reload();
+  };
+  const row = report.data?.rows.find((r) => r.capability.toLowerCase() === "hotkey");
+  const snippet = row?.fix?.Snippet;
+  const session = report.data?.caps.session;
+  const hyprland = typeof session === "object" && session !== null && "Wayland" in session && session.Wayland?.compositor === "Hyprland";
+  const modifierOnly = !!chord?.length && chord.every((k) => MODIFIERS.has(k));
   return (
     <div>
       <h1 className="font-display text-3xl font-medium">Hold your hotkey.</h1>
-      <p className="mt-2 text-[15px] text-muted">Press and hold it now. It works in every app once setup is done.</p>
+      <p className="mt-2 text-[15px] text-muted">Switch to any other app, press and hold it there. This step passes when VoiceFlow starts listening.</p>
       <div className="mt-8 flex items-center justify-center gap-2">
         {chord && chord.length ? (
           chord.map((k, i) => (
@@ -313,10 +328,10 @@ function HotkeyStep({ chord }: { chord: Key[] | null }) {
           <span className="text-sm text-muted">No hotkey set</span>
         )}
       </div>
-      <p className={`mt-8 flex items-center justify-center gap-2 text-sm ${ok ? "text-accent-ink" : "text-muted"}`}>
+      <p role="status" className={`mt-8 flex items-center justify-center gap-2 text-sm ${ok ? "text-accent-ink" : "text-muted"}`}>
         {ok ? (
           <>
-            <Check size={15} /> Heard your hotkey
+            <Check size={15} /> VoiceFlow heard your hotkey
           </>
         ) : (
           <>
@@ -324,7 +339,22 @@ function HotkeyStep({ chord }: { chord: Key[] | null }) {
           </>
         )}
       </p>
-      <p className="mt-3 text-center font-mono text-[11px] text-muted">Change it in Settings later</p>
+      <div className="mt-6 flex items-center justify-center gap-3 text-sm">
+        <span className="text-muted">Use a different key:</span>
+        <ChordInput label="Hold hotkey" value={chord} onChange={(c) => void change(c)} />
+      </div>
+      {hyprland && modifierOnly && (
+        <p data-testid="chord-advice" className="mt-4 text-center text-sm text-muted">
+          On Hyprland a modifier-only hold like {chordLabel(chord)} can lose its release and act like a toggle. A chord with a normal key, like Ctrl+Space or F9, holds reliably.
+        </p>
+      )}
+      {snippet && (
+        <div className="mt-6">
+          <p className="mb-1.5 text-sm">{row?.why}</p>
+          <p className="mb-1.5 text-xs font-medium">{snippet.label}</p>
+          <Snippet text={snippet.text} label={snippet.label} onCopy={(t) => void copy(t)} />
+        </div>
+      )}
     </div>
   );
 }

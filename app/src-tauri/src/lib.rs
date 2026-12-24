@@ -29,6 +29,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             get_settings,
             set_settings,
             get_capabilities,
+            engine_info,
             get_paths,
             reset_all,
             dictation_start,

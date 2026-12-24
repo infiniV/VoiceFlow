@@ -1,7 +1,7 @@
 import { Download, FileUp, RotateCw, Trash2, X } from "lucide-react";
 import { commands, events } from "@/lib/bindings";
 import type { ModelFamily, ModelRole, ModelRow_Serialize, ModelStatus } from "@/lib/bindings";
-import { bytes, eta, percent, rate } from "@/lib/format";
+import { bytes, engineLabel, eta, percent, rate } from "@/lib/format";
 import { errorMessage, pickFile } from "@/lib/platform";
 import { Badge, Button, Empty, IconButton, PageHeader, Panel, Progress, useToast } from "@/dashboard/components/ui";
 import { useEvent, useLoad } from "@/dashboard/hooks";
@@ -29,13 +29,20 @@ const familyLabels: Record<ModelFamily, string> = {
 export function ModelsPage() {
   const toast = useToast();
   const { data, error, setData } = useLoad(() => commands.listModels());
+  const engine = useLoad(() => commands.engineInfo());
   const rows = data ?? [];
 
   const patch = (id: string, fn: (row: ModelRow_Serialize) => ModelRow_Serialize) =>
     setData((list) => (list ?? []).map((r) => (r.spec.id === id ? fn(r) : r)));
-  const select = (id: string) => setData((list) => (list ?? []).map((r) => ({ ...r, selected: r.spec.id === id })));
+  const select = (id: string) => {
+    setData((list) => (list ?? []).map((r) => ({ ...r, selected: r.spec.id === id })));
+    void engine.reload();
+  };
 
-  useEvent(events.modelEvent, ({ id, status }) => patch(id, (r) => ({ ...r, status })));
+  useEvent(events.modelEvent, ({ id, status }) => {
+    patch(id, (r) => ({ ...r, status }));
+    void engine.reload();
+  });
 
   const run = async (fn: () => Promise<unknown>, after?: () => void) => {
     try {
@@ -71,6 +78,10 @@ export function ModelsPage() {
         }
       />
       {error && <p className="mb-4 text-sm text-danger">{error}</p>}
+      <p className="mb-6 text-sm" data-testid="engine-backend">
+        {engine.data ? `${rows.find((r) => r.spec.id === engine.data?.model)?.spec.name ?? engine.data.model}: ` : ""}
+        {engineLabel(engine.data)}
+      </p>
       {data && rows.length === 0 && <Empty title="No models in the catalog">Import a model file to get started.</Empty>}
       {speech.length > 0 && <ModelGroup title="Speech to text" rows={speech} run={run} patch={patch} select={select} />}
       {helpers.length > 0 && <ModelGroup title="Helpers" rows={helpers} run={run} patch={patch} select={select} />}

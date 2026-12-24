@@ -13,6 +13,11 @@ export const commands = {
 	getSettings: (options?: InvokeOptions) => __TAURI_INVOKE<Settings_Serialize>("get_settings", undefined, options),
 	setSettings: (settings: Settings_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Settings_Serialize>("set_settings", { settings }, options),
 	getCapabilities: (options?: InvokeOptions) => __TAURI_INVOKE<CapabilityReport_Serialize>("get_capabilities", undefined, options),
+	/**
+	 * The dictation engine as loaded right now: model and backend ("cpu", "vulkan:<GPU name>", "metal"). None when
+	 * no model is loaded (not selected yet, or unloaded while idle).
+	 */
+	engineInfo: (options?: InvokeOptions) => __TAURI_INVOKE<EngineInfo | null>("engine_info", undefined, options),
 	getPaths: (options?: InvokeOptions) => __TAURI_INVOKE<Paths>("get_paths", undefined, options),
 	resetAll: (confirm: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("reset_all", { confirm }, options),
 	dictationStart: (options?: InvokeOptions) => __TAURI_INVOKE<null>("dictation_start", undefined, options),
@@ -378,6 +383,13 @@ export type DictionaryEntry_Serialize = {
 	misses: number,
 	created_at: string,
 	last_used_at: string | null,
+};
+
+export type EngineInfo = {
+	model: ModelId,
+	/**  "cpu", "vulkan:RTX 3060", "metal" */
+	backend: string,
+	load_ms: number,
 };
 
 export type EntryId = number;
@@ -957,6 +969,7 @@ export type MockCommandHandlers = {
     getSettings: () => Settings_Serialize | Promise<Settings_Serialize>,
     setSettings: (args: { settings: Settings_Deserialize }) => Settings_Serialize | Promise<Settings_Serialize>,
     getCapabilities: () => CapabilityReport_Serialize | Promise<CapabilityReport_Serialize>,
+    engineInfo: () => EngineInfo | null | Promise<EngineInfo | null>,
     getPaths: () => Paths | Promise<Paths>,
     resetAll: (args: { confirm: string }) => null | Promise<null>,
     dictationStart: () => null | Promise<null>,
@@ -1095,6 +1108,7 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): MockC
             case "get_settings": calls.push({ command: "getSettings", args }); return mockCommandHandler(mockHandlers.getSettings, "get_settings", args);
             case "set_settings": calls.push({ command: "setSettings", args }); return mockCommandHandler(mockHandlers.setSettings, "set_settings", args);
             case "get_capabilities": calls.push({ command: "getCapabilities", args }); return mockCommandHandler(mockHandlers.getCapabilities, "get_capabilities", args);
+            case "engine_info": calls.push({ command: "engineInfo", args }); return mockCommandHandler(mockHandlers.engineInfo, "engine_info", args);
             case "get_paths": calls.push({ command: "getPaths", args }); return mockCommandHandler(mockHandlers.getPaths, "get_paths", args);
             case "reset_all": calls.push({ command: "resetAll", args }); return mockCommandHandler(mockHandlers.resetAll, "reset_all", args);
             case "dictation_start": calls.push({ command: "dictationStart", args }); return mockCommandHandler(mockHandlers.dictationStart, "dictation_start", args);

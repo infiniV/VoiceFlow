@@ -56,7 +56,7 @@ export function learnFromEdit(before: string, after: string, nextId: () => numbe
   ];
 }
 
-export type MockOptions = { live?: boolean; onboarded?: boolean };
+export type MockOptions = { live?: boolean; onboarded?: boolean; modelReady?: boolean };
 
 export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandHandlers> {
   const live = opts.live ?? false;
@@ -65,6 +65,7 @@ export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandH
   let history = historyFixture();
   let dictionary = dictionaryFixture();
   let models: ModelRow_Serialize[] = modelsFixture();
+  if (opts.modelReady === false) models = models.map((m) => (m.spec.id === settings.stt.model ? { ...m, status: "Missing" } : m));
   let providers = providersFixture();
   let recordings: Recording_Serialize[] = recordingsFixture();
   let seq = 100;
@@ -119,6 +120,10 @@ export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandH
       return settings;
     },
     getCapabilities: () => capabilitiesFixture(),
+    engineInfo: () => {
+      const loaded = models.find((m) => m.selected && m.status === "Ready");
+      return loaded ? { model: loaded.spec.id, backend: "vulkan:NVIDIA GeForce RTX 3060 Laptop GPU", load_ms: 812 } : null;
+    },
     getPaths: () => pathsFixture(),
     resetAll: ({ confirm }) => {
       if (confirm !== "RESET") throw { code: "confirm", message: "Type RESET to confirm" };

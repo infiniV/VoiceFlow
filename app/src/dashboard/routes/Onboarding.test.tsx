@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { events } from "@/lib/bindings";
 import { callsOf, renderRoute } from "@/test/render";
 
 describe("Onboarding", () => {
@@ -30,5 +31,47 @@ describe("Onboarding", () => {
     const { calls } = renderRoute("/onboarding?step=4", { onboarded: false });
     fireEvent.click(await screen.findByRole("button", { name: /Open VoiceFlow/ }));
     await waitFor(() => expect(callsOf(calls, "setSettings")[0]?.args).toMatchObject({ settings: { general: { onboarding_done: true } } }));
+  });
+
+  describe("hotkey test", () => {
+    it("does not pass on a keypress inside the window", async () => {
+      renderRoute("/onboarding?step=3", { onboarded: false });
+      expect(await screen.findByText(/Waiting for Ctrl\+Super/)).toBeInTheDocument();
+      fireEvent.keyDown(window, { key: "Meta", ctrlKey: true, metaKey: true });
+      fireEvent.keyDown(window, { key: "Control", ctrlKey: true, metaKey: true });
+      expect(screen.queryByText(/heard your hotkey/)).not.toBeInTheDocument();
+      expect(screen.getByText(/Waiting for Ctrl\+Super/)).toBeInTheDocument();
+    });
+
+    it("passes when the global hotkey starts a recording, and cancels that recording", async () => {
+      const { calls } = renderRoute("/onboarding?step=3", { onboarded: false });
+      await screen.findByText(/Waiting for Ctrl\+Super/);
+      await act(async () => {
+        await events.phaseEvent.emit({ Recording: { s: 1, mode: "Hold", since_ms: 0 } });
+      });
+      expect(await screen.findByText("VoiceFlow heard your hotkey")).toBeInTheDocument();
+      await waitFor(() => expect(callsOf(calls, "dictationCancel")).toHaveLength(1));
+    });
+
+    it("shows the compositor bind with a Copy button and advises against a modifier-only hold on Hyprland", async () => {
+      renderRoute("/onboarding?step=3", { onboarded: false });
+      const pre = await screen.findByTestId("snippet");
+      expect(pre).toHaveTextContent('hl.dsp.global("io.github.infiniv.VoiceFlow:hold")');
+      expect(pre).toHaveTextContent("release = true");
+      expect(screen.getByRole("button", { name: /^Copy: / })).toBeInTheDocument();
+      expect(screen.getByTestId("chord-advice")).toHaveTextContent(/Ctrl\+Space/);
+    });
+
+    it("captures a different chord and saves it", async () => {
+      const { calls } = renderRoute("/onboarding?step=3", { onboarded: false });
+      fireEvent.click(await screen.findByRole("button", { name: "Hold hotkey" }));
+      fireEvent.keyDown(window, { key: "Control", code: "ControlLeft" });
+      fireEvent.keyDown(window, { key: " ", code: "Space" });
+      fireEvent.keyUp(window, { key: " ", code: "Space" });
+      await waitFor(() =>
+        expect(callsOf(calls, "setSettings").at(-1)?.args).toMatchObject({ settings: { hotkeys: { hold: ["Ctrl", { Named: "Space" }] } } }),
+      );
+      await waitFor(() => expect(screen.queryByTestId("chord-advice")).not.toBeInTheDocument());
+    });
   });
 });

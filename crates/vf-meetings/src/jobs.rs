@@ -58,6 +58,8 @@ enum Cmd {
 }
 
 type SharedLlm = Arc<Mutex<Option<Arc<dyn TextGenerator>>>>;
+/// Recording + kind of every queued or running job; `enqueue` refuses a second one.
+type Active = Arc<Mutex<Vec<(RecordingId, JobKind)>>>;
 
 /// Runs one job at a time on its own thread. Updates at no more than 2 Hz per job. A cancelled job reports
 /// `JobState::Idle`.
@@ -65,6 +67,7 @@ pub struct JobQueue {
     cmds: mpsc::UnboundedSender<Cmd>,
     llm: SharedLlm,
     pending: Arc<AtomicUsize>,
+    active: Active,
 }
 
 impl JobQueue {
@@ -76,6 +79,7 @@ impl JobQueue {
         let (cmds, rx) = mpsc::unbounded_channel();
         let llm: SharedLlm = Arc::new(Mutex::new(llm));
         let pending = Arc::new(AtomicUsize::new(0));
+        let active: Active = Arc::default();
         let worker = Worker {
             engine,
             llm: llm.clone(),
@@ -84,6 +88,7 @@ impl JobQueue {
             queue: VecDeque::new(),
             closed: false,
             pending: pending.clone(),
+            active: active.clone(),
         };
         std::thread::Builder::new()
             .name("vf-meeting-jobs".into())
@@ -95,7 +100,7 @@ impl JobQueue {
                 }
             })
             .expect("spawning the meeting job thread");
-        JobQueue { cmds, llm, pending }
+        JobQueue { cmds, llm, pending, active }
     }
 
     /// True when no job is queued or running. Updated before a job's final update is sent, so a receiver of
@@ -108,9 +113,28 @@ impl JobQueue {
         *self.llm.lock().unwrap() = llm;
     }
 
-    /// A job replaces a queued job with the same recording and kind.
-    pub fn enqueue(&self, job: Job) {
+    /// Queues `job` unless a job with the same recording and kind is already queued or running, in which case
+    /// nothing happens and this returns false (auto-transcribe plus a Transcribe press must not run twice).
+    pub fn enqueue(&self, job: Job) -> bool {
+        self.enqueue_with(job, || Ok::<(), std::convert::Infallible>(())).unwrap_or(false)
+    }
+
+    /// `enqueue`, running `accept` (e.g. marking the recording queued in the store) after the duplicate check and
+    /// before the job can start, so the job's own updates always land after it. An `accept` error queues nothing.
+    pub fn enqueue_with<E>(
+        &self,
+        job: Job,
+        accept: impl FnOnce() -> std::result::Result<(), E>,
+    ) -> std::result::Result<bool, E> {
+        let mut active = self.active.lock().unwrap();
+        if active.contains(&(job.id, job.kind)) {
+            return Ok(false);
+        }
+        accept()?;
+        active.push((job.id, job.kind));
+        drop(active);
         let _ = self.cmds.send(Cmd::Enqueue(job));
+        Ok(true)
     }
 
     /// Cancels the running job and drops the queued jobs of `id`.
@@ -128,9 +152,14 @@ struct Worker {
     closed: bool,
     /// Queued jobs plus the running one; read by `JobQueue::is_idle`.
     pending: Arc<AtomicUsize>,
+    active: Active,
 }
 
 impl Worker {
+    fn release(&self, id: RecordingId, kind: JobKind) {
+        self.active.lock().unwrap().retain(|a| *a != (id, kind));
+    }
+
     fn count(&self, running: bool) {
         self.pending.store(self.queue.len() + usize::from(running), Ordering::SeqCst);
     }
@@ -157,10 +186,8 @@ impl Worker {
         match cmd {
             Cmd::Enqueue(job) => {
                 let (id, kind) = (job.id, job.kind);
-                match self.queue.iter_mut().find(|q| q.id == id && q.kind == kind) {
-                    Some(q) => *q = job,
-                    None => self.queue.push_back(job),
-                }
+                // `JobQueue::enqueue` already refused a duplicate of a queued or running job.
+                self.queue.push_back(job);
                 self.count(running.is_some());
                 self.emit(id, kind, JobState::Queued, None).await;
                 false
@@ -170,6 +197,7 @@ impl Worker {
                 self.queue = kept.into();
                 self.count(running.is_some() && running != Some(id));
                 for job in dropped {
+                    self.release(job.id, job.kind);
                     self.emit(job.id, job.kind, JobState::Idle, None).await;
                 }
                 running == Some(id)
@@ -190,6 +218,7 @@ impl Worker {
             tokio::select! {
                 result = &mut work => {
                     self.count(false);
+                    self.release(job.id, job.kind);
                     match result {
                         Ok(output) => self.emit(job.id, job.kind, JobState::Done, Some(output)).await,
                         Err(e) => {
@@ -208,6 +237,7 @@ impl Worker {
                 cmd = self.rx.recv(), if !self.closed => match cmd {
                     Some(cmd) => {
                         if self.handle(cmd, Some(job.id)).await {
+                            self.release(job.id, job.kind);
                             self.emit(job.id, job.kind, JobState::Idle, None).await;
                             return;
                         }

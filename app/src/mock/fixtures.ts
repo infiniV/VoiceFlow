@@ -300,7 +300,7 @@ export function capabilitiesFixture(): CapabilityReport_Serialize {
       os: "Linux",
       session: { Wayland: { compositor: "Hyprland" } },
       flatpak: false,
-      hotkey: ["Evdev", "CompositorBind"],
+      hotkey: ["Portal", "CompositorBind"],
       inject: ["VirtualKeyboard", "WtypeBin"],
       clipboard: ["DataControl"],
       overlay: "LayerShell",
@@ -308,7 +308,18 @@ export function capabilitiesFixture(): CapabilityReport_Serialize {
       loopback: true,
     },
     rows: [
-      { capability: "Hotkey", method: "Evdev", state: "Ok", why: "You are in the input group, so hold-to-talk works everywhere.", fix: null },
+      {
+        capability: "hotkey",
+        method: "Portal",
+        state: "Degraded",
+        why: "Hyprland lets the user, not the app, bind the key: add these lines to the Hyprland config",
+        fix: {
+          Snippet: {
+            label: "Add to ~/.config/hypr/bindings.lua",
+            text: 'hl.bind("CTRL + SUPER + Super_L", hl.dsp.global("io.github.infiniv.VoiceFlow:hold"), { description = "VoiceFlow: hold to dictate" })\nhl.bind("CTRL + SUPER + Super_L", hl.dsp.global("io.github.infiniv.VoiceFlow:hold"), { release = true, description = "VoiceFlow: release" })',
+          },
+        },
+      },
       { capability: "Paste", method: "VirtualKeyboard", state: "Ok", why: "Hyprland supports zwp_virtual_keyboard_v1.", fix: null },
       { capability: "Clipboard", method: "DataControl", state: "Ok", why: "wlr-data-control is available.", fix: null },
       {

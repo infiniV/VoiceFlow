@@ -1,11 +1,12 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { HashRouter, NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router";
 import { AudioLines, BookA, Boxes, Home, Settings as SettingsIcon, Stethoscope } from "lucide-react";
-import { events } from "@/lib/bindings";
+import { commands, events } from "@/lib/bindings";
+import type { ModelRow_Serialize } from "@/lib/bindings";
 import { chordLabel } from "@/lib/format";
 import { Logo, ToastProvider, useToast } from "@/dashboard/components/ui";
 import { SettingsProvider, useSettings } from "@/dashboard/settings";
-import { useEvent } from "@/dashboard/hooks";
+import { useEvent, useLoad } from "@/dashboard/hooks";
 import { HomePage } from "@/dashboard/routes/Home";
 import { DictionaryPage } from "@/dashboard/routes/Dictionary";
 import { MeetingsListPage } from "@/dashboard/routes/meetings/MeetingsList";
@@ -27,15 +28,33 @@ const nav = [
   { to: "/system", label: "System check", icon: Stethoscope },
 ];
 
+/** True when dictation cannot work: the selected speech model is neither ready nor on its way. */
+function needsModel(rows: ModelRow_Serialize[], selected: string): boolean {
+  const row = rows.find((r) => r.spec.id === selected);
+  if (!row) return true;
+  return row.status === "Missing" || (typeof row.status === "object" && "Failed" in row.status);
+}
+
 function Shell() {
   const { settings } = useSettings();
   const toast = useToast();
   const navigate = useNavigate();
   const location = useLocation();
+  const models = useLoad(() => commands.listModels());
+  const modelChecked = useRef(false);
   useEvent(events.learnedEvent, (entry) => toast.push(<LearnedToast entries={[entry]} />));
   useEffect(() => {
-    if (settings && !settings.general.onboarding_done && location.pathname !== "/onboarding") navigate("/onboarding", { replace: true });
-  }, [settings, location.pathname, navigate]);
+    if (!settings) return;
+    if (!settings.general.onboarding_done) {
+      navigate("/onboarding", { replace: true });
+      return;
+    }
+    // A v1 import (or a deleted file) can leave onboarding done with no usable model; check once per launch so
+    // deleting a model on the Models page doesn't bounce the user away.
+    if (!models.data || modelChecked.current) return;
+    modelChecked.current = true;
+    if (needsModel(models.data, settings.stt.model)) navigate("/onboarding?step=2", { replace: true });
+  }, [settings, models.data, location.pathname, navigate]);
   return (
     <div className="flex h-full">
       <aside className="flex w-60 shrink-0 flex-col border-r border-line bg-surface/60 px-3 py-6">

@@ -108,6 +108,9 @@ fn import_history(v1: &Connection, tx: &Connection, root: &Path, stt_model: &str
     let mut n = 0;
     while let Some(r) = rows.next()? {
         let text: String = r.get::<_, Option<String>>(0)?.unwrap_or_default();
+        if !has_words(&text) {
+            continue;
+        }
         let chars = r.get::<_, Option<i64>>(1)?.unwrap_or(text.chars().count() as i64);
         let words = r.get::<_, Option<i64>>(2)?.unwrap_or(text.split_whitespace().count() as i64);
         let created_at: String = r.get(3)?;
@@ -126,6 +129,11 @@ fn import_history(v1: &Connection, tx: &Connection, root: &Path, stt_model: &str
         n += 1;
     }
     Ok(n)
+}
+
+/// v1 saved a history row for every release, including the ones the model heard as "." or nothing at all.
+fn has_words(text: &str) -> bool {
+    text.chars().any(char::is_alphanumeric)
 }
 
 fn job_state(status: Option<&str>, error: Option<String>, what: &str) -> JobState {

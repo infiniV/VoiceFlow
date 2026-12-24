@@ -127,3 +127,20 @@ fn forced_unavailable_method_is_missing_with_fix() {
     assert_eq!(row.state, CheckState::Missing);
     assert!(row.fix.is_some());
 }
+
+#[test]
+fn hyprland_hotkey_row_is_ok_once_both_hold_binds_exist() {
+    use vf_platform::hypr_binds::HoldBinds;
+    let settings = Settings::default();
+    let row = |hold| vf_platform::report_with_binds(&hyprland(), &settings, hold).rows.remove(0);
+    let none = row(None);
+    assert_eq!(none.state, CheckState::Degraded);
+    assert!(none.fix.is_some(), "no bind found: the snippet is offered");
+    assert_eq!(row(Some(HoldBinds::default())).state, CheckState::Degraded);
+    let half = row(Some(HoldBinds { press: true, release: false }));
+    assert_eq!(half.state, CheckState::Degraded);
+    assert!(half.why.contains("release"), "{}", half.why);
+    let both = row(Some(HoldBinds { press: true, release: true }));
+    assert_eq!(both.state, CheckState::Ok, "{}", both.why);
+    assert!(both.fix.is_none());
+}

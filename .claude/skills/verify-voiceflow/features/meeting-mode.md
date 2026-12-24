@@ -37,7 +37,7 @@ Preconditions:
 
 ## Gotchas
 
-- With `meetings.auto_transcribe` on (the default), `meeting_stop` already queues a transcription; calling `recording_transcribe` too runs it twice (two `Done` events, the first `recording_get` may read `Running`). Turn it off, or wait for the last `Done`.
+- With `meetings.auto_transcribe` on (the default), `meeting_stop` already queues a transcription; a `recording_transcribe` while that job is queued or running is a no-op (fixed; `step4.one_transcribe_job`). One sent after the auto job finished starts a new job.
 - Device keys must be `file:` + an absolute path. Real device keys from `meeting_sources` open the operator's mic and system audio: never use them headless.
 - A file source keeps sending silence after its end until `meeting_stop`; duration is wall-clock, not file length.
 - One source gives a mono WAV and every segment is labelled by that source (`Me` for mic only, `Them` for loopback only).

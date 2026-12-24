@@ -1,4 +1,27 @@
-import type { Chord, Delivery, JobState, Key } from "@/lib/bindings";
+import type { Chord, Delivery, EngineInfo, JobState, Key } from "@/lib/bindings";
+
+/** "1 word", "2 words", "1,204 words". Every count shown to the user goes through this. */
+export function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n.toLocaleString()} ${n === 1 ? one : many}`;
+}
+
+/** Where the loaded speech model runs, in plain words. `backend` is EngineInfo.backend: "cpu", "vulkan:<GPU>", "metal". */
+export function engineLabel(info: EngineInfo | null | undefined): string {
+  if (!info) return "No model loaded right now. It loads when you dictate.";
+  const [kind, ...rest] = info.backend.split(":");
+  const device = rest.join(":").trim();
+  switch (kind.trim().toLowerCase()) {
+    case "cpu":
+      return "Running on the processor";
+    case "metal":
+      return "Running on your Mac's graphics chip";
+    case "vulkan":
+    case "cuda":
+      return device ? `Running on your graphics card (${device})` : "Running on your graphics card";
+    default:
+      return `Running on ${info.backend}`;
+  }
+}
 
 export function words(text: string): number {
   const t = text.trim();

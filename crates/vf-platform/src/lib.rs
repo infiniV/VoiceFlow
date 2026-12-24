@@ -1,4 +1,5 @@
 mod facts;
+pub mod hypr_binds;
 pub mod linux_env;
 pub mod overlay;
 #[cfg(target_os = "linux")]
@@ -8,7 +9,7 @@ mod report;
 pub use facts::{Facts, PortalFacts, WAYLAND_GLOBALS, capabilities};
 #[cfg(target_os = "linux")]
 pub use probe_linux::REMOTE_DESKTOP_TOKEN;
-pub use report::report;
+pub use report::{report, report_with_binds};
 
 use vf_core::{Capabilities, CapabilityReport, Settings};
 

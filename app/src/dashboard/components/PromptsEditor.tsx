@@ -3,6 +3,7 @@ import { Download, Plus, Trash2, Upload } from "lucide-react";
 import { commands } from "@/lib/bindings";
 import type { CleanupPrompt, Settings_Serialize } from "@/lib/bindings";
 import { errorMessage, pickFile } from "@/lib/platform";
+import { plural } from "@/lib/format";
 import { Button, IconButton, Input, Select, useToast } from "@/dashboard/components/ui";
 
 /** `settings` with `prompts`, dropping selections (global and per app) that point at a removed prompt. */
@@ -75,7 +76,7 @@ export function PromptsEditor({ settings, onSave }: { settings: Settings_Seriali
       if (!path) return;
       const merged = await commands.promptsImport(path);
       set(merged);
-      toast.push(`Imported ${merged.length - prompts.length} prompt${merged.length - prompts.length === 1 ? "" : "s"}`);
+      toast.push(`Imported ${plural(merged.length - prompts.length, "prompt")}`);
     } catch (e) {
       toast.push(errorMessage(e), { tone: "error" });
     }
@@ -85,7 +86,7 @@ export function PromptsEditor({ settings, onSave }: { settings: Settings_Seriali
       const path = await pickSavePath();
       if (!path) return;
       const n = await commands.promptsExport(path);
-      toast.push(`Exported ${n} prompt${n === 1 ? "" : "s"}`);
+      toast.push(`Exported ${plural(n, "prompt")}`);
     } catch (e) {
       toast.push(errorMessage(e), { tone: "error" });
     }
