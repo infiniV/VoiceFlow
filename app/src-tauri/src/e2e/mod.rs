@@ -9,6 +9,7 @@ pub mod desktop;
 pub mod events;
 pub mod faults;
 pub mod keys;
+pub mod mic;
 pub mod source;
 
 use crate::commands::{self, AppError};
@@ -70,6 +71,7 @@ pub async fn dispatch(app: AppHandle, command: &str, args: &Value) -> Result<Val
         "dictation_cancel" => ok(commands::dictation_cancel(a).await),
         "pill_state" => ok(commands::pill_state(a).await),
         "paste_last" => ok(commands::paste_last(a).await),
+        "mic_test" => ok(commands::mic_test(a, arg(args, "on")?).await),
         "list_devices" => ok(commands::list_devices().await),
         "list_models" => ok(commands::list_models(a).await),
         "download_model" => ok(commands::download_model(a, arg(args, "id")?).await),
@@ -123,6 +125,15 @@ pub async fn dispatch(app: AppHandle, command: &str, args: &Value) -> Result<Val
         "deafen" => {
             faults::deafen(arg(args, "decodes")?);
             Ok(Value::Null)
+        }
+        "fake_mic" => {
+            let delay_ms = arg::<Option<u64>>(args, "delay_ms")?.unwrap_or(0);
+            let told = arg::<Option<bool>>(args, "told")?.unwrap_or(true);
+            ok(mic::plug(&crate::core::get(&app), arg(args, "path")?, delay_ms, told))
+        }
+        "mic_state" => {
+            let mics = &crate::core::get(&app).mics;
+            Ok(json!({ "open": mics.is_open(), "proofs": mics.proofs() }))
         }
         "stt_worker_pids" => {
             let core = crate::core::get(&app);

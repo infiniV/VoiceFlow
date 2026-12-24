@@ -8,6 +8,7 @@ license.workspace = true
 vf-core.workspace = true
 anyhow.workspace = true
 log.workspace = true
+serde.workspace = true
 tokio.workspace = true
 cpal = { version = "0.18.2", features = ["pipewire", "pulseaudio"] }
 hound = "3.5.1"
@@ -15,6 +16,7 @@ rubato = "5.1.1"
 symphonia = { version = "0.5", default-features = false, features = ["mp3", "aac", "isomp4", "ogg", "vorbis", "flac", "wav", "pcm"] }
 
 [dev-dependencies]
+serde_json.workspace = true
 tempfile = "3.27.0"
 
 [lints]

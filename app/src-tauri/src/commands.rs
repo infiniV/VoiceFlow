@@ -6,7 +6,7 @@ use std::sync::Arc;
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 use vf_core::{
-    CapabilityReport, CaptureSource, CorrectionEvent, DeviceInfo, DeviceKey, DeviceKind, DictationId, DictationRecord,
+    CapabilityReport, CorrectionEvent, DeviceInfo, DeviceKey, DeviceKind, DictationId, DictationRecord,
     DictionaryEntry, EngineInfo, EntryId, EntrySource, EntryStatus, ExportFormat, HistoryQuery, JobKind, JobState,
     LearningMetrics, ModelId, ModelRow, ModelStatus, Page, Paths, Provider, ProviderId, ProviderRow, Recording,
     RecordingDetail, RecordingId, RecordingState, Settings, Stage, Stats, SttOptions, Suggestion,
@@ -201,42 +201,36 @@ pub async fn list_devices() -> Res<Vec<DeviceInfo>> {
 #[tauri::command]
 pub async fn mic_test(app: AppHandle, on: bool) -> Res<()> {
     let core = core::get(&app);
-    if on && lock(&core.mic).is_none() {
-        // It may have been connected since the start.
-        let c = core.clone();
-        tauri::async_runtime::spawn_blocking(move || core::reopen_mic(&c)).await.map_err(|e| anyhow::anyhow!("{e}"))?;
-    }
-    let mut testing = lock(&core.mic_test);
-    if on == *testing {
+    if !on {
+        if let Some(id) = lock(&core.mic_test).take() {
+            core.mics.stop(id);
+        }
         return Ok(());
     }
-    let mut mic = lock(&core.mic);
-    if !on && mic.is_none() {
-        *testing = false;
+    if lock(&core.mic_test).is_some() {
         return Ok(());
     }
-    let mic = mic.as_mut().ok_or_else(|| AppError::new("no_mic", "no microphone is open"))?;
-    if on {
-        start_level_meter(&core, mic)?;
-    } else {
-        mic.stop()?;
-    }
-    *testing = on;
-    Ok(())
-}
-
-/// Starts `mic` and forwards its level to the UI until the mic is stopped or replaced.
-pub(crate) fn start_level_meter(core: &std::sync::Arc<Core>, mic: &mut vf_audio::MicSource) -> vf_core::Result<()> {
     let (tx, mut rx) = tokio::sync::mpsc::channel::<vf_core::PcmChunk>(64);
-    mic.start(tx)?;
-    let c = core.clone();
+    let id = core.mics.start_test(tx).ok_or_else(|| AppError::new("busy", "a dictation is running"))?;
+    *lock(&core.mic_test) = Some(id);
+    // The microphone may still have to open, or was connected only now: then the devices are listed afresh.
+    if !matches!(tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await, Ok(Some(_))) {
+        core.mics.stop(id);
+        if lock(&core.mic_test).take_if(|t| *t == id).is_none() {
+            // Switched off while it was opening.
+            return Ok(());
+        }
+        return Err(AppError::new("no_mic", core.mics.error().unwrap_or_else(|| "no microphone is open".into())));
+    }
     tauri::async_runtime::spawn(async move {
         let mut meter = vf_audio::LevelMeter::new(30);
         while let Some(chunk) = rx.recv().await {
             if let Some(rms) = meter.feed(&chunk.samples, std::time::Instant::now()) {
-                LevelEvent { rms }.emit(&c.app).ok();
+                LevelEvent { rms }.emit(&core.app).ok();
             }
         }
+        // Stopped, or a dictation has the microphone now.
+        lock(&core.mic_test).take_if(|t| *t == id);
     });
     Ok(())
 }

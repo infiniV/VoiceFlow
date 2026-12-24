@@ -5926,6 +5926,8 @@ dependencies = [
  "hound",
  "log",
  "rubato",
+ "serde",
+ "serde_json",
  "symphonia",
  "tempfile",
  "tokio",

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # The gate. Full mode is what CI runs on Linux, macOS and Windows; `--fast` is the agent inner loop.
-#   scripts/check.sh          fmt, repo rules, clippy, all tests, e2e feature (Linux), bindings drift, the pill in a
-#                             headless browser (Linux), frontend build
-#   scripts/check.sh --fast   fmt, repo rules, clippy, tests of changed crates, bindings drift if Rust changed,
-#                             frontend typecheck + lint + test, the pill (Linux)
+#   scripts/check.sh          fmt, repo rules, cue sounds (Linux), clippy, all tests, e2e feature (Linux), bindings drift,
+#                             the pill in a headless browser (Linux), frontend build
+#   scripts/check.sh --fast   fmt, repo rules, cue sounds (Linux), clippy, tests of changed crates, bindings drift if
+#                             Rust changed, frontend typecheck + lint + test, the pill (Linux)
 # The Rust and frontend lanes run in parallel; each prints its steps with timings when it finishes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -45,6 +45,8 @@ bindings_drift() { git diff --exit-code -- app/src/lib/bindings.ts; }
 rust_lane() {
   step "cargo fmt" cargo fmt --all --check
   step "repo rules" node scripts/lint-repo.mjs
+  # Needs numpy. The files are the same on every system, so one of them is enough.
+  if [ "$(uname -s)" = Linux ]; then step "cue sounds" python3 scripts/gen-cues.py --check; fi
   step "cargo clippy" cargo clippy --workspace --all-targets -- -D warnings
   if [ $FAST = 1 ]; then
     local pkgs

@@ -45,6 +45,52 @@ fn kind_of(host: cpal::HostId, device: &cpal::Device, key: &str) -> Option<Devic
     }
 }
 
+/// How a microphone is connected, as far as it matters for choosing one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Link {
+    BuiltIn,
+    Usb,
+    Bluetooth,
+    Other,
+}
+
+/// Each system says it elsewhere: Linux in the node's name, Windows in the device's description, macOS in the key, which
+/// is the headset's address.
+fn link_of(key: &str, name: &str, interface: cpal::InterfaceType) -> Link {
+    use cpal::InterfaceType as I;
+    let address = |s: &str| {
+        s.len() == 17
+            && s.split('-').count() == 6
+            && s.split('-').all(|p| p.len() == 2 && p.bytes().all(|b| b.is_ascii_hexdigit()))
+    };
+    let hands_free = name.to_ascii_lowercase().contains("hands-free");
+    if interface == I::Bluetooth || key.contains("bluez") || hands_free || key.get(..17).is_some_and(address) {
+        Link::Bluetooth
+    } else if interface == I::Usb || key.contains(".usb-") {
+        Link::Usb
+    } else if matches!(interface, I::BuiltIn | I::Pci)
+        || key.contains(".pci-")
+        || key.contains(".platform-")
+        || key == "BuiltInMicrophoneDevice"
+    {
+        Link::BuiltIn
+    } else {
+        Link::Other
+    }
+}
+
+/// Every microphone and how it is connected.
+pub fn list_mics() -> Result<Vec<(DeviceInfo, Link)>> {
+    let host = listing_host();
+    let link = |d: &DeviceInfo| {
+        let device = find(&host, &d.key.0, |x| x.supports_input());
+        let interface = device.and_then(|x| x.description().ok()).map(|x| x.interface_type()).unwrap_or_default();
+        link_of(&d.key.0, &d.name, interface)
+    };
+    let mics = list_with(&host)?.into_iter().filter(|d| d.kind == DeviceKind::Mic);
+    Ok(mics.map(|d| (d.clone(), link(&d))).collect())
+}
+
 fn list_with(host: &cpal::Host) -> Result<Vec<DeviceInfo>> {
     let default_in = host.default_input_device().and_then(|d| key_of(&d));
     let default_out = host.default_output_device().and_then(|d| key_of(&d));
@@ -75,17 +121,21 @@ pub fn watch_devices(on_change: Box<dyn Fn(Vec<DeviceInfo>) + Send>) -> Result<D
     let thread = std::thread::Builder::new().name("vf-audio-devices".into()).spawn(move || {
         let mut host = listing_host();
         let mut last = list_with(&host).unwrap_or_default();
+        let mut failing = false;
         while let Err(mpsc::RecvTimeoutError::Timeout) = stopped.recv_timeout(POLL) {
             if host.id().name() == "PipeWire" {
                 host = listing_host();
             }
-            match list_with(&host) {
+            let list = list_with(&host);
+            let failed_before = std::mem::replace(&mut failing, list.is_err());
+            match list {
                 Ok(now) if now != last => {
                     on_change(now.clone());
                     last = now;
                 }
                 Ok(_) => {}
-                Err(e) => log::warn!("device list failed: {e}"),
+                Err(e) if !failed_before => log::warn!("device list failed: {e}"),
+                Err(_) => {}
             }
         }
     })?;
@@ -102,6 +152,31 @@ impl Drop for DeviceWatch {
         self.stop.take();
         if let Some(t) = self.thread.take() {
             let _ = t.join();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cpal::InterfaceType as I;
+
+    #[test]
+    fn a_bluetooth_microphone_is_known_on_every_system() {
+        let rows = [
+            ("bluez_input.AC:80:0A:11:22:33", "WH-1000XM4", I::Unknown, Link::Bluetooth),
+            ("bluez_input.AC_80_0A_11_22_33.0", "WH-1000XM4", I::Bluetooth, Link::Bluetooth),
+            ("{0.0.1.00000000}.{guid}", "Headset (WH-1000XM4)", I::Bluetooth, Link::Bluetooth),
+            ("{0.0.1.00000000}.{guid}", "Headset (WH-1000XM4 Hands-Free AG Audio)", I::Unknown, Link::Bluetooth),
+            ("AC-80-0A-11-22-33:input", "WH-1000XM4", I::Unknown, Link::Bluetooth),
+            ("alsa_input.pci-0000_00_1f.3.analog-stereo", "Built-in Audio", I::Unknown, Link::BuiltIn),
+            ("BuiltInMicrophoneDevice", "MacBook Pro Microphone", I::Unknown, Link::BuiltIn),
+            ("{0.0.1.00000000}.{guid}", "Microphone Array", I::BuiltIn, Link::BuiltIn),
+            ("alsa_input.usb-Blue_Yeti-00.analog-stereo", "Yeti", I::Unknown, Link::Usb),
+            ("rnnoise_source", "Noise cancelling source", I::Unknown, Link::Other),
+        ];
+        for (key, name, interface, link) in rows {
+            assert_eq!(link_of(key, name, interface), link, "{key} {name}");
         }
     }
 }

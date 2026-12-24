@@ -42,6 +42,7 @@ const WORDS = {
   "silent-wide": /^No sound from HD Pro Webcam/,
   nothing: "Nothing heard",
   "no-mic": "No microphone found",
+  "other-mic": "Using Built-in Audio Analog Stereo Your headset keeps its music quality.",
 };
 /** Two pictures are different when this share of the window's pixels differ by more than STEP grey levels. */
 const SHARE = 0.01;

@@ -7,10 +7,12 @@ mod actor;
 mod audio;
 mod cues;
 mod decode;
+mod mic;
 pub mod recover;
 
 pub use actor::spawn;
 pub use decode::{Redo, Retry, retry};
+pub use mic::mics;
 
 use crate::core::{Core, now_iso};
 use std::path::{Path, PathBuf};
@@ -25,8 +27,10 @@ use vf_core::{
 /// What the actor hears: machine events as they are, and finished work that also carries data for the row.
 pub enum Msg {
     Event(Event),
-    /// The microphone was reopened for this take, or could not be.
-    MicReady(SessionId),
+    /// The key came up a moment ago and the last sound is in.
+    TailOver(SessionId),
+    /// The start sound can play without being taken for a first word.
+    StartSound(SessionId),
     Decoded {
         s: SessionId,
         how: Decode,
