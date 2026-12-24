@@ -116,6 +116,7 @@ def name(p):
     if isinstance(p, str): return p
     (k, v), = p.items()
     if k == "Copied": return f"Copied:{v["press"]}" + (":failed" if v["failed"] else "")
+    if k == "Rest": return f"Rest:{v["press"]}"
     if k == "NoText": return "NoText:" + ("kept" if v["kept"] else "lost")
     if k == "Kept": return "Kept:" + v["why"]
     return k
@@ -194,7 +195,7 @@ hotkey_take() { # hotkey_take <name> <first press s, or hold> <last press s> [fi
   "$A" wait PhaseEvent --contains '"Idle"' --since "$m" --timeout 30 >/dev/null || { pred FAIL "$1" "never idle"; return; }
   got=$(tail -c +$((before + 1)) "$SINK" | tr '\033' '^')
   ms=$(call history_list '{"query":{"search":null,"offset":0,"limit":0}}' | jq_py 'x=max(d["ok"]["items"],key=lambda x:x["id"]); print("t_tail_ms=%s t_paste_ms=%s delivery=%s" % (x["t_tail_ms"],x["t_paste_ms"],json.dumps(x["delivery"])))')
-  [[ $ms == *Copied* ]] && copied=copied || copied=pasted
+  [[ $ms == *NotPasted* ]] && copied=copied || copied=pasted
   [ "$copied" = "$want" ] || { pred FAIL "$1" "want $want, got \"$got\" $ms"; return; }
   [ "$want" = copied ] && { [ -z "$got" ] && pred PASS "$1" "$ms" || pred FAIL "$1" "copied and pasted: \"$got\""; return; }
   case $got in
@@ -270,6 +271,63 @@ retry() { # retry <name> <row>: history_retranscribe gives the text and the row 
   [[ $r == *'"ok"'*"fellow Ameri"[ck]ans* && $(field "$after" pasted) == *"fellow Ameri"[ck]ans* && $(field "$after" outcome) == *Retry* ]] &&
     pred PASS "$1" "outcome=$(field "$after" outcome)" || pred FAIL "$1" "$r row=$after"
 }
+
+# Delivery tells the truth. The desktop is in memory (vf-output's desk.rs) and the pipeline is the real one.
+desktop() { call desktop "$1" | jq_py "d=d['ok']; $2"; }
+clip_has() { desktop '{}' "sys.stdout.write(d['clipboard'] or '')"; }
+# deliver_is <name> <row> <python on x, the delivery> <what the windows got> <what the clipboard must have>
+deliver_is() {
+  local d clip; d=$(field "$2" delivery); clip=$(clip_has)
+  if ! python3 -I -c 'import json,sys; x=json.loads(sys.argv[1]); sys.exit(not eval(sys.argv[2]))' "$d" "$3"; then pred FAIL "$1" "want $3, got $d"
+  elif [ -n "$4" ]; then pred FAIL "$1" "$4"
+  elif [ "$clip" != "$5" ]; then pred FAIL "$1" "clipboard has \"$clip\", want \"$5\""
+  else pred PASS "$1" "$d"; fi
+}
+desktop '{"focus":{"id":"main","app":"foot"},"copy":"from another app"}' '' >/dev/null
+pm=$("$A" mark); n=$(sink_size); r=$(take "$CLIP" stop)
+[ "$(tail -c +$((n + 1)) "$SINK")" = "$(field "$r" pasted)" ] && bad= || bad="the window did not get the text"
+deliver_is delivery.landed_and_the_clipboard_is_back "$r" 'x == {"Pasted": {"method": "FileSink"}}' "$bad" "from another app"
+pill_says pill.landed "$pm" "Recording Writing Sent Hidden"
+
+desktop '{"late_ms":60000}' '' >/dev/null
+pm=$("$A" mark); n=$(sink_size); r=$(take "$CLIP" stop)
+[ "$(sink_size)" = "$n" ] && bad= || bad="a window that hangs got text"
+deliver_is delivery.not_landed_keeps_the_text "$r" 'x["NotPasted"]["rest"] is False' "$bad" "$(field "$r" pasted)"
+pill_says pill.names_the_terminals_key "$pm" "Recording Writing Copied:CtrlShiftV:failed"
+desktop '{"late_ms":0}' '' >/dev/null
+
+# The second press ends the take and stays down, so the text waits while the window changes.
+n=$(sink_size); m=$("$A" mark)
+key true "\"audio\":\"$CLIP\""; sleep 0.1; key false
+"$A" wait AudioFileEnd --contains Dictation --since "$m" --timeout 20 >/dev/null
+key true; desktop '{"focus":{"id":"b","app":"firefox"}}' '' >/dev/null; sleep 0.1; key false
+"$A" wait TakeEvent --since "$m" --timeout 60 >/dev/null
+r=$(newest)
+[ "$(sink_size)" = "$n" ] && [ ! -e "${SINK%.txt}.b.txt" ] && bad= || bad="a window got text"
+deliver_is delivery.changed_window_gets_nothing "$r" '"another window" in x["NotPasted"]["reason"]' "$bad" "$(field "$r" pasted)"
+pill_says pill.names_the_key_of_the_window_in_front "$m" "Recording Writing Copied:CtrlV:failed"
+
+# Over 700 characters into a terminal: whole, in parts; then the focus moves after the first one. The clip is too short
+# for that, so the newest row gets a long final text and paste_last delivers it, with the same pipeline as a take.
+LONG=$(python3 -I -c "print(''.join('Teil %d: caf\u00e9, na\u00efve, \U0001F469\u200D\U0001F4BB fertig. ' % i for i in range(60)).strip())")
+got=$(call history_edit "$(python3 -I -c 'import json,sys; print(json.dumps({"id": json.loads(sys.argv[1])["id"], "fin": sys.argv[2]}))' "$r" "$LONG")")
+[[ $got == *'"ok"'* && $got != *'"from"'* ]] || pred FAIL delivery.long_text_is_ready "$got"
+desktop '{"focus":{"id":"main","app":"foot"},"copy":"from another app"}' '' >/dev/null
+sizes() { desktop '{}' "print(*[n for _, n in d['pastes'][$1:]])"; }
+before=$(desktop '{}' "print(len(d['pastes']))"); n=$(sink_size); call paste_last >/dev/null
+parts=$(sizes "$before")
+if [ "$(tail -c +$((n + 1)) "$SINK")" != "$LONG" ]; then pred FAIL delivery.long_text_in_parts "the terminal did not get the text byte for byte, parts: $parts"
+elif ! python3 -I -c 'import sys; p=[int(x) for x in sys.argv[1:]]; sys.exit(not (len(p) > 2 and max(p) <= 700))' $parts; then pred FAIL delivery.long_text_in_parts "parts: $parts"
+elif [ "$(clip_has)" != "from another app" ]; then pred FAIL delivery.long_text_in_parts "the clipboard is not back"
+else pred PASS delivery.long_text_in_parts "parts: $parts"; fi
+
+pm=$("$A" mark); n=$(sink_size); desktop '{"move_after":1}' '' >/dev/null; call paste_last >/dev/null
+first=$(tail -c +$((n + 1)) "$SINK"; printf x); first=${first%x}; rest=$(clip_has; printf x); rest=${rest%x}
+if [ -n "$first" ] && [ -n "$rest" ] && [ "$first$rest" = "$LONG" ] && [ ! -e "${SINK%.txt}.other.txt" ]; then
+  pred PASS delivery.long_text_stops_when_the_window_changes "${#first} characters pasted, ${#rest} on the clipboard"
+else pred FAIL delivery.long_text_stops_when_the_window_changes "${#first} characters pasted, ${#rest} on the clipboard, ${#LONG} in all"; fi
+pill_says pill.names_the_key_for_the_rest "$pm" "Rest:CtrlShiftV"
+desktop '{"focus":{"id":"main","app":null}}' '' >/dev/null
 
 NOISE=$VF_AGENT_DATA/noise.wav
 python3 -I -c "

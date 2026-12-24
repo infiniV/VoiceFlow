@@ -14,6 +14,8 @@ export const PILLS = {
   writing: "Writing",
   sent: "Sent",
   "not-pasted": { Copied: { press: "CtrlV", failed: true } },
+  "not-pasted-terminal": { Copied: { press: "CtrlShiftV", failed: true } },
+  "not-pasted-rest": { Rest: { press: "CtrlShiftV" } },
   "no-text": { NoText: { kept: true, retry: ["Ctrl", "Alt", { Char: "f" }] } },
   "no-text-kept": { NoText: { kept: true, retry: null } },
   "no-text-lost": { NoText: { kept: false, retry: null } },

@@ -182,9 +182,9 @@ pub async fn pill_state(app: AppHandle) -> Res<PillEvent> {
 pub async fn paste_last_impl(core: &Core) -> Res<()> {
     let last = core.store.last_dictation()?.ok_or_else(|| not_found("last dictation"))?;
     let text = last.fin.unwrap_or(last.pasted);
-    let app = core::focused_app();
-    let delivery = core.output.deliver(&text, app.as_ref(), &core.settings().output).await?;
-    crate::pill::pasted_again(core, &delivery, app.as_ref());
+    let target = core.output.focused();
+    let delivery = core.output.deliver(&text, target.as_ref(), &core.settings().output).await?;
+    crate::pill::pasted_again(core, &delivery, target.and_then(|w| w.app).as_ref());
     Ok(())
 }
 

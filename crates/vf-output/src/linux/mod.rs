@@ -1,4 +1,7 @@
 mod clip;
+#[cfg(test)]
+mod compositor;
+mod hypr;
 mod keys;
 mod toplevel;
 mod uinput;
@@ -8,12 +11,13 @@ mod x11;
 
 use std::sync::Arc;
 
-use vf_core::{AppId, Capabilities, ClipboardMethod, InjectMethod, Session};
+use vf_core::{Capabilities, ClipboardMethod, InjectMethod, Session};
 
+use crate::Window;
 use crate::arboard_clip::ArboardClipboard;
-use crate::pipeline::{ClipboardSink, Injector};
+use crate::pipeline::{ClipboardSink, Desktop, Injector};
 
-pub(crate) fn parts(caps: &Capabilities) -> (Arc<dyn ClipboardSink>, Vec<Arc<dyn Injector>>) {
+pub(crate) fn parts(caps: &Capabilities) -> crate::Parts {
     let wayland = matches!(caps.session, Session::Wayland { .. });
     let clipboard: Arc<dyn ClipboardSink> = if wayland && caps.clipboard.contains(&ClipboardMethod::DataControl) {
         Arc::new(clip::DataControlClipboard::new())
@@ -36,15 +40,25 @@ pub(crate) fn parts(caps: &Capabilities) -> (Arc<dyn ClipboardSink>, Vec<Arc<dyn
     {
         injectors.push(Arc::new(wtype::Wtype));
     }
-    (clipboard, injectors)
+    let desktop: Arc<dyn Desktop> = match hypr::Hyprland::find() {
+        Some(h) if wayland => Arc::new(h),
+        _ => Arc::new(AnyDesktop),
+    };
+    (clipboard, desktop, injectors)
 }
 
-pub(crate) fn focused_app() -> Option<AppId> {
-    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-        toplevel::focused()
-    } else if std::env::var_os("DISPLAY").is_some() {
-        x11::focused_class()
-    } else {
-        None
+/// Every desktop without a way to send keys to one window.
+struct AnyDesktop;
+
+impl Desktop for AnyDesktop {
+    fn focused(&self) -> Option<Window> {
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            // The protocol has no name for a window that lasts, and titles change while a program runs.
+            toplevel::focused().map(|app| Window { id: app.0.clone(), app: Some(app) })
+        } else if std::env::var_os("DISPLAY").is_some() {
+            x11::focused()
+        } else {
+            None
+        }
     }
 }

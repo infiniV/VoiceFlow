@@ -23,6 +23,8 @@ const DECODE_DUE: Ms = 30_000;
 const POLISH_DUE: Ms = 15_000;
 /// Covers the 2 s wait for the hand to leave the keys.
 const DELIVER_DUE: Ms = 6_000;
+/// A long text goes into a terminal in parts of 700, and each may take its 1.5 s to be read.
+const DELIVER_DUE_PER_BYTE: Ms = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub enum Mode {
@@ -512,7 +514,8 @@ impl Machine {
             *stage = Stage::Ready { text };
         } else {
             fx.push(Effect::Deliver { s: job.s, text: text.clone() });
-            (*stage, *due) = (Stage::Delivering { text }, now + DELIVER_DUE);
+            let due_in = DELIVER_DUE + DELIVER_DUE_PER_BYTE * text.len() as Ms;
+            (*stage, *due) = (Stage::Delivering { text }, now + due_in);
         }
     }
 
@@ -616,6 +619,18 @@ mod tests {
         assert_eq!(m.phase(), Phase::Delivering { s: S });
         assert_eq!(m.step(Event::Landed { s: S, result: Ok(()) }, 990), [finish(S, Outcome::Delivered)]);
         assert!(m.is_idle());
+    }
+
+    #[test]
+    fn a_long_text_has_time_for_all_its_parts() {
+        let decoded = vec![(0, DOWN), (900, UP), (1_000, said(S, &"a".repeat(7_000)))];
+        // Ten parts that each take the longest wait, 1.5 s, and the gap between two.
+        assert_eq!(after(decoded.clone()).step(Event::Tick, 1_000 + 10 * 1_650), []);
+        let late = after(decoded).step(Event::Tick, 1_000 + 60_000);
+        assert!(
+            matches!(&late[..], [Effect::Cue(Cue::Error), Effect::Finish { outcome: Outcome::Failed { .. }, .. }]),
+            "{late:?}"
+        );
     }
 
     #[test]
