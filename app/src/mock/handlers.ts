@@ -329,5 +329,13 @@ export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandH
     },
     openDashboard: () => null,
     quit: () => null,
+    fixLastApply: ({ id, fin }) => {
+      const rec = history.find((h) => h.id === id);
+      if (!rec) throw { code: "not_found", message: "No such dictation" };
+      history = history.map((h) => (h.id === id ? { ...h, fin } : h));
+      const learned = learnFromEdit(rec.fin ?? rec.pasted, fin, nextId).map((e) => ({ ...e, source: "FixLast" as const }));
+      dictionary = [...dictionary, ...learned];
+      return learned;
+    },
   };
 }

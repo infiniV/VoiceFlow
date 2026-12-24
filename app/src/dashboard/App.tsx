@@ -15,6 +15,7 @@ import { ModelsPage } from "@/dashboard/routes/Models";
 import { SettingsPage } from "@/dashboard/routes/Settings";
 import { SystemPage } from "@/dashboard/routes/System";
 import { OnboardingPage } from "@/dashboard/routes/Onboarding";
+import { FixLastPage } from "@/dashboard/routes/FixLast";
 import { LearnedToast } from "@/dashboard/components/LearnedToast";
 
 const nav = [
@@ -86,6 +87,7 @@ export function AppRoutes() {
   return (
     <Routes>
       <Route path="/onboarding" element={<OnboardingPage />} />
+      <Route path="/fix" element={<FixLastPage />} />
       <Route element={<Shell />}>
         <Route index element={<HomePage />} />
         <Route path="dictionary" element={<DictionaryPage />} />

@@ -281,19 +281,45 @@ pub async fn history_list(app: AppHandle, query: HistoryQuery) -> Res<Page<Dicta
 /// Returns the dictionary entries this edit taught.
 #[tauri::command]
 pub async fn history_edit(app: AppHandle, id: DictationId, fin: String) -> Res<Vec<DictionaryEntry>> {
-    let core = core::get(&app);
-    let rec = core.store.dictation(id)?.ok_or_else(|| not_found("dictation"))?;
+    history_edit_impl(&core::get(&app), id, &fin, EntrySource::HistoryEdit)
+}
+
+/// Learns from `fin`, records the correction with `via`, sets `fin`, and
+/// announces each promoted entry with a `LearnedEvent`.
+pub(crate) fn history_edit_impl(
+    core: &Core,
+    id: DictationId,
+    fin: &str,
+    via: EntrySource,
+) -> Res<Vec<DictionaryEntry>> {
+    let promoted = learn_edit(&core.store, &core.settings(), id, fin, via)?;
+    for e in &promoted {
+        log::info!("learned: {:?} -> {}", e.heard_as, e.term);
+        LearnedEvent(e.clone()).emit(&core.app).ok();
+    }
+    Ok(promoted)
+}
+
+/// The `Core`-free part of a correction: learning, the `corrections` row, and `fin`.
+pub(crate) fn learn_edit(
+    store: &vf_store::Store,
+    settings: &Settings,
+    id: DictationId,
+    fin: &str,
+    via: EntrySource,
+) -> Res<Vec<DictionaryEntry>> {
+    let rec = store.dictation(id)?.ok_or_else(|| not_found("dictation"))?;
     let now = now_iso();
-    let ops = vf_text::learn::align(&rec.pasted, &fin);
-    let edit_rate = vf_text::metrics::edit_rate(&rec.pasted, &fin);
+    let ops = vf_text::learn::align(&rec.pasted, fin);
+    let edit_rate = vf_text::metrics::edit_rate(&rec.pasted, fin);
     let mut promoted = Vec::new();
-    if core.settings().general.learning {
-        let dictionary = core.store.dictionary()?;
-        let rules = core.store.rules()?;
-        let learned = vf_text::learn::observe(&ops, &dictionary, &rules, EntrySource::HistoryEdit, true, &now);
+    if settings.general.learning {
+        let dictionary = store.dictionary()?;
+        let rules = store.rules()?;
+        let learned = vf_text::learn::observe(&ops, &dictionary, &rules, via, true, &now);
         let mut new_ids: Vec<(String, EntryId)> = Vec::new();
         for e in &learned.entries {
-            let eid = core.store.upsert_entry(e)?;
+            let eid = store.upsert_entry(e)?;
             if e.id.0 == 0 {
                 new_ids.push((e.term.clone(), eid));
             }
@@ -303,7 +329,7 @@ pub async fn history_edit(app: AppHandle, id: DictationId, fin: String) -> Res<V
             if r.entry == Some(EntryId(0)) {
                 r.entry = new_ids.iter().find(|(t, _)| *t == r.replace).map(|(_, id)| *id);
             }
-            core.store.upsert_rule(&r)?;
+            store.upsert_rule(&r)?;
         }
         for mut e in learned.promoted {
             if e.id.0 == 0
@@ -321,22 +347,18 @@ pub async fn history_edit(app: AppHandle, id: DictationId, fin: String) -> Res<V
     } else {
         Stage::Stt
     };
-    core.store.insert_correction(&CorrectionEvent {
+    store.insert_correction(&CorrectionEvent {
         dictation: id,
-        via: EntrySource::HistoryEdit,
+        via,
         pasted: rec.pasted.clone(),
-        fin: fin.clone(),
-        edit_distance_words: vf_text::metrics::word_distance(&rec.pasted, &fin),
+        fin: fin.to_owned(),
+        edit_distance_words: vf_text::metrics::word_distance(&rec.pasted, fin),
         ops,
         edit_rate,
         stage,
         created_at: now,
     })?;
-    core.store.set_fin(id, &fin, edit_rate)?;
-    for e in &promoted {
-        log::info!("learned: {:?} -> {}", e.heard_as, e.term);
-        LearnedEvent(e.clone()).emit(&app).ok();
-    }
+    store.set_fin(id, fin, edit_rate)?;
     Ok(promoted)
 }
 
@@ -801,4 +823,72 @@ pub async fn open_dashboard(app: AppHandle, route: String) -> Res<()> {
 pub async fn quit(app: AppHandle) -> Res<()> {
     app.exit(0);
     Ok(())
+}
+
+/// Fix-last: learn from the corrected text like a history edit, then copy it.
+#[tauri::command]
+pub async fn fix_last_apply(app: AppHandle, id: DictationId, fin: String) -> Res<Vec<DictionaryEntry>> {
+    let core = core::get(&app);
+    let promoted = history_edit_impl(&core, id, &fin, EntrySource::FixLast)?;
+    let mut o = core.settings().output;
+    o.mode = vf_core::OutputMode::ClipboardOnly;
+    o.prepend_space = false;
+    core.output.deliver(&fin, None, &o).await?;
+    Ok(promoted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vf_core::{AppId, Delivery, InjectMethod};
+
+    #[test]
+    fn fix_last_learns_with_fix_last_source() {
+        let store = vf_store::Store::open_in_memory().unwrap();
+        let pasted = "I love Americans.";
+        let id = store
+            .insert_dictation(
+                &DictationRecord {
+                    id: None,
+                    created_at: now_iso(),
+                    app: Some(AppId("foot".into())),
+                    raw: pasted.into(),
+                    after_rules: pasted.into(),
+                    after_llm: None,
+                    pasted: pasted.into(),
+                    fin: None,
+                    edit_rate: None,
+                    audio_ms: 1500,
+                    stt_model: ModelId("test".into()),
+                    llm_model: None,
+                    t_stt_ms: 1,
+                    t_tail_ms: 0,
+                    t_rules_ms: 0,
+                    t_llm_ms: None,
+                    t_paste_ms: 1,
+                    delivery: Delivery::Pasted { method: InjectMethod::VirtualKeyboard },
+                },
+                None,
+            )
+            .unwrap();
+        let fin = "I love Amerikans.";
+        let promoted = learn_edit(&store, &Settings::default(), id, fin, EntrySource::FixLast).unwrap();
+        assert_eq!(promoted.iter().map(|e| e.term.as_str()).collect::<Vec<_>>(), ["Amerikans"]);
+        assert_eq!(promoted[0].source, EntrySource::FixLast);
+
+        let corrections = store.corrections(10).unwrap();
+        assert_eq!(corrections.len(), 1);
+        assert_eq!(corrections[0].via, EntrySource::FixLast);
+        assert_eq!(corrections[0].dictation, id);
+        assert_eq!(corrections[0].fin, fin);
+
+        let rules = store.rules().unwrap();
+        assert!(
+            rules
+                .iter()
+                .any(|r| r.pattern == "Americans" && r.replace == "Amerikans" && r.status == EntryStatus::Active),
+            "{rules:?}"
+        );
+        assert_eq!(store.dictation(id).unwrap().unwrap().fin.as_deref(), Some(fin));
+    }
 }

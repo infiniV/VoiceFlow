@@ -31,6 +31,18 @@ pub fn open_dashboard(app: &AppHandle, route: &str) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Opens the dashboard on `#/fix`, on the main thread (hotkeys and tray call from elsewhere).
+pub fn open_fix_last(app: &AppHandle) {
+    let a = app.clone();
+    if let Err(e) = app.run_on_main_thread(move || {
+        if let Err(e) = open_dashboard(&a, "/fix") {
+            log::warn!("open fix-last: {e}");
+        }
+    }) {
+        log::warn!("open fix-last: {e}");
+    }
+}
+
 pub fn on_phase(core: &Core, phase: &Phase) {
     if core.caps.overlay == OverlayMethod::None || !core.settings().ui.overlay {
         return;
