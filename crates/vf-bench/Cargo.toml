@@ -1,0 +1,21 @@
+[package]
+name = "vf-bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+vulkan = ["vf-stt/vulkan", "transcribe-cpp/vulkan", "transcribe-cpp/dynamic-backends"]
+
+[dependencies]
+vf-core.workspace = true
+vf-stt = { path = "../vf-stt" }
+vf-text = { path = "../vf-text" }
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+transcribe-cpp = { version = "0.6.0", default-features = false }
+
+[lints]
+workspace = true

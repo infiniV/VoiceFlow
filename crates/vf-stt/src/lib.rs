@@ -17,6 +17,12 @@ pub fn worker_main() -> i32 {
     worker::serve(&mut engine, std::io::stdin(), std::io::stdout().lock())
 }
 
+/// The worker loop with its real engine over any pipe; `vf-bench` compares its policy simulator against it.
+#[doc(hidden)]
+pub fn serve_with_engine(input: impl std::io::Read + Send + 'static, output: impl std::io::Write) -> i32 {
+    worker::serve(&mut tc::TcEngine::default(), input, output)
+}
+
 pub mod catalog {
     use vf_core::{ModelFamily, ModelId, ModelSpec};
 
