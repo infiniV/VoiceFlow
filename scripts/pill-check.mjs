@@ -28,6 +28,8 @@ const WORDS = {
   writing: "",
   sent: "",
   "not-pasted": "Couldn't paste here It's copied. Press Ctrl V",
+  "not-pasted-terminal": "Couldn't paste here It's copied. Press Ctrl Shift V",
+  "not-pasted-rest": "Only part was pasted Go back and press Ctrl Shift V for the rest",
   "no-text": "No text came back It's kept. Ctrl Alt F to try again",
   "no-text-kept": "No text came back It's kept in VoiceFlow.",
   "no-text-lost": "No text came back It wasn't kept. Say it again.",

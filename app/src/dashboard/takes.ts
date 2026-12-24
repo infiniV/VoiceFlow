@@ -30,7 +30,11 @@ export function whatHappened(t: Take): { says: string; bad: boolean; why?: strin
   if (o === null) return { says: "Still listening, or writing it down.", bad: false };
   if (o === "Delivered") {
     if (!has) return { says: "Nothing was left to paste.", bad: false };
-    return "Copied" in t.delivery ? { says: "Copied, not pasted.", bad: false } : null;
+    const d = t.delivery;
+    if (d.Copied) return { says: "Copied, not pasted.", bad: false };
+    if (d.NotPasted) return { says: d.NotPasted.rest ? "Only the first part was pasted. The rest was copied." : "Copied, not pasted.", bad: false, why: d.NotPasted.reason };
+    // The window most likely has it, but this desktop does not say who read it.
+    return d.Sent ? { says: "Sent.", bad: false } : null;
   }
   if (o === "Cancelled") return { says: has ? "You cancelled it, so it was not pasted." : "You cancelled this one.", bad: false };
   if (o === "TooShort") return { says: "Too short to write down.", bad: false };
