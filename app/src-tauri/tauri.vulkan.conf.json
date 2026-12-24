@@ -1,5 +1,31 @@
 {
   "bundle": {
-    "resources": { "transcribe-libs/*": "./" }
+    "resources": {
+      "transcribe-libs/*": "./"
+    },
+    "linux": {
+      "appimage": {
+        "files": {
+          "/usr/lib/libggml-base.so.1": "transcribe-libs/libggml-base.so.1",
+          "/usr/lib/libggml-cpu-alderlake.so": "transcribe-libs/libggml-cpu-alderlake.so",
+          "/usr/lib/libggml-cpu-cannonlake.so": "transcribe-libs/libggml-cpu-cannonlake.so",
+          "/usr/lib/libggml-cpu-cascadelake.so": "transcribe-libs/libggml-cpu-cascadelake.so",
+          "/usr/lib/libggml-cpu-cooperlake.so": "transcribe-libs/libggml-cpu-cooperlake.so",
+          "/usr/lib/libggml-cpu-haswell.so": "transcribe-libs/libggml-cpu-haswell.so",
+          "/usr/lib/libggml-cpu-icelake.so": "transcribe-libs/libggml-cpu-icelake.so",
+          "/usr/lib/libggml-cpu-ivybridge.so": "transcribe-libs/libggml-cpu-ivybridge.so",
+          "/usr/lib/libggml-cpu-piledriver.so": "transcribe-libs/libggml-cpu-piledriver.so",
+          "/usr/lib/libggml-cpu-sandybridge.so": "transcribe-libs/libggml-cpu-sandybridge.so",
+          "/usr/lib/libggml-cpu-sapphirerapids.so": "transcribe-libs/libggml-cpu-sapphirerapids.so",
+          "/usr/lib/libggml-cpu-skylakex.so": "transcribe-libs/libggml-cpu-skylakex.so",
+          "/usr/lib/libggml-cpu-sse42.so": "transcribe-libs/libggml-cpu-sse42.so",
+          "/usr/lib/libggml-cpu-x64.so": "transcribe-libs/libggml-cpu-x64.so",
+          "/usr/lib/libggml-cpu-zen4.so": "transcribe-libs/libggml-cpu-zen4.so",
+          "/usr/lib/libggml-vulkan.so": "transcribe-libs/libggml-vulkan.so",
+          "/usr/lib/libggml.so.1": "transcribe-libs/libggml.so.1",
+          "/usr/lib/libtranscribe.so.0.6": "transcribe-libs/libtranscribe.so.0.6"
+        }
+      }
+    }
   }
 }
