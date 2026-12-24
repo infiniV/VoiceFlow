@@ -34,6 +34,7 @@ pub(crate) const NOT_ALLOWED: &str = "Your desktop has not allowed VoiceFlow to 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Hold {
     /// Yes, and a read of it will be seen.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only the Wayland clipboard sees reads"))]
     Ours,
     /// Yes, but its reads are not visible here.
     Blind,
