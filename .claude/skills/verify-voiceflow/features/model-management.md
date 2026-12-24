@@ -14,7 +14,7 @@ The Speech model page (Settings, `/settings/model`) lists the built-in speech-mo
 ## How to get to it (user POV)
 
 - Settings, "Change the speech model": the four suggested models, then "Every model" with the rest and "Use a model file…". Words on the buttons: Download, Stop, Try again, Use, Delete. (Not reachable headless; same commands: `list_models`, `select_model`, `download_model`, `cancel_download`, `delete_model`, `import_model_file`.)
-- Onboarding's model step (same commands).
+- Setup has no model step: the default model downloads from step 2 on, in the strip at the bottom (`download_model`, `ModelEvent`). A dictation made meanwhile is kept and written when the model is ready: agent-e2e `setup.*`.
 
 ## Driving it with vf-agent
 

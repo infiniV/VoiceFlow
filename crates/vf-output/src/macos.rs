@@ -3,7 +3,8 @@ use std::ffi::{CStr, c_char, c_void};
 use anyhow::bail;
 use vf_core::{AppId, InjectMethod, PasteChord, Result};
 
-use crate::pipeline::Injector;
+use crate::Window;
+use crate::pipeline::{Desktop, Injector};
 
 type CGEventRef = *mut c_void;
 type CGEventSourceRef = *mut c_void;
@@ -72,7 +73,16 @@ unsafe extern "C" {
     fn objc_msgSend();
 }
 
-pub(crate) fn focused_app() -> Option<AppId> {
+pub(crate) struct Mac;
+
+impl Desktop for Mac {
+    /// The app in front; its windows are not told apart.
+    fn focused(&self) -> Option<Window> {
+        focused_app().map(|app| Window { id: app.0.clone(), app: Some(app) })
+    }
+}
+
+fn focused_app() -> Option<AppId> {
     type MsgSend = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;
     type MsgSendStr = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *const c_char;
     // SAFETY: objc_msgSend is called through prototypes matching each selector; nil results are checked.

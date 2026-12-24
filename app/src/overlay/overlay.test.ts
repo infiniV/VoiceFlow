@@ -50,6 +50,10 @@ describe("what the pill says", () => {
     expect(said()).toBe("No text came backIt's kept in VoiceFlow.");
     o.show(ev({ Copied: { press: "CmdV", failed: false } }));
     expect(said()).toBe("It's copiedPress ⌘ V");
+    o.show(ev({ Copied: { press: "CtrlShiftV", failed: true } }));
+    expect(said()).toBe("Couldn't paste hereIt's copied. Press Ctrl Shift V");
+    o.show(ev({ Rest: { press: "CtrlShiftV" } }));
+    expect(said()).toBe("Only part was pastedGo back and press Ctrl Shift V for the rest");
     o.show(ev({ Silent: { mic: null } }));
     expect(said()).toBe("No sound from the microphoneIs it muted?");
   });

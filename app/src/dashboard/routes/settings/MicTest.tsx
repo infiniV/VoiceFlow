@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { commands, events } from "@/lib/bindings";
 import { createLoop, createMeter, createRibbon, createVoice, reducedMotion } from "@/lib/aurora";
 import type { Look } from "@/lib/aurora";
@@ -12,15 +12,44 @@ const LOOK: Look = { slope: 0.02, cy: 0.62, thin: 0.16, wide: 0.5, wave: 0.12, b
 const HEIGHT = 56;
 const SCALE = 0.6;
 const RATE = 20;
-/** The same loudness that passes the microphone step of setup. */
 const HEARD = 0.25;
 const LOST_MS = 400;
+const SWITCH_MS = 500;
+
+/** Keeps the microphone open while the component is there. `again` starts over, as with another microphone. */
+export function useMic() {
+  const [hears, setHears] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const listen = useCallback(
+    () =>
+      commands.micTest(true).then(
+        () => setError(null),
+        (e) => setError(errorMessage(e)),
+      ),
+    [],
+  );
+  const deafUntil = useRef(0);
+  const again = useCallback(() => {
+    // The microphone before this one can still be heard for a moment.
+    deafUntil.current = performance.now() + SWITCH_MS;
+    setHears(false);
+    void listen();
+  }, [listen]);
+  useEffect(() => {
+    void listen();
+    return () => void commands.micTest(false).catch(() => {});
+  }, [listen]);
+  useEvent(events.levelEvent, ({ rms }) => {
+    if (levelToAmp(rms) >= HEARD && performance.now() >= deafUntil.current) setHears(true);
+  });
+  return { hears, error, again };
+}
 
 /** Listens while it is on the page: a strip of the user's own light, and in words whether anything was heard. */
 export function MicTest({ onFail }: { onFail: () => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const heard = useRef<(rms: number) => void>(() => {});
-  const [hears, setHears] = useState(false);
+  const { hears, error } = useMic();
   const { theme } = useSettings();
   const toast = useToast();
   const failed = useRef(onFail);
@@ -29,12 +58,10 @@ export function MicTest({ onFail }: { onFail: () => void }) {
   });
 
   useEffect(() => {
-    commands.micTest(true).catch((e) => {
-      toast.push(`The microphone couldn't be opened: ${errorMessage(e)}`, { tone: "error" });
-      failed.current();
-    });
-    return () => void commands.micTest(false).catch(() => {});
-  }, [toast]);
+    if (!error) return;
+    toast.push(`The microphone couldn't be opened: ${error}`, { tone: "error" });
+    failed.current();
+  }, [error, toast]);
 
   useEffect(() => {
     const el = canvas.current!;
@@ -69,10 +96,7 @@ export function MicTest({ onFail }: { onFail: () => void }) {
     };
   }, [theme]);
 
-  useEvent(events.levelEvent, ({ rms }) => {
-    heard.current(rms ?? 0);
-    if (levelToAmp(rms) >= HEARD) setHears(true);
-  });
+  useEvent(events.levelEvent, ({ rms }) => heard.current(rms ?? 0));
 
   return (
     <>

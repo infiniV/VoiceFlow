@@ -5,6 +5,7 @@
 //! `instance.json`.
 
 pub mod control;
+pub mod desktop;
 pub mod events;
 pub mod faults;
 pub mod keys;
@@ -81,6 +82,7 @@ pub async fn dispatch(app: AppHandle, command: &str, args: &Value) -> Result<Val
         "dictation_cancel" => ok(commands::dictation_cancel(a).await),
         "pill_state" => ok(commands::pill_state(a).await),
         "paste_last" => ok(commands::paste_last(a).await),
+        "mic_test" => ok(commands::mic_test(a, arg(args, "on")?).await),
         "list_devices" => ok(commands::list_devices().await),
         "list_models" => ok(commands::list_models(a).await),
         "download_model" => ok(commands::download_model(a, arg(args, "id")?).await),
@@ -127,13 +129,18 @@ pub async fn dispatch(app: AppHandle, command: &str, args: &Value) -> Result<Val
             arg::<Option<bool>>(args, "heard")?.unwrap_or(true),
             arg(args, "audio")?,
         )),
+        "desktop" => {
+            let change = serde_json::from_value(args.clone()).map_err(|e| AppError::new("bad_args", e.to_string()))?;
+            desktop::change(&app, change)
+        }
         "deafen" => {
             faults::deafen(arg(args, "decodes")?);
             Ok(Value::Null)
         }
         "fake_mic" => {
             let delay_ms = arg::<Option<u64>>(args, "delay_ms")?.unwrap_or(0);
-            ok(mic::plug(&crate::core::get(&app), arg(args, "path")?, delay_ms))
+            let told = arg::<Option<bool>>(args, "told")?.unwrap_or(true);
+            ok(mic::plug(&crate::core::get(&app), arg(args, "path")?, delay_ms, told))
         }
         "mic_state" => {
             let mics = &crate::core::get(&app).mics;

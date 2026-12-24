@@ -22,8 +22,6 @@ use vf_store::NewTake;
 const BUSY_TICK: Duration = Duration::from_millis(200);
 /// Often enough to notice that the speech model has been idle.
 const IDLE_TICK: Duration = Duration::from_secs(30);
-/// Past this the paste is given up: the text stays on the clipboard rather than mixing with held keys.
-const HANDS_WAIT: Duration = Duration::from_secs(2);
 /// The microphone goes on this long after the key comes up: the last sound is still on its way through the device. The
 /// paste waits longer than this for the hand to leave the keys, counted from the same moment.
 const TAIL: Duration = Duration::from_millis(80);
@@ -54,6 +52,8 @@ struct Take {
     recording: Option<Recording>,
     live: Option<decode::Live>,
     released: Instant,
+    /// The window that had the focus then: the text goes there and nowhere else.
+    target: Option<vf_output::Window>,
 }
 
 struct Actor {
@@ -195,7 +195,12 @@ impl Actor {
     }
 
     fn play(&mut self, cue: Cue) {
-        if self.core.settings().audio.cues && !crate::core::headless() {
+        if !self.core.settings().audio.cues {
+            return;
+        }
+        #[cfg(feature = "e2e")]
+        crate::e2e::events::note("Cue", serde_json::json!(format!("{cue:?}")));
+        if !crate::core::headless() {
             self.last_sound = Some(Instant::now());
             cues::play(cue);
         }
@@ -229,7 +234,7 @@ impl Actor {
             core.mics.press(Instant::now());
         }
         let settings = core.settings();
-        let app = crate::core::focused_app();
+        let app = core.output.focused().and_then(|w| w.app);
         let vocabulary = match core.model(&settings.stt.model) {
             Some(spec) if spec.vocabulary => {
                 vf_text::vocab::select(&core.store.dictionary().unwrap_or_default(), app.as_ref(), 50)
@@ -270,6 +275,7 @@ impl Actor {
             recording: None,
             live: None,
             released: Instant::now(),
+            target: None,
         };
         self.takes.insert(s, take);
     }
@@ -306,6 +312,11 @@ impl Actor {
     fn seal(&mut self, s: SessionId) {
         let Some(take) = self.takes.get_mut(&s) else { return };
         take.released = Instant::now();
+        take.target = self.core.output.focused();
+        // People click into another field while they talk. The rules, the cleanup and the paste follow them.
+        if let Some(app) = take.target.as_ref().and_then(|w| w.app.clone()) {
+            take.row.app = Some(app);
+        }
         if let Some(r) = &take.recording {
             r.sealed.store(true, Ordering::Release);
         }
@@ -446,25 +457,26 @@ impl Actor {
     fn deliver(&mut self, s: SessionId, text: String) {
         let Some(take) = self.takes.get(&s) else { return };
         let (core, key_held) = (self.core.clone(), self.key_held.clone());
-        let (app, mut settings) = (take.row.app.clone(), take.settings.output.clone());
+        let (target, settings) = (take.target.clone(), take.settings.output.clone());
         tauri::async_runtime::spawn(async move {
             let t = Instant::now();
             let mut held_too_long = false;
-            while core.hands.on_keys(Instant::now()) {
+            while settings.mode == OutputMode::Paste && core.hands.on_keys(Instant::now()) {
+                if t.elapsed() >= vf_output::HANDS_WAIT {
+                    held_too_long = true;
+                    break;
+                }
+                // Not our key any more: the text waits for the new take's key, however long that is held.
                 if key_held.load(Ordering::Acquire) {
                     return core.send(Event::KeysBusy(s));
                 }
-                if t.elapsed() >= HANDS_WAIT {
-                    held_too_long = settings.mode != OutputMode::ClipboardOnly;
-                    settings.mode = OutputMode::ClipboardOnly;
-                    break;
-                }
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
-            let mut result = core.output.deliver(&text, app.as_ref(), &settings).await;
-            if held_too_long && let Ok(Delivery::Copied { reason }) = &mut result {
-                *reason = "the hotkey was still held down".into();
-            }
+            let result = if held_too_long {
+                core.output.keys_held(&text, target.as_ref(), &settings).await
+            } else {
+                core.output.deliver(&text, target.as_ref(), &settings).await
+            };
             core.send(Msg::Landed { s, took_ms: t.elapsed().as_millis() as u64, result });
         });
     }

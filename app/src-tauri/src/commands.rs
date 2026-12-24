@@ -154,9 +154,9 @@ pub async fn pill_state(app: AppHandle) -> Res<PillEvent> {
 pub async fn paste_last_impl(core: &Core) -> Res<()> {
     let last = core.store.last_dictation()?.ok_or_else(|| not_found("last dictation"))?;
     let text = last.fin.unwrap_or(last.pasted);
-    let app = core::focused_app();
-    let delivery = core.output.deliver(&text, app.as_ref(), &core.settings().output).await?;
-    crate::pill::pasted_again(core, &delivery, app.as_ref());
+    let target = core.output.focused();
+    let delivery = core.output.deliver(&text, target.as_ref(), &core.settings().output).await?;
+    crate::pill::pasted_again(core, &delivery, target.and_then(|w| w.app).as_ref());
     Ok(())
 }
 
@@ -185,10 +185,13 @@ pub async fn mic_test(app: AppHandle, on: bool) -> Res<()> {
     let (tx, mut rx) = tokio::sync::mpsc::channel::<vf_core::PcmChunk>(64);
     let id = core.mics.start_test(tx).ok_or_else(|| AppError::new("busy", "a dictation is running"))?;
     *lock(&core.mic_test) = Some(id);
-    // The microphone may still have to open.
+    // The microphone may still have to open, or was connected only now: then the devices are listed afresh.
     if !matches!(tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await, Ok(Some(_))) {
         core.mics.stop(id);
-        lock(&core.mic_test).take_if(|t| *t == id);
+        if lock(&core.mic_test).take_if(|t| *t == id).is_none() {
+            // Switched off while it was opening.
+            return Ok(());
+        }
         return Err(AppError::new("no_mic", core.mics.error().unwrap_or_else(|| "no microphone is open".into())));
     }
     tauri::async_runtime::spawn(async move {
@@ -243,8 +246,14 @@ pub async fn download_model(app: AppHandle, id: ModelId) -> Res<()> {
     let core = core::get(&app);
     let spec = core.model(&id).ok_or_else(|| not_found("model"))?;
     tauri::async_runtime::spawn(async move {
-        if let Err(e) = download(core.clone(), spec).await {
+        if let Err(e) = download(core.clone(), spec.clone()).await {
             log::error!("download {}: {e:#}", id.0);
+            // The voice detector comes first. When that one fails, the model the user asked for has failed too, unless
+            // this was a second press while the first is still under way.
+            let busy = |s: &vf_core::ModelSpec| matches!(core.downloader.status(s), ModelStatus::Downloading { .. });
+            if !busy(&vf_stt::catalog::vad()) && !busy(&spec) {
+                ModelEvent { id, status: ModelStatus::Failed { error: format!("{e:#}") } }.emit(&core.app).ok();
+            }
             return;
         }
         let s = core.settings();
@@ -253,6 +262,7 @@ pub async fn download_model(app: AppHandle, id: ModelId) -> Res<()> {
         {
             log::error!("loading {}: {e:#}", id.0);
         }
+        crate::take::recover::write_waiting(&core).await;
     });
     Ok(())
 }

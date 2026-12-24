@@ -126,6 +126,7 @@ export function createOverlay(root: HTMLElement): Overlay {
       if (p.OtherMic) return set("other-mic", "", ...card(`Using ${p.OtherMic.using}`, "Your headset keeps its music quality."));
       if (p.Recording) return recording(p.Recording, calm);
       if (p.Copied) return set("not-pasted", "", ...card(p.Copied.failed ? "Couldn't paste here" : "It's copied", p.Copied.failed ? "It's copied. Press " : "Press ", PASTE[p.Copied.press]));
+      if (p.Rest) return set("not-pasted", "", ...card("Only part was pasted", "Go back and press ", PASTE[p.Rest.press], " for the rest"));
       if (p.Kept) return set("kept", "", ...card(STOPPED[p.Kept.why], "The text is in history."));
       if (p.Silent) return set("silent", "", ...card(`No sound from ${p.Silent.mic ?? "the microphone"}`, "Is it muted?"));
       if (p.NoText) {

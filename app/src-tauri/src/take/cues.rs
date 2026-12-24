@@ -46,10 +46,10 @@ mod tests {
             .map(|frame| {
                 let mut x = *frame;
                 for s in &mut state {
-                    for ear in 0..2 {
-                        s[ear] += k * (x[ear] - s[ear]);
-                        x[ear] = s[ear];
+                    for (s, x) in s.iter_mut().zip(&x) {
+                        *s += k * (x - *s);
                     }
+                    x = *s;
                 }
                 x
             })

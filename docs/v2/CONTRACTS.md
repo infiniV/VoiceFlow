@@ -259,7 +259,12 @@ pub struct CorrectionEvent {
     pub dictation: DictationId, pub via: EntrySource, pub pasted: String, pub fin: String,
     pub ops: Vec<EditOp>, pub edit_distance_words: u32, pub edit_rate: f32, pub stage: Stage, pub created_at: String,
 }
-pub enum Delivery { Pasted { method: InjectMethod }, Typed { method: InjectMethod }, Copied { reason: String } }
+pub enum Delivery {
+    Pasted { method: InjectMethod } /* the target window itself read it; also reads old `Typed` rows */,
+    Sent { method: InjectMethod } /* the keys went out; we do not know who read it */,
+    Copied { reason: String } /* as asked */,
+    NotPasted { reason: String, press: PasteChord /* pastes it by hand */, rest: bool /* the first part did land */ },
+}
 pub struct DictationRecord {
     pub id: Option<DictationId>, pub created_at: String, pub app: Option<AppId>,
     pub raw: String, pub after_rules: String, pub after_llm: Option<String>, pub pasted: String,

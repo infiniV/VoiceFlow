@@ -42,19 +42,21 @@ describe("shell", () => {
     await waitFor(() => expect(callsOf(calls, "historyList").length).toBe(before + 1));
   });
 
-  it("sends a fresh install to onboarding", async () => {
+  it("sends a fresh install to setup", async () => {
     renderRoute("/", { onboarded: false });
-    expect(await screen.findByText("Hold a key. Speak. Release.")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: /Hold a key/ })).toBeInTheDocument();
   });
 
-  it("sends an onboarded install with no usable model to the model step", async () => {
+  it("never sends an upgraded install through setup, even without a usable speech model", async () => {
     renderRoute("/", { modelReady: false });
-    expect(await screen.findByText("Choose how VoiceFlow listens.")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Speech model" })).toBeInTheDocument();
+    expect(await screen.findByRole("status")).toHaveTextContent(/needs a speech model/);
+    expect(screen.queryByText("1 of 3")).not.toBeInTheDocument();
   });
 
   it("stays on Dictation when the selected model is ready", async () => {
     renderRoute("/");
     expect(await screen.findByRole("article", { name: "Latest dictation" })).toBeInTheDocument();
-    expect(screen.queryByText("Choose how VoiceFlow listens.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Speech model" })).not.toBeInTheDocument();
   });
 });

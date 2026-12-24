@@ -84,7 +84,7 @@ impl Open {
 enum Slot {
     Closed,
     Opening,
-    Open(Open),
+    Open(Box<Open>),
 }
 
 /// Whoever gets the audio now.
@@ -485,7 +485,7 @@ impl Inner {
                     mic.start(tx).ok();
                 }
                 st.failed = None;
-                st.slot = Slot::Open(Open { mic, asked, since: now, timed: false });
+                st.slot = Slot::Open(Box::new(Open { mic, asked, since: now, timed: false }));
             }
             Err(e) => {
                 let why = format!("{e:#}");
@@ -495,8 +495,13 @@ impl Inner {
                 }
                 st.failed = Some((now, why));
                 st.slot = Slot::Closed;
-                if let Some(user) = &mut st.user {
-                    user.waiting = None;
+                // Whoever waits for its first audio hears at once that none will come. A test that had some goes on with
+                // the next microphone.
+                if let Some(user) = &mut st.user
+                    && user.waiting.take().is_some()
+                    && user.test.is_some()
+                {
+                    st.user = None;
                 }
             }
         }

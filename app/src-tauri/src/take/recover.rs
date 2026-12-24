@@ -6,10 +6,12 @@ use crate::core::{Core, now_iso};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
-use vf_core::{DictationRecord, Empty, Kept, MIN_TAKE_MS, ModelStatus, Outcome, SAMPLE_RATE};
+use vf_core::{DictationRecord, Empty, HistoryQuery, Kept, MIN_TAKE_MS, ModelId, ModelStatus, Outcome, SAMPLE_RATE};
 use vf_store::NewTake;
 
 const SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
+/// A download takes minutes, so the takes made during it are among the newest.
+const WAITING_MOST: u32 = 200;
 
 /// Finds the takes the last run did not finish. Call it before a new take can start. It goes by the files, so it also
 /// finds one whose row was never written.
@@ -87,6 +89,39 @@ pub fn recover(core: &Arc<Core>, lost: Vec<DictationRecord>) {
     });
 }
 
+/// A take that failed only because the speech model was not on disk yet, and that still has its audio.
+fn waits_for_model(rec: &DictationRecord) -> bool {
+    let missing = decode::Retry::ModelMissing(rec.stt_model.clone()).to_string();
+    rec.has_audio && matches!(&rec.outcome, Some(Outcome::Failed { error }) if *error == missing)
+}
+
+/// Writes down the takes that were recorded while the speech model was still downloading, oldest first. The text goes to
+/// history, and to the box in setup if that is open. Call it when a model has arrived; without one it does nothing.
+pub async fn write_waiting(core: &Core) {
+    let ready = |id: &ModelId| core.model(id).is_some_and(|m| core.downloader.status(&m) == ModelStatus::Ready);
+    if !ready(&core.settings().stt.model) {
+        return;
+    }
+    let newest = HistoryQuery { search: None, offset: 0, limit: WAITING_MOST };
+    let rows = core.store.list_dictations(&newest).map(|p| p.items).unwrap_or_else(|e| {
+        log::warn!("looking for dictations that wait for the speech model: {e:#}");
+        Vec::new()
+    });
+    for id in rows.iter().rev().filter(|r| waits_for_model(r)).filter_map(|r| r.id) {
+        // Read again: the user may have tried it again or deleted it since.
+        let Some(mut rec) = core.store.dictation(id).ok().flatten().filter(waits_for_model) else { continue };
+        let outcome = match transcribe(core, &mut rec).await {
+            Ok(Outcome::Kept { .. }) => Outcome::Kept { why: Kept::Retry },
+            Ok(outcome) => outcome,
+            Err(e) => Outcome::Failed { error: format!("{e:#}") },
+        };
+        if core.store.dictation(id).ok().flatten().is_some_and(|r| waits_for_model(&r)) {
+            log::info!("dictation {} waited for the speech model: {} chars", id.0, rec.pasted.chars().count());
+            finish_row(core, &mut rec, outcome, Path::new(""));
+        }
+    }
+}
+
 async fn transcribe(core: &Core, rec: &mut DictationRecord) -> anyhow::Result<Outcome> {
     let id = rec.id.ok_or(decode::Retry::NotFound)?;
     let wav = core.store.dictation_audio(id)?.ok_or(decode::Retry::NoAudio)?;
@@ -137,4 +172,25 @@ pub fn sweep(core: &Arc<Core>) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_take_with_audio_and_no_model_waits_for_one() {
+        let failed = |error: &str| {
+            let mut rec = blank_row(String::new(), None, ModelId("m".into()));
+            rec.outcome = Some(Outcome::Failed { error: error.into() });
+            rec
+        };
+        // `waitsForModel` in firstTake.ts reads the same words.
+        let waiting = failed("model m is not downloaded");
+        assert!(waits_for_model(&waiting));
+        assert!(!waits_for_model(&DictationRecord { has_audio: false, ..waiting.clone() }));
+        assert!(!waits_for_model(&DictationRecord { outcome: Some(Outcome::Cancelled), ..waiting.clone() }));
+        assert!(!waits_for_model(&DictationRecord { outcome: None, ..waiting }));
+        assert!(!waits_for_model(&failed("the speech worker stopped")));
+    }
 }

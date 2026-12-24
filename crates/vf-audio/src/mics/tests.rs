@@ -46,6 +46,24 @@ fn device(name: &str, link: Link, is_default: bool) -> (DeviceInfo, Link) {
     (DeviceInfo { key: DeviceKey(name.into()), name: name.into(), kind: DeviceKind::Mic, is_default }, link)
 }
 
+/// What a test waits for on another thread comes within this, or it fails.
+const PATIENCE: Duration = Duration::from_secs(5);
+
+/// The samples until the channel closes.
+fn until_closed(rx: &mut mpsc::Receiver<PcmChunk>) -> usize {
+    let (start, mut samples) = (Instant::now(), 0);
+    loop {
+        match rx.try_recv() {
+            Ok(c) => samples += c.samples.len(),
+            Err(mpsc::error::TryRecvError::Disconnected) => return samples,
+            Err(mpsc::error::TryRecvError::Empty) => {
+                assert!(start.elapsed() < PATIENCE, "the channel never closed");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+}
+
 struct Rig {
     mics: Mics,
     fake: Fake,
@@ -91,7 +109,7 @@ impl Rig {
     fn settled(&self) {
         let start = Instant::now();
         while matches!(self.mics.inner.lock().slot, Slot::Opening) {
-            assert!(start.elapsed() < Duration::from_secs(20), "never opened");
+            assert!(start.elapsed() < PATIENCE, "never opened");
             std::thread::sleep(Duration::from_millis(1));
         }
     }
@@ -236,7 +254,7 @@ fn one_clipped_word_puts_it_back_to_always_open() {
 fn an_opening_that_could_hide_a_whole_word_is_a_clip() {
     let rig = Rig::new(built_in(), proven(CLEAN_TAKES), 700).start(None);
     let t = rig.take(100);
-    assert!(!t.early, "nothing is left of the word");
+    assert_eq!(t.samples, 400 * 16, "nothing is left of the word");
     assert!(t.judged.unwrap().too_slow);
     assert_eq!(rig.clean(), 0);
 }
@@ -339,7 +357,7 @@ fn unplugging_ends_the_audio_and_the_next_take_has_another_microphone() {
     rig.hear(700, VOICE);
     rig.fake.opened.lock().unwrap().last().unwrap().1.unplug();
     *rig.fake.list.lock().unwrap() = vec![device("Webcam", Link::Usb, true)];
-    let heard: usize = std::iter::from_fn(|| rx.blocking_recv()).map(|c| c.samples.len()).sum();
+    let heard = until_closed(&mut rx);
     assert_eq!(heard, (500 + 700) * 16, "all of it arrives, then the channel closes");
     rig.mics.lost(capture.id);
     rig.mics.stop(capture.id);
@@ -369,8 +387,82 @@ fn no_microphone_closes_the_channel_and_says_why() {
     let (tx, mut rx) = mpsc::channel(4);
     rig.mics.press(rig.clock.now());
     rig.mics.start(tx);
-    assert!(rx.blocking_recv().is_none());
+    assert_eq!(until_closed(&mut rx), 0);
     assert_eq!(rig.mics.error().as_deref(), Some("no such microphone"));
+}
+
+#[test]
+fn a_microphone_connected_late_is_found_by_the_next_test_and_the_next_take() {
+    // Nobody says that the devices changed: both look again by themselves.
+    for test in [true, false] {
+        let rig = Rig::new(Vec::new(), Proofs::default(), 90).start(None);
+        let (tx, mut rx) = mpsc::channel(4_096);
+        rig.mics.start_test(tx).unwrap();
+        assert_eq!(until_closed(&mut rx), 0, "there is none yet");
+        *rig.fake.list.lock().unwrap() = built_in();
+        let (tx, mut rx) = mpsc::channel(4_096);
+        if test {
+            rig.mics.start_test(tx).unwrap();
+        } else {
+            rig.mics.press(rig.clock.now());
+            rig.mics.start(tx);
+        }
+        rig.settled();
+        assert_eq!(rig.names(), ["Built-in"]);
+        rig.hear(100, VOICE);
+        assert!(rx.try_recv().is_ok());
+    }
+}
+
+/// A device that hangs while it opens, as a sound server can.
+struct Stuck(Mutex<std::sync::mpsc::Receiver<()>>);
+
+impl Devices for Stuck {
+    fn list(&self) -> Result<List> {
+        Ok(built_in())
+    }
+    fn open(&self, _: Option<&DeviceInfo>) -> Result<MicSource> {
+        self.0.lock().unwrap().recv_timeout(PATIENCE * 4).ok();
+        anyhow::bail!("stuck")
+    }
+}
+
+#[test]
+fn a_device_that_hangs_while_it_opens_does_not_hold_up_a_take() {
+    let (release, gate) = std::sync::mpsc::channel();
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mics = Mics::new(Stuck(Mutex::new(gate)), Proofs::default(), |_| {});
+        mics.choose(None);
+        for _ in 0..2 {
+            mics.press(Instant::now());
+            let c = mics.start(mpsc::channel(4).0);
+            assert!(!c.live);
+            mics.quiet_for(c.id);
+            mics.refresh();
+            mics.tick(Instant::now());
+            (mics.name(), mics.error(), mics.is_open(), mics.untold());
+            mics.lost(c.id);
+            mics.stop(c.id);
+        }
+        done.send(()).unwrap();
+    });
+    let went_on = finished.recv_timeout(PATIENCE);
+    drop(release);
+    assert!(went_on.is_ok(), "a call waited for the device");
+}
+
+#[test]
+fn the_wait_of_the_start_sound_holds_nothing_else_back() {
+    let rig = Rig::new(built_in(), proven(3), 90).start(None);
+    let (tx, mut rx) = mpsc::channel(4_096);
+    rig.mics.press(rig.clock.now());
+    let c = rig.mics.start(tx);
+    assert!(!rig.mics.quiet_for(c.id).is_zero());
+    assert!(c.live, "the take counts as recording at once");
+    assert_eq!(rx.try_recv().unwrap().samples.len(), 500 * 16, "and has the half second before the key");
+    rig.hear(10, VOICE);
+    assert_eq!(rx.try_recv().unwrap().samples.len(), 10 * 16);
 }
 
 #[test]
@@ -399,11 +491,12 @@ fn the_start_sound_waits_until_no_first_word_is_looked_for() {
     shadow.mics.press(shadow.clock.now());
     shadow.clock.advance(30);
     let c = shadow.mics.start(mpsc::channel(64).0);
-    assert_eq!(shadow.mics.quiet_for(c.id), ms(90 + MARGIN_MS - 30));
+    // The first sound came 10 ms after the 90.
+    assert_eq!(shadow.mics.quiet_for(c.id), ms(100 + MARGIN_MS - 30));
     let first = Rig::new(built_in(), Proofs::default(), 90).start(None);
     first.mics.press(first.clock.now());
     let c = first.mics.start(mpsc::channel(64).0);
-    assert_eq!(first.mics.quiet_for(c.id), ms(90 + MARGIN_MS), "the first take after an opening is judged too");
+    assert_eq!(first.mics.quiet_for(c.id), ms(100 + MARGIN_MS), "the first take after an opening is judged too");
     let slow = Rig::new(built_in(), Proofs::default(), 900).start(None);
     slow.take(300);
     slow.mics.press(slow.clock.now());

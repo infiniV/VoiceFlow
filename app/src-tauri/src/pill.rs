@@ -8,8 +8,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri_specta::Event;
 use vf_core::{
-    AppId, Chord, Delivery, DictationRecord, Empty, Hotkeys, Kept, Mode, Outcome, Output, OutputMode, PasteChord,
-    Phase, SessionId,
+    AppId, Chord, Delivery, DictationRecord, Empty, Hotkeys, Kept, Mode, Outcome, Output, PasteChord, Phase, SessionId,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
@@ -28,6 +27,10 @@ pub enum Pill {
     Copied {
         press: PasteChord,
         failed: bool,
+    },
+    /// The first parts of a long text were pasted, and the rest is on the clipboard.
+    Rest {
+        press: PasteChord,
     },
     /// `retry`: the key that tries again.
     NoText {
@@ -142,7 +145,7 @@ impl State {
     fn end(&mut self, s: SessionId, card: Option<Pill>) {
         let another = matches!(&self.doing, Doing::Recording(c) if c.s != s);
         // After the next take a tick or "Nothing heard" would seem to be about that one. Lost text is still worth saying.
-        if !another || matches!(card, Some(Pill::Copied { .. } | Pill::NoText { .. })) {
+        if !another || matches!(card, Some(Pill::Copied { .. } | Pill::Rest { .. } | Pill::NoText { .. })) {
             self.card = card;
         }
     }
@@ -161,22 +164,20 @@ fn lasts(pill: &Pill) -> Option<Duration> {
         Pill::Sent => 900,
         Pill::NothingHeard => 2_000,
         Pill::Silent { .. } | Pill::NoMic => 6_000,
-        Pill::Copied { .. } | Pill::NoText { .. } | Pill::Kept { .. } | Pill::OtherMic { .. } => 8_000,
+        Pill::Copied { .. } | Pill::Rest { .. } | Pill::NoText { .. } | Pill::Kept { .. } | Pill::OtherMic { .. } => {
+            8_000
+        }
     }))
 }
 
-/// The key the user presses to paste by hand. Our own default on Linux, Shift Insert, is not one people know.
-fn press(out: &Output, app: Option<&AppId>) -> PasteChord {
-    let own = app.and_then(|a| out.per_app.iter().find(|o| o.app.0.eq_ignore_ascii_case(&a.0))).and_then(|o| o.chord);
-    match own.filter(|c| *c != PasteChord::Auto).unwrap_or(out.chord) {
-        PasteChord::Auto if cfg!(target_os = "macos") => PasteChord::CmdV,
-        PasteChord::Auto => PasteChord::CtrlV,
-        chord => chord,
-    }
-}
-
-fn copied(out: &Output, app: Option<&AppId>) -> Pill {
-    Pill::Copied { press: press(out, app), failed: out.mode != OutputMode::ClipboardOnly }
+/// The card for a text that the user has to paste by hand; `None` if it was pasted. `app` is the window in front.
+fn on_clipboard(delivery: &Delivery, out: &Output, app: Option<&AppId>) -> Option<Pill> {
+    Some(match delivery {
+        Delivery::Pasted { .. } | Delivery::Sent { .. } => return None,
+        Delivery::Copied { .. } => Pill::Copied { press: vf_output::resolve_chord(out, app), failed: false },
+        Delivery::NotPasted { press, rest: true, .. } => Pill::Rest { press: *press },
+        Delivery::NotPasted { press, rest: false, .. } => Pill::Copied { press: *press, failed: true },
+    })
 }
 
 /// How far a take that failed got.
@@ -202,8 +203,8 @@ fn card(
     let no_text = |kept| Pill::NoText { kept, retry: fix.filter(|_| kept) };
     Some(match outcome {
         Outcome::Delivered => match delivery {
-            Delivery::Pasted { .. } => Pill::Sent,
-            Delivery::Copied { .. } => copied(out, app),
+            Delivery::Pasted { .. } | Delivery::Sent { .. } => Pill::Sent,
+            _ => on_clipboard(delivery, out, app)?,
         },
         Outcome::Kept { why } => Pill::Kept { why: *why },
         Outcome::Empty { why: Empty::DeadMic } => Pill::Silent { mic: mic() },
@@ -285,10 +286,10 @@ pub fn skipped_headset(core: &Core, using: String) -> bool {
 
 /// The user pasted the last text again, which answers a card that says it is only copied.
 pub fn pasted_again(core: &Core, delivery: &Delivery, app: Option<&AppId>) {
-    let failed = matches!(delivery, Delivery::Copied { .. }).then(|| copied(&core.settings().output, app));
+    let card = on_clipboard(delivery, &core.settings().output, app);
     update(core, |state| {
-        if failed.is_some() || matches!(state.card, Some(Pill::Copied { .. })) {
-            state.card = failed;
+        if card.is_some() || matches!(state.card, Some(Pill::Copied { .. } | Pill::Rest { .. })) {
+            state.card = card;
         }
     });
 }
@@ -435,10 +436,15 @@ mod tests {
         let empty = |why| show(Outcome::Empty { why }, on_clipboard(), Reached::Audio);
         let failed = |reached| show(Outcome::Failed { error: String::new() }, on_clipboard(), reached);
         assert_eq!(show(Outcome::Delivered, pasted(), Reached::Audio), Some(Pill::Sent));
-        assert!(matches!(
-            show(Outcome::Delivered, on_clipboard(), Reached::Audio),
-            Some(Pill::Copied { failed: true, .. })
-        ));
+        let sent = Delivery::Sent { method: InjectMethod::VirtualKeyboard };
+        assert_eq!(show(Outcome::Delivered, sent, Reached::Audio), Some(Pill::Sent));
+        let asked = show(Outcome::Delivered, on_clipboard(), Reached::Audio);
+        assert!(matches!(asked, Some(Pill::Copied { failed: false, .. })), "{asked:?}");
+        let press = PasteChord::CtrlShiftV;
+        let not_pasted = |rest| Delivery::NotPasted { reason: String::new(), press, rest };
+        let all = show(Outcome::Delivered, not_pasted(false), Reached::Audio);
+        assert_eq!(all, Some(Pill::Copied { press, failed: true }));
+        assert_eq!(show(Outcome::Delivered, not_pasted(true), Reached::Audio), Some(Pill::Rest { press }));
         assert_eq!(empty(Empty::NoSpeech), Some(Pill::NothingHeard));
         assert_eq!(empty(Empty::DeadMic), Some(Pill::Silent { mic: Some("Blue Yeti".into()) }));
         assert_eq!(empty(Empty::MissedSpeech), try_again());
@@ -456,11 +462,19 @@ mod tests {
     }
 
     #[test]
-    fn the_paste_key_is_one_people_know_unless_they_chose_another() {
-        let usual = if cfg!(target_os = "macos") { PasteChord::CmdV } else { PasteChord::CtrlV };
+    fn a_copied_text_names_the_key_of_the_window_it_was_for() {
+        let press = |out: &Output, app: &str| {
+            let copied = Delivery::Copied { reason: String::new() };
+            match super::on_clipboard(&copied, out, Some(&AppId(app.into()))) {
+                Some(Pill::Copied { press, failed: false }) => press,
+                other => panic!("{other:?}"),
+            }
+        };
         let mut out = Output::default();
-        assert_eq!(press(&out, None), usual);
-        out.chord = PasteChord::CtrlShiftV;
-        assert_eq!(press(&out, None), PasteChord::CtrlShiftV);
+        let mac = cfg!(target_os = "macos").then_some(PasteChord::CmdV);
+        assert_eq!(press(&out, "firefox"), mac.unwrap_or(PasteChord::CtrlV));
+        assert_eq!(press(&out, "foot"), mac.unwrap_or(PasteChord::CtrlShiftV));
+        out.chord = PasteChord::ShiftInsert;
+        assert_eq!(press(&out, "foot"), PasteChord::ShiftInsert);
     }
 }

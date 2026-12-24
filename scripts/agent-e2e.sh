@@ -3,7 +3,7 @@
 # clip into the file sink, correct it and accept the suggested spelling, dictate again, drive the hotkey (tap, hold, slow
 # press), lose takes in every way (noise, cancel, missed speech, a kill) and find them in history, record a file-backed meeting (mic = silence,
 # loopback = JFK) and transcribe it, delete its folder and fill its disk while it records, and kill the app twice in the
-# middle of a transcript.
+# middle of a transcript. Last, a second instance where setup is not done and the speech model comes late.
 #
 # Env: VF_AGENT_SKIP_BUILD=1 reuse the binary; VF_AGENT_KEEP=1 keep the data dir; VF_AGENT_RESULTS results root
 # (default /tmp/vf-agent-results); plus scripts/vf-agent's (CARGO_TARGET_DIR, VF_AGENT_PROFILE, models).
@@ -39,8 +39,20 @@ call() { # call <command> [json]: prints the reply and keeps a copy in $RES
   "$A" call "$@" | tee "$RES/call-$CALLN-$1.json"
 }
 
+SETUP_DATA=""
+end_setup() { # stops the second instance and keeps its evidence
+  [ -n "$SETUP_DATA" ] || return 0
+  mkdir -p "$RES/setup"
+  cp -f "$SETUP_DATA"/e2e/{app.log,events.jsonl,delivered.txt} "$RES/setup/" 2>/dev/null
+  local out
+  if out=$("$A" stop "$SETUP_DATA" 2>&1); then pred PASS setup.teardown "$out"; else pred FAIL setup.teardown "$out"; fi
+  [ "${VF_AGENT_KEEP:-0}" = 1 ] && say "INFO kept data dir $SETUP_DATA" || rm -rf "$SETUP_DATA"
+  SETUP_DATA=""
+}
+
 finish() {
   [ -n "${LLM_PID:-}" ] && kill "$LLM_PID" 2>/dev/null
+  end_setup
   if [ -n "$VF_AGENT_DATA" ]; then
     cp -f "$VF_AGENT_DATA"/e2e/{app.log,events.jsonl,delivered.txt,instance.json} "$RES/" 2>/dev/null
     local stopped
@@ -110,6 +122,7 @@ def name(p):
     if isinstance(p, str): return p
     (k, v), = p.items()
     if k == "Copied": return f"Copied:{v["press"]}" + (":failed" if v["failed"] else "")
+    if k == "Rest": return f"Rest:{v["press"]}"
     if k == "NoText": return "NoText:" + ("kept" if v["kept"] else "lost")
     if k == "Kept": return "Kept:" + v["why"]
     return k
@@ -188,7 +201,7 @@ hotkey_take() { # hotkey_take <name> <first press s, or hold> <last press s> [fi
   "$A" wait PhaseEvent --contains '"Idle"' --since "$m" --timeout 30 >/dev/null || { pred FAIL "$1" "never idle"; return; }
   got=$(tail -c +$((before + 1)) "$SINK" | tr '\033' '^')
   ms=$(call history_list '{"query":{"search":null,"offset":0,"limit":0}}' | jq_py 'x=max(d["ok"]["items"],key=lambda x:x["id"]); print("t_tail_ms=%s t_paste_ms=%s delivery=%s" % (x["t_tail_ms"],x["t_paste_ms"],json.dumps(x["delivery"])))')
-  [[ $ms == *Copied* ]] && copied=copied || copied=pasted
+  [[ $ms == *NotPasted* ]] && copied=copied || copied=pasted
   [ "$copied" = "$want" ] || { pred FAIL "$1" "want $want, got \"$got\" $ms"; return; }
   [ "$want" = copied ] && { [ -z "$got" ] && pred PASS "$1" "$ms" || pred FAIL "$1" "copied and pasted: \"$got\""; return; }
   case $got in
@@ -265,6 +278,63 @@ retry() { # retry <name> <row>: history_retranscribe gives the text and the row 
     pred PASS "$1" "outcome=$(field "$after" outcome)" || pred FAIL "$1" "$r row=$after"
 }
 
+# Delivery tells the truth. The desktop is in memory (vf-output's desk.rs) and the pipeline is the real one.
+desktop() { call desktop "$1" | jq_py "d=d['ok']; $2"; }
+clip_has() { desktop '{}' "sys.stdout.write(d['clipboard'] or '')"; }
+# deliver_is <name> <row> <python on x, the delivery> <what the windows got> <what the clipboard must have>
+deliver_is() {
+  local d clip; d=$(field "$2" delivery); clip=$(clip_has)
+  if ! python3 -I -c 'import json,sys; x=json.loads(sys.argv[1]); sys.exit(not eval(sys.argv[2]))' "$d" "$3"; then pred FAIL "$1" "want $3, got $d"
+  elif [ -n "$4" ]; then pred FAIL "$1" "$4"
+  elif [ "$clip" != "$5" ]; then pred FAIL "$1" "clipboard has \"$clip\", want \"$5\""
+  else pred PASS "$1" "$d"; fi
+}
+desktop '{"focus":{"id":"main","app":"foot"},"copy":"from another app"}' '' >/dev/null
+pm=$("$A" mark); n=$(sink_size); r=$(take "$CLIP" stop)
+[ "$(tail -c +$((n + 1)) "$SINK")" = "$(field "$r" pasted)" ] && bad= || bad="the window did not get the text"
+deliver_is delivery.landed_and_the_clipboard_is_back "$r" 'x == {"Pasted": {"method": "FileSink"}}' "$bad" "from another app"
+pill_says pill.landed "$pm" "Recording Writing Sent Hidden"
+
+desktop '{"late_ms":60000}' '' >/dev/null
+pm=$("$A" mark); n=$(sink_size); r=$(take "$CLIP" stop)
+[ "$(sink_size)" = "$n" ] && bad= || bad="a window that hangs got text"
+deliver_is delivery.not_landed_keeps_the_text "$r" 'x["NotPasted"]["rest"] is False' "$bad" "$(field "$r" pasted)"
+pill_says pill.names_the_terminals_key "$pm" "Recording Writing Copied:CtrlShiftV:failed"
+desktop '{"late_ms":0}' '' >/dev/null
+
+# The second press ends the take and stays down, so the text waits while the window changes.
+n=$(sink_size); m=$("$A" mark)
+key true "\"audio\":\"$CLIP\""; sleep 0.1; key false
+"$A" wait AudioFileEnd --contains Dictation --since "$m" --timeout 20 >/dev/null
+key true; desktop '{"focus":{"id":"b","app":"firefox"}}' '' >/dev/null; sleep 0.1; key false
+"$A" wait TakeEvent --since "$m" --timeout 60 >/dev/null
+r=$(newest)
+[ "$(sink_size)" = "$n" ] && [ ! -e "${SINK%.txt}.b.txt" ] && bad= || bad="a window got text"
+deliver_is delivery.changed_window_gets_nothing "$r" '"another window" in x["NotPasted"]["reason"]' "$bad" "$(field "$r" pasted)"
+pill_says pill.names_the_key_of_the_window_in_front "$m" "Recording Writing Copied:CtrlV:failed"
+
+# Over 700 characters into a terminal: whole, in parts; then the focus moves after the first one. The clip is too short
+# for that, so the newest row gets a long final text and paste_last delivers it, with the same pipeline as a take.
+LONG=$(python3 -I -c "print(''.join('Teil %d: caf\u00e9, na\u00efve, \U0001F469\u200D\U0001F4BB fertig. ' % i for i in range(60)).strip())")
+got=$(call history_edit "$(python3 -I -c 'import json,sys; print(json.dumps({"id": json.loads(sys.argv[1])["id"], "fin": sys.argv[2]}))' "$r" "$LONG")")
+[[ $got == *'"ok"'* && $got != *'"from"'* ]] || pred FAIL delivery.long_text_is_ready "$got"
+desktop '{"focus":{"id":"main","app":"foot"},"copy":"from another app"}' '' >/dev/null
+sizes() { desktop '{}' "print(*[n for _, n in d['pastes'][$1:]])"; }
+before=$(desktop '{}' "print(len(d['pastes']))"); n=$(sink_size); call paste_last >/dev/null
+parts=$(sizes "$before")
+if [ "$(tail -c +$((n + 1)) "$SINK")" != "$LONG" ]; then pred FAIL delivery.long_text_in_parts "the terminal did not get the text byte for byte, parts: $parts"
+elif ! python3 -I -c 'import sys; p=[int(x) for x in sys.argv[1:]]; sys.exit(not (len(p) > 2 and max(p) <= 700))' $parts; then pred FAIL delivery.long_text_in_parts "parts: $parts"
+elif [ "$(clip_has)" != "from another app" ]; then pred FAIL delivery.long_text_in_parts "the clipboard is not back"
+else pred PASS delivery.long_text_in_parts "parts: $parts"; fi
+
+pm=$("$A" mark); n=$(sink_size); desktop '{"move_after":1}' '' >/dev/null; call paste_last >/dev/null
+first=$(tail -c +$((n + 1)) "$SINK"; printf x); first=${first%x}; rest=$(clip_has; printf x); rest=${rest%x}
+if [ -n "$first" ] && [ -n "$rest" ] && [ "$first$rest" = "$LONG" ] && [ ! -e "${SINK%.txt}.other.txt" ]; then
+  pred PASS delivery.long_text_stops_when_the_window_changes "${#first} characters pasted, ${#rest} on the clipboard"
+else pred FAIL delivery.long_text_stops_when_the_window_changes "${#first} characters pasted, ${#rest} on the clipboard, ${#LONG} in all"; fi
+pill_says pill.names_the_key_for_the_rest "$pm" "Rest:CtrlShiftV"
+desktop '{"focus":{"id":"main","app":null}}' '' >/dev/null
+
 NOISE=$VF_AGENT_DATA/noise.wav
 python3 -I -c "
 import array,random,sys,wave
@@ -314,6 +384,31 @@ sleep 1; m=$("$A" mark); "$A" ptt start >/dev/null; sleep 6.5; "$A" ptt stop >/d
 [[ $(field "$heard" pasted) == *"fellow Ameri"[ck]ans* ]] && row_is mic.take_is_delivered "$heard" Delivered 6500 || pred FAIL mic.take_is_delivered "$heard"
 proof=$(mic_is 'p.get("clean"), p.get("opened_in")')
 [[ $proof == "1 "* ]] && pred PASS mic.clean_take_is_counted "$proof" || pred FAIL mic.clean_take_is_counted "$proof"
+
+# The start sound waits until it cannot pass for a first word: about 230 ms here. The take and the pill do not wait for it,
+# and a take that ends before that has none.
+call fake_mic "{\"path\":\"$MIC\",\"delay_ms\":180}" >/dev/null
+for _ in $(seq 50); do [ "$(mic_is 'o["open"]')" = True ] && break; sleep 0.1; done
+sleep 1; m=$("$A" mark); "$A" ptt start >/dev/null; "$A" ptt cancel >/dev/null
+sleep 0.6; "$A" ptt start >/dev/null; sleep 0.6; "$A" ptt cancel >/dev/null; sleep 0.3
+got=$(python3 -I -c '
+import json, sys
+takes, now = [], None
+for line in open(sys.argv[1]).read().split("\n")[int(sys.argv[2]):-1]:
+    e = json.loads(line); p = e["payload"]
+    phase = p if isinstance(p, str) else next(iter(p), "") if isinstance(p, dict) else ""
+    if e["event"] == "PhaseEvent":
+        if phase == "Starting": now = {"start": e["t_ms"]}; takes.append(now)
+        elif phase == "Recording" and now is not None: now.setdefault("recording", e["t_ms"])
+        elif now is not None: now.setdefault("over", e["t_ms"])
+    elif e["event"] == "Cue" and p == "Start":
+        if now is None or "over" in now: takes.append("late start sound")
+        else: now["sound"] = e["t_ms"]
+short, full = takes if len(takes) == 2 and "late start sound" not in takes else ({}, {})
+gap = full.get("sound", 0) - full.get("recording", 9e9)
+ok = "over" in short and "sound" not in short and gap >= 100 and full["recording"] - full["start"] < gap
+print("ok" if ok else "bad", takes)' "$VF_AGENT_DATA/e2e/events.jsonl" "$m")
+[[ $got = ok* ]] && pred PASS mic.only_the_start_sound_waits "$got" || pred FAIL mic.only_the_start_sound_waits "$got"
 
 # It opens slowly: no pill says "recording" before the first sound. Then it is pulled out while somebody talks.
 call fake_mic '{"path":null}' >/dev/null; m=$("$A" mark)
@@ -532,3 +627,73 @@ m=$("$A" mark); call recording_transcribe "{\"id\":$full,\"model\":null}" >/dev/
   pred PASS step6.starts_again_when_asked || pred FAIL step6.starts_again_when_asked "$(recording "$full")"
 
 grep -E "ERROR|panicked" "$VF_AGENT_DATA/e2e/app.log" | head -5 | sed 's/^/INFO app.log: /' | tee -a "$SUMMARY"
+
+# Setup, step 3, on a data dir where setup is not done: the key works before the speech model is there, that take is
+# kept, and it is written down when the model arrives. Then a dictation through the key gives its text. This does not cover
+# the page (vitest and scripts/setup-shots.mjs do), a real download, a real microphone or a real paste (LAPTOP-CHECKS.md).
+MAIN_DATA=$VF_AGENT_DATA
+MODELS_FROM=$MAIN_DATA/models
+out=$(VF_AGENT_MODELS=0 "$A" start 2>&1)
+SETUP_DATA=$(echo "$out" | sed -n 's/^DATA=//p')
+if [ -z "$SETUP_DATA" ]; then
+  pred FAIL setup.launch "$out"
+else
+  VF_AGENT_DATA=$SETUP_DATA
+  SINK=$SETUP_DATA/e2e/delivered.txt
+  # set_settings and not select_model, which would download from the network.
+  s=$(call get_settings)
+  call set_settings "$(echo "$s" | jq_py "s=d['ok']; s['stt'].update(model='$MODEL_ID', compute='Cpu'); print(json.dumps({'settings': s}))")" >/dev/null
+  here=$(call list_models | jq_py 'print(*[r["status"] for r in d["ok"] if r["selected"]])')
+  [ "$(echo "$s" | jq_py 'print(d["ok"]["general"]["onboarding_done"])')" = False ] && [ "$here" = Missing ] &&
+    pred PASS setup.not_done_and_no_model || pred FAIL setup.not_done_and_no_model "model $here"
+
+  waiting_take() { # one hold of the talk key without a speech model; prints its row
+    local m; m=$("$A" mark)
+    key true "\"audio\":\"$1\""
+    "$A" wait AudioFileEnd --contains Dictation --since "$m" --timeout 20 >/dev/null
+    key false
+    "$A" wait TakeEvent --since "$m" --timeout 30 >/dev/null || { echo '{}'; return; }
+    newest
+  }
+  by_id() { call history_list '{"query":{"search":null,"offset":0,"limit":0}}' | jq_py "print(json.dumps(next((x for x in d['ok']['items'] if x['id'] == $1), {})))"; }
+  TAP=$MAIN_DATA/tap.wav
+  python3 -I -c "
+import array,random,sys,wave
+random.seed(3); w=wave.open(sys.argv[1],'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+w.writeframes(array.array('h', (random.randint(-60,60) for _ in range(12800))).tobytes()); w.close()" "$TAP"
+  n=$(sink_size)
+  spoken=$(waiting_take "$CLIP"); low=$(waiting_take "$QUIET"); tap=$(waiting_take "$TAP")
+  row_is setup.kept_while_the_model_is_missing "$spoken" "is not downloaded" 3300 "$n"
+  row_is setup.quiet_one_is_kept_too "$low" "is not downloaded" 3300 "$n"
+  row_is setup.empty_tap_is_kept_too "$tap" "is not downloaded" 700 "$n"
+
+  # Step 2: no microphone, then one is connected and the user presses Look again before the app noticed it.
+  none=$(call mic_test '{"on":true}' 2>&1); call fake_mic "{\"path\":\"$CLIP\",\"told\":false}" >/dev/null
+  late=$(call mic_test '{"on":true}' 2>&1); open=$(mic_is 'o["open"]'); call mic_test '{"on":false}' >/dev/null
+  [[ $none == *no_mic* && $late != *err* && $open = True ]] && pred PASS setup.microphone_connected_late "$none, then $late" ||
+    pred FAIL setup.microphone_connected_late "$none, then $late, open $open"
+  call fake_mic '{"path":null}' >/dev/null
+
+  # The model arrives. Both files are there before the call, so nothing is fetched.
+  cp -P "$MODELS_FROM"/*.gguf "$SETUP_DATA/models/"
+  if [ "$(call list_models | jq_py 'print(*[r["status"] for r in d["ok"] if r["selected"]])')" = Ready ]; then
+    m=$("$A" mark)
+    call download_model "{\"id\":\"$MODEL_ID\"}" >/dev/null
+    # Oldest first, so the tap comes last.
+    "$A" wait TakeEvent --contains "\"id\":$(field "$tap" id)," --since "$m" --timeout 60 >/dev/null || say "INFO no TakeEvent after the model arrived"
+    written() { # written <name> <row before>: its text is in history now, and nowhere else
+      local row; row=$(by_id "$(field "$2" id)")
+      [[ $(field "$row" pasted) == *"fellow Ameri"[ck]ans* ]] && row_is "$1" "$row" Retry 3300 "$n" || pred FAIL "$1" "$row"
+    }
+    written setup.written_when_the_model_arrives "$spoken"
+    # The speech worker's own rules hold here too: a voice the gate misses is written, and no words are made up.
+    written setup.quiet_one_is_written "$low"
+    row=$(by_id "$(field "$tap" id)")
+    [ -z "$(field "$row" raw)" ] && row_is setup.empty_tap_stays_empty "$row" Empty 700 "$n" || pred FAIL setup.empty_tap_stays_empty "$row"
+    hotkey_take setup.key_voice_text hold 0
+  else
+    pred FAIL setup.written_when_the_model_arrives "the linked model is not Ready"
+  fi
+  end_setup
+  VF_AGENT_DATA=$MAIN_DATA
+fi

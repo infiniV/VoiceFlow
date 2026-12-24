@@ -1,5 +1,6 @@
 //! A microphone without a device. `call fake_mic '{"path":"/a.wav","delay_ms":300}'` plugs it in: it plays the file from
 //! the moment it is opened, silent for the first `delay_ms`, then a quiet room. `{"path":null}` pulls it out. Takes that
+//! With `"told":false` the app is not told, as in the 2 s before it looks at the devices again. Takes that
 //! have no `audio` of their own hear it, through everything a real microphone goes through.
 
 use crate::commands::AppError;
@@ -53,7 +54,7 @@ fn play(plugged: &Plugged, feed: &Feed) {
     }
 }
 
-pub fn plug(core: &Core, path: Option<PathBuf>, delay_ms: u64) -> std::result::Result<(), AppError> {
+pub fn plug(core: &Core, path: Option<PathBuf>, delay_ms: u64, told: bool) -> std::result::Result<(), AppError> {
     let plugged = match path {
         Some(p) => {
             let pcm = vf_stt::worker::read_wav(&p, Channel::Mono)
@@ -66,6 +67,8 @@ pub fn plug(core: &Core, path: Option<PathBuf>, delay_ms: u64) -> std::result::R
     if let Some(feed) = lock(&FEED).take() {
         feed.unplug();
     }
-    core.mics.choose(None);
+    if told {
+        core.mics.choose(None);
+    }
     Ok(())
 }

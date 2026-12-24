@@ -408,6 +408,21 @@ export function capabilitiesFixture(): CapabilityReport_Serialize {
   };
 }
 
+/** Desktops for setup: `ready` needs nothing, `copy` cannot paste, `lines` wants a change for the key. */
+export function desktopFixture(name: "ready" | "copy" | "lines"): CapabilityReport_Serialize {
+  const report = capabilitiesFixture();
+  if (name === "lines") return report;
+  const cannotPaste = {
+    capability: "paste",
+    method: null,
+    state: "Missing" as const,
+    why: "VoiceFlow can't press the paste keys here, so it copies the text and you paste it.",
+    fix: { Command: { label: "Let VoiceFlow press keys for you", cmd: "sudo udevadm control --reload", needs_root: true } },
+  };
+  const rows = report.rows.map((r) => (name === "copy" && r.capability === "paste" ? cannotPaste : { ...r, state: "Ok" as const, why: "Works.", fix: null }));
+  return { ...report, rows };
+}
+
 export function pathsFixture(): Paths {
   const root = "/home/user/.local/share/voiceflow";
   return {
