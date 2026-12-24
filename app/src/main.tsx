@@ -1,17 +1,18 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import "@/styles/app.css";
+import { App } from "@/dashboard/App";
 
-function Placeholder() {
-  return (
-    <main style={{ fontFamily: "system-ui, sans-serif", padding: 32 }}>
-      <h1>VoiceFlow</h1>
-      <p>Dashboard placeholder.</p>
-    </main>
+async function boot() {
+  if (import.meta.env.VITE_MOCK === "1") {
+    const { installMocks } = await import("@/mock/install");
+    installMocks();
+  }
+  createRoot(document.getElementById("root")!).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
   );
 }
 
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <Placeholder />
-  </StrictMode>,
-);
+void boot();

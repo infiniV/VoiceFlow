@@ -1,11 +1,13 @@
+/// <reference types="vitest/config" />
 import { resolve } from "node:path";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
 
 const host = process.env.TAURI_DEV_HOST;
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), tailwindcss()],
   clearScreen: false,
   resolve: { alias: { "@": resolve(import.meta.dirname, "src") } },
   server: {
@@ -23,5 +25,10 @@ export default defineConfig({
         overlay: resolve(import.meta.dirname, "overlay.html"),
       },
     },
+  },
+  test: {
+    environment: "jsdom",
+    setupFiles: ["./src/test/setup.ts"],
+    css: false,
   },
 });
