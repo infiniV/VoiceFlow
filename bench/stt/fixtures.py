@@ -211,10 +211,26 @@ def taps():
         x, _ = sf.read(r["audio"], dtype="float32")
         n = min(len(x), int(rnd.uniform(0.1, 2.5) * RATE))
         at = rnd.randrange(len(x) - n + 1)
-        add(r["source"], "taps", r["id"].split("/")[1], x[at : at + n], "", group=r["group"])
+        add(r["source"], "taps", r["id"].split("/")[1], x[at : at + n], "", group=r["group"], at=at)
 
 
-for step in (lemon, indian, accents, technical, disfluent, hush, degraded, whispered_windows, taps):
+def taps_heldout():
+    """The same for sound the no-voice rule was not tuned on: music, and other parts of the other recordings."""
+    rnd = random.Random(21)
+    used = {r["id"].split("/")[1]: r for r in rows if r["set"] == "taps"}
+    for r in [r for r in rows if r["set"] == "hush" and r["group"] in ("silence", "noise", "nonverbal", "music")]:
+        x, _ = sf.read(r["audio"], dtype="float32")
+        name = r["id"].split("/")[1]
+        if name in used:
+            at, end = used[name]["at"], used[name]["at"] + int(used[name]["s"] * RATE) + RATE // 100
+            x = max(x[:at], x[end:], key=len)
+        n = int(rnd.uniform(0.1, 2.5) * RATE)
+        if n <= len(x):
+            at = rnd.randrange(len(x) - n + 1)
+            add(r["source"], "taps-heldout", name, x[at : at + n], "", group=r["group"])
+
+
+for step in (lemon, indian, accents, technical, disfluent, hush, degraded, whispered_windows, taps, taps_heldout):
     n = len(rows)
     step()
     print(f"{step.__name__}: {len(rows) - n} clips", file=sys.stderr)

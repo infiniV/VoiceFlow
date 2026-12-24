@@ -158,6 +158,8 @@ echo "$learned" | jq_py 'e=d["ok"]; sys.exit((e["heard_as"], e["term"], e["statu
 text2=$(dictate second)
 printf '%s' "$text2" >"$RES/delivered2.txt"
 printf '%s' "$text2" | grep -q "phellow Amerikans" && pred PASS step3.second_delivery_learned "\"$text2\"" || pred FAIL step3.second_delivery_learned "got \"$text2\""
+# Gone again, so every later take must bring back the words as they were said.
+call dictionary_delete "{\"id\":$(echo "$learned" | jq_py 'print(d["ok"]["id"])')}" >/dev/null
 
 # The hotkey path: `hotkey` moves a fake key through the real watchdog, tracker, reducer and paste wait. The sink writes
 # an escape code if the paste is sent while a key is down.
@@ -266,6 +268,24 @@ import wave,sys; w=wave.open(sys.argv[1],'wb'); w.setnchannels(1); w.setsampwidt
 w.writeframes(b'\0\0'*16000); w.close()" "$SILENCE"
 pm=$("$A" mark); row_is takes.dead_microphone "$(take "$SILENCE" stop)" DeadMic 1000 "$n"
 pill_says pill.silent_microphone "$pm" "Recording Writing Silent"
+# On half a second of nothing the model alone writes "Okay." or "Yeah.".
+TAP=$VF_AGENT_DATA/tap.wav
+python3 -I -c "
+import wave,sys; w=wave.open(sys.argv[1],'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+w.writeframes(b'\0\0'*8000); w.close()" "$TAP"
+row_is takes.empty_tap_pastes_nothing "$(take "$TAP" stop)" DeadMic 500 "$n"
+
+# So quiet that the voice gate hears nobody: the words must arrive all the same.
+QUIET=$VF_AGENT_DATA/quiet.wav
+python3 -I -c "
+import array,sys,wave
+r=wave.open(sys.argv[1]); p=array.array('h', r.readframes(r.getnframes())); w=wave.open(sys.argv[2],'wb'); w.setparams(r.getparams())
+w.writeframes(array.array('h', (round(x/600) for x in p)).tobytes()); w.close()" "$CLIP" "$QUIET"
+quiet=$(take "$QUIET" stop)
+row_is takes.quiet_take_is_delivered "$quiet" Delivered 3300
+[[ $(field "$quiet" pasted) == *"fellow Ameri"[ck]ans* ]] && pred PASS takes.quiet_take_has_its_words "$(field "$quiet" pasted)" ||
+  pred FAIL takes.quiet_take_has_its_words "$(field "$quiet" pasted)"
+
 pm=$("$A" mark); "$A" ptt start >/dev/null
 pill_says pill.no_microphone "$pm" "NoMic"
 
