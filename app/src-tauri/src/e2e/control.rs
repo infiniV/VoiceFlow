@@ -12,6 +12,7 @@ use tauri::AppHandle;
 const REPLY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// Runs one forwarded argv in the instance and returns the reply.
+#[cfg_attr(not(unix), allow(dead_code, reason = "only the socket calls it"))]
 fn handle(app: &AppHandle, argv: &[String]) -> Value {
     use crate::cli::Cli;
     match crate::cli::parse(argv) {

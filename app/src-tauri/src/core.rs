@@ -10,8 +10,8 @@ use tauri_specta::Event;
 use tokio::sync::mpsc;
 use vf_core::{
     Capabilities, CaptureSource, CheckRow, CheckState, ComputePref, DeviceKind, Fix, JobKind, JobState, MeetingSegment,
-    ModelId, ModelSpec, ModelStatus, Paths, Profile, ProfileKind, Provider, ProviderId, Recording, RecordingId,
-    RecordingState, Settings, Speaker, SpeechEngine, TalkKey,
+    ModelId, ModelSpec, ModelStatus, Paths, Profile, Provider, ProviderId, Recording, RecordingId, RecordingState,
+    Settings, Speaker, SpeechEngine, TalkKey,
 };
 use vf_meetings::{JobOutput, JobQueue, JobUpdate, Recorder};
 use vf_store::Store;
@@ -442,7 +442,7 @@ pub fn reopen_mic(core: &Arc<Core>) {
 #[cfg(target_os = "linux")]
 fn ensure_desktop_file() {
     let profile = Profile::current();
-    if profile.kind == ProfileKind::Test {
+    if profile.kind == vf_core::ProfileKind::Test {
         return;
     }
     let Some(dir) = dirs::data_dir().map(|d| d.join("applications")) else { return };
