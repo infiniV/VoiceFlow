@@ -369,7 +369,7 @@ The shapes named here but not in §3 (`Paths`, `ModelRow`, `HistoryQuery`, `Page
 | Group | Commands |
 |---|---|
 | settings | `get_settings`, `set_settings(Settings) -> Settings` (validated, normalized) |
-| system | `get_capabilities -> CapabilityReport`, `allow_paste -> bool` (the desktop asks the user, only after a click), `get_paths -> Paths`, `reset_all(confirm: String, models: bool) -> Erased` (what could not be erased), `report_text -> String`, `report_save(path)` (writes what `report_text` returned last), `crashed_before -> bool`. With `general.offline` on, every command that needs the network fails with code `offline` |
+| system | `get_capabilities -> CapabilityReport`, `allow_paste -> bool` (the desktop asks the user, only after a click), `open_system_settings(pane: String)` (macOS), `get_paths -> Paths`, `reset_all(confirm: String, models: bool) -> Erased` (what could not be erased), `report_text -> String`, `report_save(path)` (writes what `report_text` returned last), `crashed_before -> bool`. With `general.offline` on, every command that needs the network fails with code `offline` |
 | dictation | `dictation_start`, `dictation_stop`, `dictation_cancel`, `pill_state -> PillEvent`, `paste_last` |
 | audio | `list_devices -> Vec<DeviceInfo>`, `mic_test(on: bool)` |
 | models | `list_models -> Vec<ModelRow>`, `download_model(id)`, `cancel_download(id)`, `delete_model(id)`, `select_model(id)`, `import_model_file(path)` |
