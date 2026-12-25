@@ -46,12 +46,12 @@ VoiceFlow comes with a list of speech models. The first one it offers is a 528 M
 |---|---|---|
 | Linux, Hyprland | Used by a person, in an earlier build of 2.0 | On 0.56 the key works without setup. From 0.57 Ctrl+Super needs lines in your Hyprland settings, a key like F9 does not |
 | Linux, Sway | Tests only | You add two lines to the Sway settings for the key |
-| Linux, niri | Tests only | You add a line for the key. Tap only, no holding |
+| Linux, niri | Tests only | You add a line for the key and pick a single one like F9. Tap only, no holding |
 | Linux, GNOME on Wayland | Tests only | Ctrl+Super is not possible, pick a key like F9. No pill (the small light at the edge of the screen that shows it is listening). The tray icon needs an extension |
 | Linux, KDE on Wayland | Tests only | Ctrl+Super is not possible, pick a key like F9 |
 | Linux, X11 | Tests only | No pill |
-| Windows 10 and 11, 64-bit | Compiles, nobody has run it | |
-| macOS 14.6 or newer | Beta. Compiles, nobody has run it | On Intel Macs the graphics chip is not used |
+| Windows 10 and 11, 64-bit | Nobody has run it | |
+| macOS 14.6 or newer | Beta. Nobody has run it | On Intel Macs the graphics chip is not used |
 | Linux on ARM, Windows on ARM, Flatpak | Not supported | |
 
 "This computer" in Settings shows what works on yours, and what to do about the rest.
@@ -69,11 +69,13 @@ When 2.0 is released, its files will be on the [releases page](https://github.co
 | Windows | `-setup.exe` | Start it. It needs no administrator |
 | macOS | `.dmg` | Drag VoiceFlow to Applications |
 
-The first start has three steps: say hello, see your microphone move, and dictate a sentence. The speech model downloads meanwhile.
+Scripts check these packages. The current ones have not been installed on each of these systems yet.
+
+The first start has three short steps. You see your microphone move and dictate a sentence, while the speech model downloads.
 
 ### What it asks for
 
-- **Microphone.** Windows and macOS ask, or have a switch for it in their privacy settings.
+- **Microphone.** macOS asks. Windows has a switch for it in its privacy settings.
 - **Linux, GNOME and KDE.** The desktop asks you to agree to the key. The AppImage also asks before it can paste, after you press
   "Allow pasting". Until then the text is copied and you paste it.
 - **macOS.** Accessibility, to hear the key and to paste. For meetings also the recording of system audio.
