@@ -258,6 +258,11 @@ jobs:
           $dir = "$env:LOCALAPPDATA\VoiceFlow"
           $p = Start-Process "$dir\voiceflow.exe" -ArgumentList 'doctor' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "voiceflow doctor exited with $($p.ExitCode)" }
+          # A clean PC has no C++ runtime, so the installer brings it.
+          python scripts/release/runtime-dlls.py $dir
+          if ($LASTEXITCODE) { throw 'the installer does not bring the C++ runtime' }
+          $said = & "$dir\voiceflow.exe" doctor | Out-String
+          if (-not ($said | ConvertFrom-Json).rows) { throw 'voiceflow doctor printed nothing' }
           Start-Process "$dir\uninstall.exe" -ArgumentList '/S' -Wait
           Start-Sleep 5
           if (Test-Path "$dir\voiceflow.exe") { throw 'the uninstaller left voiceflow.exe behind' }

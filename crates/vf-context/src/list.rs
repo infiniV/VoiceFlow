@@ -118,7 +118,6 @@ fn offered(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Instant;
 
     #[test]
     fn hidden_secret_and_strange_names_are_not_offered() {
@@ -164,7 +163,7 @@ mod tests {
             c.args(["-c", script]);
             c
         };
-        let t = Instant::now();
+        let t = std::time::Instant::now();
         assert_eq!(output(sh("exec sleep 20"), Duration::from_millis(200), 100), Err(Skip::TooSlow));
         assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
         assert_eq!(output(sh("exec yes"), Duration::from_secs(10), 1000), Err(Skip::TooBig));

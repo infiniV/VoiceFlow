@@ -144,7 +144,25 @@ for (const word of csp.split(/[\s;]+/)) {
   if (!own && (/^(https?|wss?):/.test(word) || word.includes("*"))) fail("pages-stay-local", `tauri.conf.json: the content security policy lets pages reach ${word}`);
 }
 
-// 11. The key that signs updates never gets into the repo, not even one made for a test. `tauri signer generate` writes
+// 11. Without these macOS closes the app at its first microphone use, or an installed app doesn't start on a clean PC.
+const tauri = "app/src-tauri";
+const entry = (file, key) => read(file).match(new RegExp(`<key>${key.replaceAll(".", "\\.")}</key>\\s*(<true/>|<string>([^<]*)</string>)`));
+const need = (ok, msg) => ok || fail("mac-windows-config", msg);
+for (const key of ["NSMicrophoneUsageDescription", "NSAudioCaptureUsageDescription"]) {
+  need(entry(`${tauri}/Info.plist`, key)?.[2]?.trim(), `Info.plist needs a sentence for ${key}`);
+}
+need(entry(`${tauri}/Info.plist`, "LSUIElement")?.[1] === "<true/>", "Info.plist needs LSUIElement, or the app has a Dock icon");
+need(entry(`${tauri}/Entitlements.plist`, "com.apple.security.device.audio-input")?.[1] === "<true/>", "Entitlements.plist needs audio-input: the hardened runtime blocks the microphone without it");
+const mac = JSON.parse(read(`${tauri}/tauri.macos.conf.json`)).bundle.macOS;
+need(mac.hardenedRuntime === true && mac.entitlements === "Entitlements.plist", "tauri.macos.conf.json needs hardenedRuntime and Entitlements.plist");
+// The README of cpal 0.18.2: "macOS 14.2 (loopback recording requires 14.6+)".
+const [major, minor = 0] = String(mac.minimumSystemVersion).split(".").map(Number);
+need(major > 14 || (major === 14 && minor >= 6), `minimumSystemVersion is ${mac.minimumSystemVersion}; recording a meeting needs macOS 14.6`);
+const cpal = read("Cargo.lock").match(/name = "cpal"\r?\nversion = "([^"]+)"/)?.[1];
+need(cpal === "0.18.2", `cpal is ${cpal}: read in its README which macOS it needs, then change the version here`);
+need(JSON.parse(read(`${tauri}/tauri.windows.conf.json`)).bundle.windows.bundleVCRuntime === true, "tauri.windows.conf.json needs bundleVCRuntime: a clean PC has no C++ runtime");
+
+// 12. The key that signs updates never gets into the repo, not even one made for a test. `tauri signer generate` writes
 //     a text that starts with this, in base64.
 const secret = Buffer.from("rsign encrypted secret key");
 for (const f of files) {

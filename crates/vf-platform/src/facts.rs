@@ -187,8 +187,8 @@ pub fn capabilities(f: &Facts, layer_shell_built: bool) -> Capabilities {
     }
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code, reason = "called only on macOS; kept compiled for tests"))]
-pub(crate) fn macos(accessibility: bool) -> Capabilities {
+/// macOS. One permission, Accessibility, lets VoiceFlow hear the key and press the paste keys.
+pub fn macos(accessibility: bool) -> Capabilities {
     let (hotkey, inject) = if accessibility {
         (vec![HotkeyMethod::MacEventTap], vec![InjectMethod::MacCgEvent])
     } else {
@@ -207,8 +207,7 @@ pub(crate) fn macos(accessibility: bool) -> Capabilities {
     }
 }
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code, reason = "called only on Windows; kept compiled for tests"))]
-pub(crate) fn windows() -> Capabilities {
+pub fn windows() -> Capabilities {
     Capabilities {
         os: Os::Windows,
         session: Session::Windows,

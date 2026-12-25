@@ -143,6 +143,7 @@ export function createMockHandlers(opts: MockOptions = {}): Partial<MockCommandH
       return settings;
     },
     getCapabilities: () => capabilitiesFixture(),
+    openSystemSettings: () => null,
     allowPaste: () => true,
     engineInfo: () => {
       const loaded = models.find((m) => m.selected && m.status === "Ready");

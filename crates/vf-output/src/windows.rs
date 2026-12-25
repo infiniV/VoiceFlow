@@ -3,7 +3,7 @@ use std::mem::size_of;
 
 use anyhow::bail;
 use vf_core::{AppId, InjectMethod, PasteChord, Result};
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, GetLastError, HANDLE};
 use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -16,6 +16,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
 use crate::Window;
+use crate::admin::{Owner, blocked};
 use crate::pipeline::{Desktop, Injector};
 
 const VK_V: VIRTUAL_KEY = 0x56;
@@ -109,26 +110,22 @@ impl Desktop for Win {
     }
 
     fn blocked(&self) -> Option<String> {
-        foreground_blocked()
+        // SAFETY: GetCurrentProcess returns a pseudo-handle that needs no closing.
+        let we_are_admin = token_elevated(unsafe { GetCurrentProcess() }) == Some(true);
+        blocked(we_are_admin, owner()).map(Into::into)
     }
 }
 
-/// Some(reason) when the foreground window runs elevated and we don't: UIPI drops `SendInput` silently.
-fn foreground_blocked() -> Option<String> {
-    // SAFETY: GetCurrentProcess returns a pseudo-handle that needs no closing.
-    if token_elevated(unsafe { GetCurrentProcess() }) == Some(true) {
-        return None;
-    }
-    let pid = foreground_pid()?;
-    // SAFETY: OpenProcess with a pid; a null result is handled.
-    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-    if process.is_null() {
-        return None;
-    }
-    let process = Handle(process);
-    match token_elevated(process.0) {
-        Some(true) | None => Some("That window runs as administrator.".into()),
-        Some(false) => None,
+fn owner() -> Owner {
+    let Some(pid) = foreground_pid() else { return Owner::Gone };
+    // SAFETY: OpenProcess with a pid; a null result is handled, and GetLastError is read right after it.
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return if GetLastError() == ERROR_ACCESS_DENIED { Owner::Closed } else { Owner::Gone };
+        }
+        let process = Handle(process);
+        token_elevated(process.0).map_or(Owner::Closed, Owner::Known)
     }
 }
 

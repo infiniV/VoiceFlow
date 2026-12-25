@@ -13,6 +13,8 @@ export const commands = {
 	getSettings: (options?: InvokeOptions) => __TAURI_INVOKE<Settings_Serialize>("get_settings", undefined, options),
 	setSettings: (settings: Settings_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Settings_Serialize>("set_settings", { settings }, options),
 	getCapabilities: (options?: InvokeOptions) => __TAURI_INVOKE<CapabilityReport_Serialize>("get_capabilities", undefined, options),
+	/** Opens the page of the system's own settings that a `Fix::OpenSettings` names. */
+	openSystemSettings: (pane: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_system_settings", { pane }, options),
 	/** Has the desktop ask whether VoiceFlow may paste (GNOME and KDE), and waits for the answer. */
 	allowPaste: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("allow_paste", undefined, options),
 	/**
@@ -1375,6 +1377,7 @@ export type MockCommandHandlers = {
     getSettings: () => Settings_Serialize | Promise<Settings_Serialize>,
     setSettings: (args: { settings: Settings_Deserialize }) => Settings_Serialize | Promise<Settings_Serialize>,
     getCapabilities: () => CapabilityReport_Serialize | Promise<CapabilityReport_Serialize>,
+    openSystemSettings: (args: { pane: string }) => null | Promise<null>,
     allowPaste: () => boolean | Promise<boolean>,
     engineInfo: () => EngineInfo | null | Promise<EngineInfo | null>,
     getPaths: () => Paths | Promise<Paths>,
@@ -1525,6 +1528,7 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): MockC
             case "get_settings": calls.push({ command: "getSettings", args }); return mockCommandHandler(mockHandlers.getSettings, "get_settings", args);
             case "set_settings": calls.push({ command: "setSettings", args }); return mockCommandHandler(mockHandlers.setSettings, "set_settings", args);
             case "get_capabilities": calls.push({ command: "getCapabilities", args }); return mockCommandHandler(mockHandlers.getCapabilities, "get_capabilities", args);
+            case "open_system_settings": calls.push({ command: "openSystemSettings", args }); return mockCommandHandler(mockHandlers.openSystemSettings, "open_system_settings", args);
             case "allow_paste": calls.push({ command: "allowPaste", args }); return mockCommandHandler(mockHandlers.allowPaste, "allow_paste", args);
             case "engine_info": calls.push({ command: "engineInfo", args }); return mockCommandHandler(mockHandlers.engineInfo, "engine_info", args);
             case "get_paths": calls.push({ command: "getPaths", args }); return mockCommandHandler(mockHandlers.getPaths, "get_paths", args);

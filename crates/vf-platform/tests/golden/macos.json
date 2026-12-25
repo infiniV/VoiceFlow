@@ -1,0 +1,63 @@
+{
+  "caps": {
+    "os": "MacOs",
+    "session": "MacOs",
+    "flatpak": false,
+    "hotkey": [
+      "MacEventTap"
+    ],
+    "inject": [
+      "MacCgEvent"
+    ],
+    "clipboard": [
+      "MacPasteboard"
+    ],
+    "overlay": "MacPanel",
+    "tray": true,
+    "loopback": true
+  },
+  "rows": [
+    {
+      "capability": "hotkey",
+      "method": "MacEventTap",
+      "state": "Ok",
+      "why": "Works. Tap it or hold it.",
+      "fix": null
+    },
+    {
+      "capability": "paste",
+      "method": "MacCgEvent",
+      "state": "Ok",
+      "why": "Works.",
+      "fix": null
+    },
+    {
+      "capability": "clipboard",
+      "method": "MacPasteboard",
+      "state": "Ok",
+      "why": "Works.",
+      "fix": null
+    },
+    {
+      "capability": "overlay",
+      "method": "MacPanel",
+      "state": "Ok",
+      "why": "Works. It never takes clicks or typing from other apps.",
+      "fix": null
+    },
+    {
+      "capability": "tray",
+      "method": "MenuBar",
+      "state": "Ok",
+      "why": "Works.",
+      "fix": null
+    },
+    {
+      "capability": "loopback",
+      "method": null,
+      "state": "Ok",
+      "why": "Works. Meetings can record what the computer plays.",
+      "fix": null
+    }
+  ]
+}

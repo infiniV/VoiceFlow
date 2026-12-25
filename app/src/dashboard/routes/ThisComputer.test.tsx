@@ -20,7 +20,7 @@ function clipboard() {
 }
 
 describe("This computer", () => {
-  it("has a report from every desktop", () => expect(reports.map((r) => r.desktop).sort()).toEqual(["gnome", "gnome-asks", "hyprland", "hyprland-0.56", "hyprland-0.56-refused", "hyprland-0.57", "kde", "sway", "x11"]));
+  it("has a report from every desktop", () => expect(reports.map((r) => r.desktop).sort()).toEqual(["gnome", "gnome-asks", "hyprland", "hyprland-0.56", "hyprland-0.56-refused", "hyprland-0.57", "kde", "macos", "macos-blocked", "sway", "windows", "x11"]));
 
   it.each(reports)("speaks plainly on $desktop", async ({ report }) => {
     const { container } = renderRoute("/settings/computer", { override: { getCapabilities: () => report } });
@@ -28,6 +28,33 @@ describe("This computer", () => {
     for (const pre of container.querySelectorAll("pre")) pre.remove();
     expect(container.querySelector("main")!.textContent).not.toMatch(JARGON);
     for (const r of report.rows) expect(container.querySelector(`[data-check="${r.capability}"]`), r.capability).not.toBeNull();
+  });
+
+  const on = (desktop: string) => reports.find((r) => r.desktop === desktop)!.report;
+
+  it("opens the page of System Settings that a permission is on, and says when it can't", async () => {
+    let refuse = false;
+    const openSystemSettings = vi.fn(() => {
+      if (refuse) throw { code: "settings", message: "System Settings didn't open." };
+      return null;
+    });
+    renderRoute("/settings/computer", { override: { getCapabilities: () => on("macos-blocked"), openSystemSettings } });
+    const [button] = await screen.findAllByRole("button", { name: "Open System Settings" });
+    fireEvent.click(button);
+    await waitFor(() => expect(openSystemSettings).toHaveBeenCalledWith({ pane: "Privacy_Accessibility" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    refuse = true;
+    fireEvent.click(button);
+    expect(await screen.findByRole("alert")).toHaveTextContent("System Settings didn't open.");
+  });
+
+  it("calls macOS a beta, and nothing else", async () => {
+    const { unmount } = renderRoute("/settings/computer", { override: { getCapabilities: () => on("macos") } });
+    expect(await screen.findByText(/on macOS \(beta\)/)).toBeInTheDocument();
+    unmount();
+    renderRoute("/settings/computer", { override: { getCapabilities: () => on("windows") } });
+    expect(await screen.findByText(/on Windows/)).toBeInTheDocument();
+    expect(screen.queryByText(/beta/)).not.toBeInTheDocument();
   });
 
   it("asks the desktop for permission to paste, and says what came of it", async () => {

@@ -88,6 +88,16 @@ describe("setup, step 1", () => {
   });
 });
 
+describe("setup on a Mac", () => {
+  it.each(["MacOs", "Windows", "Linux"] as const)("says beta on macOS only (%s)", async (os) => {
+    const report = desktopFixture("ready");
+    open(0, { override: { getCapabilities: () => ({ ...report, caps: { ...report.caps, os } }) } });
+    await screen.findByText(/already on this computer/);
+    await say(() => {});
+    expect(screen.queryAllByText(/VoiceFlow on macOS is a beta/)).toHaveLength(os === "MacOs" ? 1 : 0);
+  });
+});
+
 describe("setup, the older VoiceFlow", () => {
   it("copies its history only when asked, and says how much", async () => {
     const { calls } = open(0, { v1: true });

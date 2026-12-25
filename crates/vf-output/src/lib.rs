@@ -1,6 +1,10 @@
 //! Text to the window the user spoke to, or to the clipboard with a reason. `pipeline` decides, the rest is how each
 //! desktop does it.
 
+#[cfg(any(test, target_os = "windows"))]
+mod admin;
+#[cfg(any(test, target_os = "macos"))]
+mod layout;
 mod pipeline;
 mod restore;
 mod terminal;
