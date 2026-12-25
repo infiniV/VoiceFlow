@@ -23,7 +23,7 @@ model (Q8), with `vf-bench run --live 1` and `bench/stt/live.py`. Nothing here s
 | Time spent looking | 6 to 12 % |
 | Words that differ from the final text | 2 to 4 % in plain dictation, 7 % with loud noise, about 17 % in whispers. In "technical" clips 14 %, mostly numbers and spelled names, written out instead of as digits |
 | Silence, room noise, key taps (120 clips) | No words, and no look at all |
-| Release to text, ten takes each (Q4, 3.3 s) | 152 ms with and 152 ms without (`scripts/speech-latency.py words 10 words`) |
+| Release to text, twenty takes each (Q4, 3.3 s), middle and worst | 152 and 155 ms with, 152 and 425 ms without (`scripts/speech-latency.py words 20 words`) |
 | Weakest contrast of the words over a shout | 7.5:1 |
 
 ## How it works
