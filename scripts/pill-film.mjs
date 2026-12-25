@@ -29,34 +29,22 @@ async function film(name, query, seconds, still = false) {
   const page = await browser.page(WIDTH * 2, HEIGHT * 2, 1);
   await page.send("Page.addScriptToEvaluateOnNewDocument", { source: "document.addEventListener('DOMContentLoaded', () => (document.body.style.zoom = 2))" });
   if (still) await page.media({ "prefers-reduced-motion": "reduce" });
-  const frames = [];
-  page.on("Page.screencastFrame", ({ data, metadata, sessionId }) => {
-    frames.push([metadata.timestamp, Buffer.from(data, "base64")]);
-    void page.send("Page.screencastFrameAck", { sessionId });
-  });
   await page.open(`${base}?${query}`);
   await page.until("document.querySelector('.pill')?.dataset.shown === 'true' && document.fonts.status === 'loaded'");
-  await page.send("Page.startScreencast", { format: "jpeg", quality: 96 });
-  await sleep(seconds * 1000);
-  for (const [state, ms] of [["writing", 600], ["sent", 900], ["hidden", 600]]) {
-    await page.run(`void window.pillEvent("${state}")`);
-    await sleep(ms);
-  }
-  await page.send("Page.stopScreencast");
+  const even = await page.film(RATE, async () => {
+    await sleep(seconds * 1000);
+    for (const [state, ms] of [["writing", 600], ["sent", 900], ["hidden", 600]]) {
+      await page.run(`void window.pillEvent("${state}")`);
+      await sleep(ms);
+    }
+  });
   if (page.errors.length) throw new Error(page.errors.join("; "));
   await page.close();
-  // The page sends a frame when something changed. The film has one for every thirtieth of a second.
-  const [from, to] = [frames[0][0], frames.at(-1)[0]];
-  let at = 0;
-  const even = Array.from({ length: Math.ceil((to - from) * RATE) }, (_, i) => {
-    while (at + 1 < frames.length && frames[at + 1][0] <= from + i / RATE) at++;
-    return frames[at][1];
-  });
   const ffmpeg = process.env.VF_FFMPEG || "ffmpeg";
   const args = ["-y", "-loglevel", "error", "-f", "image2pipe", "-framerate", `${RATE}`, "-c:v", "mjpeg", "-i", "pipe:0", "-c:v", "libvpx-vp9", "-pix_fmt", "yuv420p", "-b:v", "0", "-crf", "24", join(out, `${name}.webm`)];
   const made = spawnSync(ffmpeg, args, { input: Buffer.concat(even), stdio: ["pipe", "inherit", "inherit"] });
   if (made.status !== 0) throw new Error(`${ffmpeg}: ${made.error?.message ?? `exit ${made.status}`}`);
-  console.log(`${name}.webm: ${((to - from) | 0)} s, ${frames.length} frames from the page`);
+  console.log(`${name}.webm: ${Math.round(even.length / RATE)} s`);
   return even;
 }
 

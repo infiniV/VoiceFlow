@@ -88,7 +88,26 @@ export async function launch() {
           await new Promise((r) => setTimeout(r, 30));
         }
       },
-      shot: async () => (await send("Page.captureScreenshot", { format: "png" })).data,
+      /** `clip`: { x, y, width, height } in page pixels, or the whole window. */
+      shot: async (clip) => (await send("Page.captureScreenshot", { format: "png", ...(clip && { clip: { ...clip, scale: 1 } }) })).data,
+      /** JPEGs of the page at an even `rate` while `during` runs. The page only sends one when something changed. */
+      async film(rate, during) {
+        const frames = [];
+        heard.set("Page.screencastFrame", ({ data, metadata, sessionId }) => {
+          frames.push([metadata.timestamp, Buffer.from(data, "base64")]);
+          void send("Page.screencastFrameAck", { sessionId });
+        });
+        await send("Page.startScreencast", { format: "jpeg", quality: 96 });
+        await during();
+        const to = Date.now() / 1000;
+        await send("Page.stopScreencast");
+        const from = frames[0][0];
+        let at = 0;
+        return Array.from({ length: Math.ceil((to - from) * rate) }, (_, i) => {
+          while (at + 1 < frames.length && frames[at + 1][0] <= from + i / rate) at++;
+          return frames[at][1];
+        });
+      },
       close: () => fetch(`${http}/json/close/${target.id}`).then(() => ws.close()),
     };
   }

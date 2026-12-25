@@ -298,13 +298,13 @@ export function recordingsFixture(): Recording_Serialize[] {
     {
       ...base,
       id: 3,
-      title: "Weekly sync: release train",
+      title: "Weekly sync: the new shop page",
       audio_path: "/home/user/.local/share/voiceflow/recordings/3.wav",
       duration_ms: 31 * MIN + 12_000,
       transcript: "Done",
       summary: "Done",
       summary_text:
-        "## Decisions\n- Ship v2.0.0 on the 30th, Linux first.\n- Keep Meeting Mode in scope.\n\n## Action items\n- Me: finish the overlay polish.\n- Them: draft the release notes.",
+        "## Decisions\n- The new shop page goes live on the thirtieth.\n- Gift cards wait until February.\n\n## Action items\n- Me: finish the checkout on small phones.\n- Them: send the last product photos.",
       created_at: at(60 * 3),
       updated_at: at(60 * 2),
     },
@@ -354,12 +354,12 @@ export function cutShortFixture(): Recording_Serialize {
 
 export function segmentsFixture(): MeetingSegment[] {
   const lines: [MeetingSegment["speaker"], string][] = [
-    ["Them", "Okay, let's start with the release train. Where are we on the Linux build?"],
-    ["Me", "The AppImage is green. The overlay uses layer shell on Hyprland and Sway now."],
-    ["Them", "Nice. And GNOME?"],
-    ["Me", "GNOME falls back to a normal always-on-top window. It works, it just isn't click-through yet."],
-    ["Them", "Fine for 2.0. Can we still ship on the thirtieth?"],
-    ["Me", "Yes, if release notes land by Monday."],
+    ["Them", "Okay, let's start with the new shop page. Where are we?"],
+    ["Me", "The product pages are done. Search works too, and it finds things when you misspell them."],
+    ["Them", "Nice. And the checkout?"],
+    ["Me", "It works, but on a small phone the last button sits below the keyboard. I'll fix that this week."],
+    ["Them", "Good. Can we still go live on the thirtieth?"],
+    ["Me", "Yes, if the last product photos are here by Monday."],
   ];
   let t = 0;
   return lines.map(([speaker, text]) => {

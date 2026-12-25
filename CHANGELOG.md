@@ -3,7 +3,7 @@
 One section per version, newest first, written for people who use VoiceFlow. The release workflow copies the section for the
 tag into the GitHub release, which is also where the app sends people who install by hand.
 
-## 2.0.0 (not released)
+## 2.0.0
 
 VoiceFlow is written anew. It looks different, needs neither Python nor Qt, and brings its own speech engine.
 
@@ -28,9 +28,10 @@ VoiceFlow is written anew. It looks different, needs neither Python nor Qt, and 
 - **"Stay offline"** stops every connection, also to an AI service on your own computer. Each dictation says whether its
   text left the computer.
 - **"Save a report…"** makes a problem report you read before you save it. It has nothing you said in it.
-- **deb and rpm packages**, about 35 MB. The AppImage is about 110 MB, that of version 1 was 868 MiB.
+- **deb and rpm packages**, about 35 MB. The AppImage is about 127 MB, that of version 1 was 868 MiB.
 - **`voiceflow transcribe FILE`** writes down a sound file from the command line.
-- **Windows and macOS**: nobody has started 2.0 there yet. macOS is a beta.
+- **macOS**, for the first time and experimental: macOS 14.6 or newer, on Apple silicon and Intel. It has no Apple certificate, so
+  you allow it by hand the first time. The [README](README.md) says how.
 
 **Gone**
 

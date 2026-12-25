@@ -9,9 +9,9 @@ const row = (name: string) => within(screen.getByText(name).closest("li")!);
 describe("meetings list", () => {
   it("says what is news and nothing that is normal", async () => {
     renderRoute("/meetings");
-    expect(await screen.findByText("Weekly sync: release train")).toBeInTheDocument();
-    expect(row("Weekly sync: release train").getByText("31 min")).toBeInTheDocument();
-    expect(row("Weekly sync: release train").queryByText(/transcript|summary|done/i)).not.toBeInTheDocument();
+    expect(await screen.findByText("Weekly sync: the new shop page")).toBeInTheDocument();
+    expect(row("Weekly sync: the new shop page").getByText("31 min")).toBeInTheDocument();
+    expect(row("Weekly sync: the new shop page").queryByText(/transcript|summary|done/i)).not.toBeInTheDocument();
     expect(row("Untitled meeting").getByText(/from VoiceFlow 1/)).toBeInTheDocument();
     expect(row("Untitled meeting").queryByText(/idle|not written/i)).not.toBeInTheDocument();
   });
@@ -154,7 +154,7 @@ describe("one meeting", () => {
 
   it("plays from a line of the transcript and marks it", async () => {
     renderRoute("/meetings/3");
-    const said = await screen.findByText("Yes, if release notes land by Monday.");
+    const said = await screen.findByText("Yes, if the last product photos are here by Monday.");
     const turn = said.closest("li")!;
     fireEvent.click(within(turn).getByRole("button", { name: /^Play from/ }));
     await waitFor(() => expect(play).toHaveBeenCalled());
@@ -163,7 +163,7 @@ describe("one meeting", () => {
 
   it("shows the summary first and exports", async () => {
     const { calls } = renderRoute("/meetings/3");
-    await screen.findByText("Ship v2.0.0 on the 30th, Linux first.");
+    await screen.findByText("The new shop page goes live on the thirtieth.");
     expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["In short", "What was said"]);
     fireEvent.change(screen.getByLabelText("Export format"), { target: { value: "Srt" } });
     fireEvent.click(screen.getByRole("button", { name: "Export" }));

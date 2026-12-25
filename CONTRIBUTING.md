@@ -88,7 +88,8 @@ for each feature.
 If you change a command or a type the pages use, run `cargo test -p voiceflow --lib export_bindings`. It writes
 `app/src/lib/bindings.ts`. Do not edit that file by hand.
 
-If you change what the README's pictures show, run `scripts/screenshots.mjs` and look at them.
+If you change what the README's pictures show, run `scripts/screenshots.mjs` and look at them. It takes them from the app on
+made-up data.
 
 **Some things no script can check**: a real microphone, a real paste, the pill on a real screen, another desktop.
 [docs/v2/LAPTOP-CHECKS.md](docs/v2/LAPTOP-CHECKS.md) lists them with the steps. Most have never been done. Doing one on your
