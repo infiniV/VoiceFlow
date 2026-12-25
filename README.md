@@ -51,7 +51,7 @@ VoiceFlow comes with a list of speech models. The first one it offers is a 528 M
 | Linux, KDE on Wayland | Tests only | Ctrl+Super is not possible, pick a key like F9 |
 | Linux, X11 | Tests only | No pill |
 | Windows 10 and 11, 64-bit | **Nobody has started it there** | The code passes a type check, no more: this version was never built into a program or run. It can't paste into a window that runs as administrator; it copies the text instead |
-| macOS 14.6 or newer | Beta. **Nobody has started it there** | The same, and for Intel Macs not even the type check was done. On those the graphics chip is not used |
+| macOS 14.6 or newer | Beta. **Nobody has started it there** | The code passes a type check, no more, and for Intel Macs not even that was tried. Those do not use the graphics chip |
 | Linux on ARM, Windows on ARM, Flatpak | Not supported | |
 
 "This computer" in Settings shows what works on yours, and what to do about the rest.
