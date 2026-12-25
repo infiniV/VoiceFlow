@@ -1,124 +1,123 @@
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="media/logo-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="media/logo-light.png">
-    <img src="media/logo-dark.png" alt="VoiceFlow" width="320">
+    <img src="media/logo-light.png" alt="VoiceFlow" width="320">
   </picture>
 </h1>
 
-<p align="center">
-  Hold a hotkey. Speak. Release. The transcript pastes itself at your cursor.
-</p>
+<p align="center">Hold a key and talk. Let go, and your words are written where your cursor is.</p>
 
 <p align="center">
-  <img src="media/dashboard.png" alt="VoiceFlow dashboard" width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="media/dictation-dark.png">
+    <img src="media/dictation-light.png" alt="The Dictation page: the last dictation in full, with a time beside each paragraph" width="100%">
+  </picture>
 </p>
 
-<p align="center">
-  Local Whisper dictation for Windows and Linux. No account, no cloud, no monthly bill.
-  <br/>
-  <sub>macOS builds and runs but isn't officially supported yet.</sub>
-</p>
+VoiceFlow turns speech into text on your own computer, on Linux, Windows and macOS. It also records meetings and writes them
+down. There is no account.
 
-<p align="center">
-  <a href="https://github.com/infiniV/VoiceFlow/releases/tag/v1.6.0"><img src="https://img.shields.io/badge/Download-Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows"></a>
-  <a href="https://github.com/infiniV/VoiceFlow/releases/tag/v1.6.0"><img src="https://img.shields.io/badge/Download-Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black" alt="Download for Linux"></a>
-  <a href="https://get-voice-flow.vercel.app/"><img src="https://img.shields.io/badge/Website-000000?style=for-the-badge&logo=vercel&logoColor=white" alt="Website"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue?style=for-the-badge" alt="MIT License"></a>
-</p>
+> **2.0 is not released yet.** This page describes 2.0, a new program that replaces version 1. There is no download of it, and
+> most systems below have not been tried by a person. You can [build it yourself](CONTRIBUTING.md). The
+> [releases page](https://github.com/infiniV/VoiceFlow/releases) has version 1, which looks and works differently.
 
-<p align="center">
-  <sub>Latest: <a href="https://github.com/infiniV/VoiceFlow/releases/tag/v1.6.0"><code>v1.6.0</code></a> · <a href="https://github.com/infiniV/VoiceFlow/releases">all releases</a></sub>
-</p>
+## How to use it
 
-<p align="center">
-  <b>New in v1.6.0 — <a href="#meetings">Meetings</a>:</b> long-form recording with mic + system audio, local transcription, and bring-your-own-LLM summaries.
-</p>
+- **Hold** Ctrl+Super (Ctrl+Win on Windows, Ctrl+Cmd on a Mac), talk, let go. You can pick another key in Settings.
+- **Or tap** the key, talk with your hands free, and tap it again.
+- **Fix a word** on the Dictation page. VoiceFlow then asks if it should always write it that way. It changes nothing without
+  your yes.
+- **Say a file name** from your project while you talk to a terminal on Hyprland or X11, and it is written the way the project
+  spells it.
+- **Record a meeting** on the Meetings page. Your microphone and the sound of the call are kept apart, so the transcript says
+  who was you.
 
----
+If something goes wrong, the text is not lost. A dictation that could not be pasted is on the clipboard, and one that was cut off
+by a crash or a lost microphone is on the Dictation page.
 
-## What it does
+VoiceFlow comes with a list of speech models. The first one it offers is a 528 MB download and knows 14 languages. Another knows
+100. "Speech model" in Settings shows them all.
 
-VoiceFlow lives in your system tray. Hold a global hotkey, a small popup pops up with a live amplitude meter, you talk, you release, and the transcript is typed at the cursor. That's it.
+## Does it run on my system?
 
-The inference runs on your machine through [faster-whisper](https://github.com/SYSTRAN/faster-whisper). CUDA when you have it, CPU when you don't. The audio never touches a network socket.
+**Tests only** means that automatic tests with a stand-in for the desktop pass, and nobody has used it there yet.
 
-<h2 id="meetings">Meetings <sub><sup>new in v1.6.0</sup></sub></h2>
+| System | State | What to know |
+|---|---|---|
+| Linux, Hyprland | Used by a person, in an earlier build of 2.0 | On 0.56 the key works without setup. From 0.57 Ctrl+Super needs lines in your Hyprland settings, a key like F9 does not |
+| Linux, Sway | Tests only | You add two lines to the Sway settings for the key |
+| Linux, niri | Tests only | You add a line for the key. Tap only, no holding |
+| Linux, GNOME on Wayland | Tests only | Ctrl+Super is not possible, pick a key like F9. No pill (the small light at the edge of the screen that shows it is listening). The tray icon needs an extension |
+| Linux, KDE on Wayland | Tests only | Ctrl+Super is not possible, pick a key like F9 |
+| Linux, X11 | Tests only | No pill |
+| Windows 10 and 11, 64-bit | Compiles, nobody has run it | |
+| macOS 14.6 or newer | Beta. Compiles, nobody has run it | On Intel Macs the graphics chip is not used |
+| Linux on ARM, Windows on ARM, Flatpak | Not supported | |
 
-Long-form recording that captures your mic plus system audio (Zoom, Meet, anything that plays through your speakers) into one stereo file, transcribes it locally with Whisper, and runs the summary through an LLM provider you choose.
-
-<p align="center">
-  <img src="media/meetings-detail.png" alt="Meeting detail with transcript, summary, and audio player" width="100%">
-</p>
-
-- **System audio + mic in one file.** Stereo capture via WASAPI loopback (Windows) and PipeWire/PulseAudio (Linux).
-- **Pause, resume, stop** from the dashboard or the tray menu — recording survives across hour-long calls.
-- **Re-transcribe** any saved recording with a different model, device, or language without re-recording.
-- **Bring your own LLM.** OpenAI, Groq, OpenRouter, Ollama, or any OpenAI-compatible endpoint. Keys live in your OS keychain.
-- **Auto-rename** from a default timestamp to a real topic once the transcript lands.
-- **Export** to Markdown, plain text, SRT, or structured JSON.
-- **Built-in playback** via the `voiceflow://` URL scheme — jump straight from any transcript line into the audio.
-
-Recording, transcription, search, and storage stay local. The only network call is the optional summary request — skip it, point it at a local Ollama, or send it to a provider you already pay for.
-
-## Features
-
-- **Fully local.** Audio stays in RAM. No telemetry, no analytics, no phone-home.
-- **16+ Whisper models.** Tiny (75 MB) through Large-v3 (3 GB), plus Turbo, distilled, and `.en` variants. The picker shows speed, accuracy, parameter count, and disk size for each.
-- **CUDA when available.** Auto-detects your GPU, falls back to CPU.
-- **Hold or Toggle modes.** Configurable hotkeys including modifier-only combos like `Ctrl+Win`.
-- **Wayland and X11.** Native `evdev` input on Linux, Hyprland window rules, `wl-copy` and `wtype`/`ydotool` for paste.
-- **99+ languages.** Whisper handles language detection automatically.
-- **Searchable history.** SQLite log of every transcript, stored at `~/.VoiceFlow/`.
-- **Dark mode by default.** Light and system themes if you want them.
-
-## VoiceFlow vs cloud dictation
-
-|  | VoiceFlow | Cloud services |
-| :--- | :--- | :--- |
-| Cost | $0 | ~$10–15/month |
-| Where audio goes | Your RAM | Their servers |
-| Works offline | Yes | No |
-| Account required | No | Yes |
-| License | MIT | Closed |
+"This computer" in Settings shows what works on yours, and what to do about the rest.
 
 ## Install
 
-Grab the latest binary from [Releases](https://github.com/infiniV/VoiceFlow/releases) — currently [`v1.6.0`](https://github.com/infiniV/VoiceFlow/releases/tag/v1.6.0):
+When 2.0 is released, its files will be on the [releases page](https://github.com/infiniV/VoiceFlow/releases). Until then,
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to build it.
 
-- **Windows 10/11**: `.exe` installer (Inno Setup)
-- **Linux**: `.AppImage` or `.tar.gz`
+| System | File | Install |
+|---|---|---|
+| Debian 12 or newer, Ubuntu 24.04 or newer | `.deb` | `sudo apt install ./VoiceFlow*.deb` |
+| Fedora | `.rpm` | `sudo dnf install ./VoiceFlow*.rpm` |
+| Other Linux | `.AppImage` | `chmod +x VoiceFlow*.AppImage`, then start it |
+| Windows | `-setup.exe` | Start it. It needs no administrator |
+| macOS | `.dmg` | Drag VoiceFlow to Applications |
 
-64-bit only. First launch walks you through a seven-step setup: microphone, compute device, Whisper model download, hotkey. If you delete the model later, a recovery dialog lets you re-download or pick a different one.
+The first start has three steps: say hello, see your microphone move, and dictate a sentence. The speech model downloads meanwhile.
 
-## Build from source
+### What it asks for
+
+- **Microphone.** Windows and macOS ask, or have a switch for it in their privacy settings.
+- **Linux, GNOME and KDE.** The desktop asks you to agree to the key. The AppImage also asks before it can paste, after you press
+  "Allow pasting". Until then the text is copied and you paste it.
+- **macOS.** Accessibility, to hear the key and to paste. For meetings also the recording of system audio.
+
+### The keyboard rule of the deb and rpm
+
+GNOME and KDE let no program type into another one. So the deb and the rpm install a rule,
+`packaging/linux/70-voiceflow-uinput.rules`, that lets the person signed in at the computer create a virtual keyboard. VoiceFlow
+uses it to press the paste keys. The price: **every program you run can then send key presses to any window.** To refuse it:
 
 ```bash
-git clone https://github.com/infiniV/VoiceFlow.git
-cd VoiceFlow
-pnpm run setup        # installs Node and Python deps
-pnpm run dev          # Vite frontend + Pyloid backend
+sudo ln -s /dev/null /etc/udev/rules.d/70-voiceflow-uinput.rules
 ```
 
-Platform installers (run on the matching OS):
+VoiceFlow then asks the desktop for permission, or copies the text for you to paste.
 
-```bash
-pnpm run build:installer          # Windows (.exe via Inno Setup)
-pnpm run build:installer:linux    # Linux (.AppImage and .tar.gz)
-pnpm run build:installer:macos    # macOS (.dmg, unsupported)
-```
+## Privacy
 
-## Stack
+Your voice is turned into text on your computer, and no recording is ever sent anywhere. VoiceFlow has no telemetry. It connects
+to the internet for these things only:
 
-| Layer | Tech |
-| :--- | :--- |
-| Shell | [Pyloid](https://github.com/pyloid/pyloid) (PySide6 + Qt WebEngine) |
-| Inference | [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (CTranslate2) |
-| Frontend | React 18, Vite, Tailwind v4, shadcn/ui |
-| Storage | SQLite at `~/.VoiceFlow/VoiceFlow.db` |
+| When | Where to | What is sent |
+|---|---|---|
+| You download a speech model | huggingface.co, or hf-mirror.com if that fails | Nothing about you or your text |
+| You turned on "Rewrite with AI" (off at first) | The service you picked, or a program on your computer such as Ollama | The text of the dictation, the name of the app you talk to, your learned words, your instruction and your key for the service |
+| You press "Summarize" on a meeting | The same | The transcript and your key |
 
-## License
+- Every dictation says whether its text stayed on this computer or which service got it.
+- "Stay offline" in Settings stops all of it. Dictation works as before.
+- Recordings of dictations are deleted after a day unless you star them. Dictations stay until you delete them or set a limit
+  with "Keep dictations for".
+- Keys for AI services are in the keyring of your system, not in a file of VoiceFlow.
+- "Erase everything" in Settings deletes dictations, words, meetings, settings and saved keys.
 
-MIT. See [LICENSE](LICENSE).
+## Report a problem
 
-[Releases](https://github.com/infiniV/VoiceFlow/releases) · [Issues](https://github.com/infiniV/VoiceFlow/issues) · [Website](https://get-voice-flow.vercel.app/)
+Open Settings, "This computer", and press "Save a report…". You see all of it before you save it. It has versions, the state of
+each check and how long things took. It has nothing you said, and VoiceFlow sends it to nobody. Put it into an
+[issue](https://github.com/infiniV/VoiceFlow/issues) and say what you did and what happened.
+
+## More
+
+- [CHANGELOG.md](CHANGELOG.md): what changes for people who use version 1.
+- [CONTRIBUTING.md](CONTRIBUTING.md): build it and work on it.
+- [docs/architecture.md](docs/architecture.md): how it is put together.
+
+MIT licence, see [LICENSE](LICENSE). The speech models have licences of their own.

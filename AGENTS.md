@@ -5,11 +5,11 @@
 - **Driving one feature:** read `.claude/skills/verify-voiceflow/SKILL.md` (Launch, Doctor, Drive, Evidence, Cleanup, Known failure modes) and the recipe in `.claude/skills/verify-voiceflow/features/`. The harness is `scripts/vf-agent`.
 - **Hard rules:** no visible window, tray icon, focus or cursor change, keystrokes into real windows, `pw-play` or reads of the operator's clipboard. Kill only PIDs you started, never by name. Never touch `~/.VoiceFlow`, the real keyring or the default data dir.
 - **Every bug or mistake you hit adds a check** to `scripts/agent-e2e.sh`, `scripts/vf-agent doctor`, or the skill's Known failure modes, in the same change.
-- Decisions and evidence: `docs/v2/LOG.md`; shapes: `docs/v2/CONTRACTS.md`; bindings `app/src/lib/bindings.ts` are generated (`cargo test -p voiceflow export_bindings`), never hand-edited.
+- Decisions and evidence: `docs/v2/LOG.md`; how it is put together: `docs/architecture.md`; what each page is: `docs/README.md`; bindings `app/src/lib/bindings.ts` are generated (`cargo test -p voiceflow export_bindings`), never hand-edited.
 
 ## Profiles
 
-A build is "VoiceFlow Dev" unless it was built with `VOICEFLOW_CHANNEL=release`. Dev has its own data folder, ids, keys and tray colour and never starts at login; with `VOICEFLOW_DATA_DIR` any build is a test build in that folder. The table is in `docs/v2/CONTRACTS.md` section 2, the code in `crates/vf-core/src/profile.rs`.
+A build is "VoiceFlow Dev" unless it was built with `VOICEFLOW_CHANNEL=release`. Dev has its own data folder, ids, keys and tray colour and never starts at login; with `VOICEFLOW_DATA_DIR` any build is a test build in that folder. The table is in `docs/architecture.md`, the code in `crates/vf-core/src/profile.rs`.
 
 To run a checkout as the real app on purpose, on the user's own history and keys. Only the user does this, after making a copy (`docs/v2/LAPTOP-CHECKS.md`, first U6 row, which also says what `$T` is):
 
@@ -27,6 +27,8 @@ Each gate exists because an agent made the mistake once.
 | unwrap/expect deny | `unwrap()`/`expect()` in app runtime code; a proven invariant gets `#[allow(clippy::unwrap_used, reason = "...")]` | `app/src-tauri/src/lib.rs` |
 | repo rules | a crate without `[lints] workspace = true`, two examples/bins with one name, a golden file no test names, filler data (`lorem`, `John Doe`, ...) in `app/src`, `TODO`/`FIXME` markers | `scripts/lint-repo.mjs` |
 | ESLint | `console.log`, `debugger`, `@tauri-apps/api` imports outside `src/lib`, `src/mock`, tests, `lucide-react` anywhere (actions are words) | `app/eslint.config.js` |
+| docs | a command, path, option, setting or variable in a page that does not exist, a dead link, a feature 2.0 took out, a claim to be the best, a download of 2.0 before there is one, words in quotes the app never says | `scripts/lint-docs.mjs`; the rules are at its top |
+| README pictures (by hand, needs a Chromium) | a picture of an old page, or one with real words in it | `scripts/screenshots.mjs`, then look at them |
 | profile rules | an app id, data folder or keyring name spelled out in code, a file deleted without `remove_inside` | `scripts/lint-repo.mjs` |
 | two builds side by side (Linux) | a dev build that shares a file, id, key or autostart entry with a release build | `scripts/ci/check-isolation.sh` |
 | one network client | a request that does not go through `vf-net`, so that "Stay offline" would miss it; a page that loads or sends something itself, a CSP that allows another host | `scripts/lint-repo.mjs` |
