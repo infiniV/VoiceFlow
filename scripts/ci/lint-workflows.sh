@@ -55,6 +55,12 @@ for path in map(Path, sys.argv[1:]):
     for name, job in flow["jobs"].items():
         if "timeout-minutes" not in job:
             fail(f"job {name} has no timeout-minutes")
+        # A runner lacks some tools the end-to-end scripts call, and a build only finds out after half an hour.
+        runs = "\n".join(step.get("run", "") for step in job.get("steps", []))
+        if "scripts/agent-e2e.sh" in runs:
+            words = set(runs.split())
+            if missing := {"strace", "squashfs-tools", "fuse3", "tmux", "dbus", "python3-numpy"} - words:
+                fail(f"job {name} runs agent-e2e.sh and does not install {', '.join(sorted(missing))}")
         writes = [k for k, v in (job.get("permissions") or {}).items() if v == "write"]
         if writes and not job.get("environment"):
             fail(f"job {name} can write {writes} without an environment a person approves")

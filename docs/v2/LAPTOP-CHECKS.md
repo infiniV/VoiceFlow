@@ -15,6 +15,21 @@ the upgraded history.
 
 Checks with `scripts/vf-agent` need the test models once: `scripts/ci/fetch-test-models.sh`.
 
+## Do these first
+
+About ten checks tell you whether you can use 2.0 every day. The other rows can wait. Each name below is a row in the table.
+
+1. U6, "Upgrade the VoiceFlow you use every day". It makes the copy and has the way back.
+2. U1, "Tap, talk, tap" and "Hold". If the key does nothing (Hyprland 0.57), do "Build and install the binds" first.
+3. M1, "Release to text on the GPU".
+4. U8, "The pill on Hyprland".
+5. U7, "A long prompt in Claude Code, Codex and any other terminal agent you use".
+6. U19, "Real voice". File names are on by default, so ordinary talk must stay ordinary.
+7. U9, "It closes, and the first word is there" and "The sounds".
+8. U15, "Dictate beside a meeting on the GPU".
+
+## All checks
+
 | Unit | Check | Result |
 |---|---|---|
 | U6 | **Upgrade the VoiceFlow you use every day.** 1. Quit VoiceFlow from the tray. `pgrep -af 'debug/voiceflow'` prints nothing. 2. Copy the data: `cp -aT ~/.local/share/VoiceFlow ~/VoiceFlow-copy`, then `diff -r ~/.local/share/VoiceFlow ~/VoiceFlow-copy` prints nothing. If `~/VoiceFlow-copy` exists already, use a new name. 3. Count: `sqlite3 ~/VoiceFlow-copy/voiceflow.db 'select count(*) from dictations'`. 4. Keep the old program: `cp -aT --reflink=auto "$T" "$T-old"`. 5. In a checkout of `v2-next`: `pnpm -C app install && pnpm -C app build && VOICEFLOW_CHANNEL=release CARGO_TARGET_DIR="$T" cargo build -p voiceflow --features custom-protocol,layer-shell,vulkan`, then `scripts/release/is-release.sh "$T/debug/voiceflow" && echo release` prints `release`. 6. Start `"$T/debug/voiceflow"`. Look for: the title says VoiceFlow and not VoiceFlow Dev, no notice at the top, your history, words and settings are there and the count is the same, a dictation with your usual key works, a cloud key you had still works. `grep -il voiceflow ~/.config/autostart/*.desktop` names one file, and its `Exec` line is this program. Log out and in: VoiceFlow starts once. To go back: quit, `mv ~/.local/share/VoiceFlow ~/VoiceFlow-after`, `cp -aT ~/VoiceFlow-copy ~/.local/share/VoiceFlow`, `mv "$T" "$T-new"`, `mv "$T-old" "$T"`, start it. | NOT VERIFIED |

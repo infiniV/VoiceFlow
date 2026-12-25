@@ -24,7 +24,7 @@
       "capability": "hotkey",
       "method": "Portal",
       "state": "Degraded",
-      "why": "VoiceFlow can't ask GNOME for Ctrl+Super. In Settings, pick a key like F9.",
+      "why": "VoiceFlow can't ask GNOME for Ctrl+Super. Pick a key like F9 instead.",
       "fix": null
     },
     {

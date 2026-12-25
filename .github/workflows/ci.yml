@@ -53,7 +53,7 @@ jobs:
             libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libgtk-layer-shell-dev libgtk-3-bin \
             libasound2-dev libdbus-1-dev libssl-dev libxdo-dev libudev-dev \
             libpipewire-0.3-dev libx11-dev libxi-dev libxtst-dev libxkbcommon-dev \
-            libwayland-dev clang cmake ninja-build dbus python3-numpy
+            libwayland-dev clang cmake ninja-build dbus python3-numpy strace squashfs-tools fuse3 tmux
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
@@ -91,8 +91,6 @@ jobs:
           VF_AGENT_RESULTS: ${{ runner.temp }}/e2e
           XDG_RUNTIME_DIR: ${{ runner.temp }}
         run: bash scripts/agent-e2e.sh
-      - name: A dev build beside a release build
-        run: bash scripts/ci/check-isolation.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:

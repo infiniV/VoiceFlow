@@ -7,7 +7,7 @@
 # unloaded. Before all that, scripts/e2e-data.sh starts the app on damaged data folders and scripts/e2e-privacy.sh
 # checks staying offline, the problem report and "Erase everything", and scripts/e2e-updates.sh updates an AppImage.
 # Then a second instance where setup is not done and the speech model comes late, and one for each way GNOME and KDE
-# can paste, or not.
+# can paste, or not. Last, scripts/ci/check-isolation.sh runs a dev build beside a release build, unless the build is skipped.
 #
 # Env: VF_AGENT_SKIP_BUILD=1 reuse the binary; VF_AGENT_KEEP=1 keep the data dir; VF_AGENT_RESULTS results root
 # (default /tmp/vf-agent-results); plus scripts/vf-agent's (CARGO_TARGET_DIR, VF_AGENT_PROFILE, models).
@@ -915,3 +915,12 @@ if on_desktop desktop.no_way "{$facts,\"portal\":{\"running\":true}}"; then
 fi
 end_setup
 VF_AGENT_DATA=$MAIN_DATA
+
+# It calls the app's own commands too, so it goes stale when one of them changes. Only CI used to run it.
+if [ "${VF_AGENT_SKIP_BUILD:-0}" = 1 ]; then
+  say "INFO isolation not run: it needs builds of its own"
+elif "$ROOT/scripts/ci/check-isolation.sh" >"$RES/isolation.log" 2>&1; then
+  pred PASS isolation "$(grep -c '^PASS' "$RES/isolation.log") checks of a dev build beside a release build"
+else
+  pred FAIL isolation "$(grep '^FAIL' "$RES/isolation.log" || tail -3 "$RES/isolation.log")"
+fi

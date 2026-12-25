@@ -112,7 +112,7 @@ fn hotkey_row(caps: &Capabilities, settings: &Settings, live: &Live) -> CheckRow
             };
             (
                 CheckState::Degraded,
-                format!("VoiceFlow can't ask {desktop} for {chord}. In Settings, pick a key like F9."),
+                format!("VoiceFlow can't ask {desktop} for {chord}. Pick a key like F9 instead."),
                 None,
             )
         }
@@ -137,6 +137,9 @@ fn hotkey_row(caps: &Capabilities, settings: &Settings, live: &Live) -> CheckRow
         ),
         HotkeyMethod::Portal => (CheckState::Ok, "Works. Tap it or hold it.".into(), None),
         HotkeyMethod::Evdev => (CheckState::Ok, "Works. Tap it or hold it.".into(), None),
+        HotkeyMethod::CompositorBind if comp == Some(&Compositor::Niri) && chord.key().is_none() => {
+            (CheckState::Degraded, format!("niri can't use {chord}. Pick a key like F9 instead."), None)
+        }
         HotkeyMethod::CompositorBind => (
             CheckState::Degraded,
             "This desktop can't pass your key to VoiceFlow by itself. Connect it in the desktop's own settings.".into(),
@@ -245,7 +248,7 @@ fn bind_snippet(caps: &Capabilities, chord: &Chord) -> Fix {
             )
         }
         (_, Some(Compositor::Niri)) => (
-            "Add inside binds { } in ~/.config/niri/config.kdl",
+            "Add inside binds { } in ~/.config/niri/config.kdl. Tap the key to start and tap it again to finish",
             format!("{} {{ spawn \"voiceflow\" \"ptt\" \"toggle\"; }}", niri_keys(chord)),
         ),
         _ => (

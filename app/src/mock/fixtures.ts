@@ -423,7 +423,7 @@ export function desktopFixture(name: "ready" | "copy" | "asks" | "lines" | "othe
     why: "VoiceFlow can't press the paste keys here, so it copies the text and you paste it.",
     fix: { Command: { label: "Install VoiceFlow's deb or rpm, or run this and start VoiceFlow again. Every app you run can then press keys", cmd: "sudo udevadm control --reload", needs_root: true } },
   };
-  const cannotAsk = { capability: "hotkey", method: "Portal", state: "Degraded" as const, why: "VoiceFlow can't ask GNOME for Ctrl+Super. In Settings, pick a key like F9.", fix: null };
+  const cannotAsk = { capability: "hotkey", method: "Portal", state: "Degraded" as const, why: "VoiceFlow can't ask GNOME for Ctrl+Super. Pick a key like F9 instead.", fix: null };
   const asks = {
     capability: "paste",
     method: "RemoteDesktop",

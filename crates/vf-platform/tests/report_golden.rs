@@ -81,6 +81,10 @@ fn sway() -> Capabilities {
     c
 }
 
+fn niri() -> Capabilities {
+    caps(wayland(Compositor::Niri), &[HotkeyMethod::CompositorBind], &[], &[ClipboardMethod::DataControl])
+}
+
 fn x11() -> Capabilities {
     let mut c = caps(
         Session::X11 { wm: Some("i3".into()) },
@@ -157,6 +161,23 @@ fn hyprland_057_report() {
 #[test]
 fn sway_report() {
     check("sway", sway());
+}
+
+#[test]
+fn niri_report() {
+    check("niri", niri());
+}
+
+/// niri binds a chord to a key that is not a modifier. It once got the line `Ctrl+Super_L`, which does nothing there.
+#[test]
+fn niri_gets_a_line_only_for_a_key_it_can_bind() {
+    let mut settings = Settings::default();
+    let row = report(&niri(), &settings).rows.remove(0);
+    assert_eq!((row.state, row.fix.is_none()), (CheckState::Degraded, true));
+    assert!(row.why.starts_with("niri can't use Ctrl+Super."), "{}", row.why);
+    settings.hotkeys.hold = Some("Super+F9".parse().unwrap());
+    let fix = report(&niri(), &settings).rows.remove(0).fix;
+    assert!(matches!(&fix, Some(Fix::Snippet { text, .. }) if text.starts_with("Super+F9 {")), "{fix:?}");
 }
 
 #[test]
