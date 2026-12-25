@@ -162,6 +162,16 @@ const cpal = read("Cargo.lock").match(/name = "cpal"\r?\nversion = "([^"]+)"/)?.
 need(cpal === "0.18.2", `cpal is ${cpal}: read in its README which macOS it needs, then change the version here`);
 need(JSON.parse(read(`${tauri}/tauri.windows.conf.json`)).bundle.windows.bundleVCRuntime === true, "tauri.windows.conf.json needs bundleVCRuntime: a clean PC has no C++ runtime");
 
+// 12. The key that signs updates never gets into the repo, not even one made for a test. `tauri signer generate` writes
+//     a text that starts with this, in base64.
+const secret = Buffer.from("rsign encrypted secret key");
+for (const f of files) {
+  if (f === "scripts/lint-repo.mjs") continue;
+  const text = read(f);
+  const inside = [text, ...(text.match(/[A-Za-z0-9+/=]{100,}/g) ?? []).map((s) => Buffer.from(s, "base64").toString("latin1"))];
+  if (inside.some((s) => s.includes(secret))) fail("no-signing-key", `${f}: the private half of an update key. Take it out, and make a new key if this was ever pushed`);
+}
+
 if (errors.length) {
   console.error(errors.join("\n"));
   console.error(`\nlint-repo: ${errors.length} problem(s)`);

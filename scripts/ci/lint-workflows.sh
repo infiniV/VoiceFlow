@@ -48,6 +48,10 @@ for path in map(Path, sys.argv[1:]):
         fail("a pull request build may not need a secret")
     if path.stem in ("release", "promote") and events != {"workflow_dispatch"}:
         fail(f"starts on {sorted(events)}; releases are started by hand only")
+    if path.stem == "promote":
+        inputs = on["workflow_dispatch"]["inputs"]
+        if inputs["percent"]["options"] != ["5", "25", "100"] or "stop" not in inputs["action"]["options"]:
+            fail("a release goes to 5, 25, 100 percent, and can be stopped")
     for name, job in flow["jobs"].items():
         if "timeout-minutes" not in job:
             fail(f"job {name} has no timeout-minutes")

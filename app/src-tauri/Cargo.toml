@@ -10,6 +10,10 @@ name = "voiceflow_lib"
 crate-type = ["rlib"]
 
 [features]
+default = ["updater"]
+# Looks for new versions and installs them. A package manager that does this itself (AUR, Nix) builds with
+# `--no-default-features`, and then none of it is in the program.
+updater = ["dep:vf-update"]
 # Serve the built frontend (`app/dist`) instead of `devUrl`; `tauri build` turns this on.
 custom-protocol = ["tauri/custom-protocol"]
 e2e = ["vf-output/file-sink"]
@@ -35,6 +39,7 @@ vf-platform = { path = "../../crates/vf-platform" }
 vf-store = { path = "../../crates/vf-store" }
 vf-stt = { path = "../../crates/vf-stt" }
 vf-text = { path = "../../crates/vf-text" }
+vf-update = { path = "../../crates/vf-update", optional = true }
 anyhow.workspace = true
 log.workspace = true
 serde.workspace = true

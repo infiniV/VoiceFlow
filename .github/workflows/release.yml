@@ -329,25 +329,25 @@ jobs:
           id=$(gpg --batch --list-secret-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')
           rpmsign --define "_gpg_name $id" --addsign dist/*.rpm
           gpg --armor --export "$id" > dist/voiceflow-rpm-key.asc
-      - name: Updater signatures
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          for f in dist/*.AppImage dist/*.deb dist/*.rpm dist/*-setup.exe dist/*.app.tar.gz; do
-            [ -e "$f" ] || continue # no macOS beta in this release
-            pnpm -C app exec tauri signer sign "$PWD/$f"
-          done
-      - name: Manifest and checksums
+      # What is signed names every package by its SHA-256, so one signature covers them all.
+      - name: Sign the release for the updater
         env:
           VERSION: ${{ needs.preflight.outputs.version }}
           BASE: ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ github.ref_name }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          node scripts/release/updater-manifest.mjs release dist "$VERSION" "$BASE" > release.json
+          pnpm -C app exec tauri signer sign "$PWD/release.json"
+          node scripts/release/updater-manifest.mjs list release.json release.json.sig crates/vf-update/update-key.pub > dist/updater.json
+      - name: Notes and checksums
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
         run: |
           scripts/release/notes.sh "$VERSION" > notes.md
           if ls dist/*.dmg >/dev/null 2>&1; then
             printf '\nThe macOS build is a beta: it is not yet used daily by anyone who works on it.\n' >> notes.md
           fi
-          node scripts/release/updater-manifest.mjs build dist "$VERSION" notes.md "$BASE" > dist/updater.json
           (cd dist && sha256sum -- * > SHA256SUMS)
           cat dist/SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

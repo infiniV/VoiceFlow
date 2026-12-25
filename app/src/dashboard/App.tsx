@@ -100,6 +100,7 @@ export function AppRoutes() {
   return (
     <>
       <CrashNotice />
+      <UpdateNotice />
       <Routes>
         <Route path="/onboarding" element={<OnboardingPage />} />
         <Route element={<Shell />}>
@@ -134,6 +135,30 @@ function CrashNotice() {
     if (!data) return;
     const see = () => void go.current("/settings/computer", { state: CRASHED });
     toast.push("VoiceFlow stopped by accident the last time. There is a report you can read and save.", { ms: 12 * 3_600_000, action: { label: "See the report", run: see } });
+  }, [data, toast]);
+  return null;
+}
+
+/** A copy from a package can't replace itself, so it says once per start and version that there is a new one. The
+ *  others install quietly and Settings has the news. */
+function UpdateNotice() {
+  const toast = useToast();
+  const { data, setData } = useLoad(() => commands.updates());
+  useEvent(events.updateEvent, setData);
+  const told = useRef("");
+  useEffect(() => {
+    const found = typeof data?.state === "object" ? data.state.Available : undefined;
+    if (!found || told.current === found.version) return;
+    told.current = found.version;
+    const says = (
+      <>
+        VoiceFlow {found.version} is available.{" "}
+        <a href={found.link} target="_blank" rel="noreferrer">
+          Get it here
+        </a>
+      </>
+    );
+    toast.push(says, { ms: 12 * 3_600_000 });
   }, [data, toast]);
   return null;
 }

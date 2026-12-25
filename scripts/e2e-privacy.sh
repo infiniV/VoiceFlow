@@ -239,7 +239,7 @@ call report_text | py 'sys.stdout.write(d["ok"])' >"$res/shown.txt"
 call report_save "{\"path\":\"$res/report.txt\"}" >/dev/null
 cmp -s "$res/shown.txt" "$res/report.txt" && pass "the_saved_report_is_the_shown_one" || fail "the_saved_report_is_the_shown_one"
 missing=""
-for part in "Version: " "System: " "Desktop: " "Speech model: $MODEL_ID" "hotkey: " "faults.rs:" "dictations, newest first" "delivered" "Log, the last" "Log of the speech worker"; do
+for part in "Version: " "System: " "Desktop: " "Updates: " "Speech model: $MODEL_ID" "hotkey: " "faults.rs:" "dictations, newest first" "delivered" "Log, the last" "Log of the speech worker"; do
   grep -qF -- "$part" "$res/report.txt" || missing="$missing [$part]"
 done
 is the_report_has_its_parts "$missing" ""

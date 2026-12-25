@@ -74,5 +74,9 @@ pub struct JobEvent {
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type, tauri_specta::Event)]
 pub struct CapabilitiesEvent(pub CapabilityReport);
 
+/// At most 4 Hz.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type, tauri_specta::Event)]
+pub struct UpdateEvent(pub vf_core::Updates);
+
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type, tauri_specta::Event)]
 pub struct LearnedEvent(pub DictionaryEntry);

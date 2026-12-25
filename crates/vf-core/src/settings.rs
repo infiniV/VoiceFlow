@@ -43,6 +43,8 @@ pub struct General {
     pub learning: bool,
     /// VoiceFlow uses no network at all. Everything that needs it says so.
     pub offline: bool,
+    /// Looks for a new version once a day and installs it on quit. Off: only when the user asks.
+    pub updates: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
@@ -275,7 +277,7 @@ impl Default for Settings {
 
 impl Default for General {
     fn default() -> Self {
-        General { onboarding_done: false, launch_at_login: false, learning: true, offline: false }
+        General { onboarding_done: false, launch_at_login: false, learning: true, offline: false, updates: true }
     }
 }
 
@@ -552,7 +554,13 @@ mod tests {
     fn every_field_changed() -> Settings {
         Settings {
             version: 7,
-            general: General { onboarding_done: true, launch_at_login: true, learning: false, offline: true },
+            general: General {
+                onboarding_done: true,
+                launch_at_login: true,
+                learning: false,
+                offline: true,
+                updates: false,
+            },
             hotkeys: Hotkeys {
                 hold: Some("Alt+Space".parse().unwrap()),
                 toggle: Some("Ctrl+Shift+F9".parse().unwrap()),

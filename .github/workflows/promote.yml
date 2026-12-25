@@ -1,18 +1,20 @@
 name: Promote
 
 # Started by hand only, and approved in the `release` environment.
-# Decides who gets offered which version. The state is two files on the `updates` branch, served by GitHub Pages:
+# Decides how many people get which version. The state is two files on the `updates` branch, served by GitHub Pages:
 # stable.json and beta.json. Every change is a commit, so the branch is the rollout history.
-#   offer     PERCENT of the channel is offered VERSION. Use 10, then 50, then 100.
-#   halt      stop offering the current version. People who already have it keep it.
-# There is no downgrade: settings and history may already be migrated. To undo a release, tag the old code as a higher
-# version and promote that at 100.
+#   offer     PERCENT of the channel gets VERSION: 5, then 25, then 100. A step can't be skipped, unless the version
+#             before it was stopped: then the fix may go to everyone at once.
+#   stop      nobody gets the current version any more, "Check now" included. People who have it keep it.
+# Copies look once a day, and every 6 hours while a downloaded version waits to be installed.
+# There is no downgrade: settings and history may already be migrated. To undo a release, stop it, tag the old code as a
+# higher version and offer that.
 on:
   workflow_dispatch:
     inputs:
       action:
         type: choice
-        options: [offer, halt]
+        options: [offer, stop]
         required: true
       channel:
         type: choice
@@ -22,9 +24,10 @@ on:
         description: X.Y.Z, needed for offer
         type: string
       percent:
+        description: for offer
         type: choice
-        options: ["1", "10", "50", "100"]
-        default: "10"
+        options: ["5", "25", "100"]
+        default: "5"
 
 permissions:
   contents: read
@@ -60,13 +63,13 @@ jobs:
       - name: Write the channel file
         run: |
           out="updates/$CHANNEL.json"
-          if [ "$ACTION" = halt ]; then
+          if [ "$ACTION" = stop ]; then
             node scripts/release/updater-manifest.mjs rollout "$out" 0 > new.json
           else
             [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "version is X.Y.Z" >&2; exit 1; }
             if [ "$CHANNEL" = stable ] && [[ "$VERSION" == *-* ]]; then echo "stable takes no pre-release" >&2; exit 1; fi
             gh release download "v$VERSION" --pattern updater.json --output manifest.json
-            node scripts/release/updater-manifest.mjs rollout manifest.json "$PERCENT" > new.json
+            node scripts/release/updater-manifest.mjs rollout manifest.json "$PERCENT" crates/vf-update/update-key.pub "$out" > new.json
           fi
           mv new.json "$out"
       - name: Commit
@@ -76,7 +79,8 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add "$CHANNEL.json"
           git diff --cached --quiet && { echo "nothing changed"; exit 0; }
-          git commit -m "$CHANNEL: $ACTION ${VERSION:-} at ${PERCENT}%"
+          if [ "$ACTION" = stop ]; then what="stop"; else what="offer $VERSION to $PERCENT percent"; fi
+          git commit -m "$CHANNEL: $what"
           git push
       - name: Mark as the latest release
         if: inputs.action == 'offer' && inputs.channel == 'stable' && inputs.percent == '100'

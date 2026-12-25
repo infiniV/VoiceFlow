@@ -44,4 +44,5 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [Meeting Mode](./meeting-mode.md) covers recording mic + loopback from files, pause/resume, stereo WAV, transcription with Me/Them, export.
 - [File transcription CLI](./transcribe-cli.md) covers `voiceflow transcribe <file>` in every format, without an instance.
 - [Privacy](./privacy.md) covers staying offline, where a text went, the problem report, the crash notice and "Erase everything".
+- [Updates](./updates.md) covers who gets a release, what is refused, waiting while somebody talks, and an AppImage that replaces itself.
 - [Model management](./model-management.md) covers the catalog, selecting a model, importing a custom GGUF and deleting it.

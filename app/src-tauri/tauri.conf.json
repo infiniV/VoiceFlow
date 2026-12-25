@@ -41,11 +41,5 @@
       }
     },
     "createUpdaterArtifacts": false
-  },
-  "plugins": {
-    "updater": {
-      "endpoints": [],
-      "pubkey": ""
-    }
   }
 }
