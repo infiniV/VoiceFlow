@@ -81,7 +81,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2025]
+        os: [ubuntu-24.04, windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -115,7 +115,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2025]
+        os: [ubuntu-24.04, windows-2025]
         lane: [clippy, test]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -143,6 +143,38 @@ jobs:
           shared-key: ${{ matrix.lane }}
           save-if: ${{ needs.changes.outputs.save == 'true' }}
       - run: bash scripts/check.sh ${{ matrix.lane }}
+
+  # All three lanes in one job. GitHub gives this account one macOS runner within seconds, and lets a second and third job
+  # wait for minutes, or drops them after fifteen.
+  macos:
+    name: check (macos-15)
+    needs: changes
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: app/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+      - run: pnpm -C app install --frozen-lockfile
+      - if: needs.changes.outputs.code == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: check
+          save-if: ${{ needs.changes.outputs.save == 'true' }}
+      - if: needs.changes.outputs.code == 'true'
+        run: bash scripts/check.sh
+      - if: needs.changes.outputs.code != 'true'
+        run: bash scripts/check.sh text
 
   # The headless app on Linux. A job runs its parts one after the other: the speech model needs the whole runner, and beside
   # another part the app rightly gives up on live words, or on a speech worker that answers late.
@@ -275,7 +307,7 @@ jobs:
   # Green only when every job above is. A job may be left out only because nothing but pages changed.
   result:
     if: always()
-    needs: [changes, packaging, text, rust, e2e, shipped-linux, shipped-windows]
+    needs: [changes, packaging, text, rust, macos, e2e, shipped-linux, shipped-windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
