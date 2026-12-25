@@ -161,10 +161,10 @@ to the internet for these things only:
 | You download a speech model | huggingface.co, or hf-mirror.com if that fails | Nothing about you or your text |
 | You turned on "Rewrite with AI" (off at first) | The service you picked, or a program on your computer such as Ollama | The text of the dictation, the name of the app you talk to, your learned words, your instruction and your key for the service |
 | You press "Summarize" on a meeting | The same | The transcript and your key |
+| Once a day it looks for a new version of itself. You can turn this off in Settings | GitHub | Which version you have. Like every site, GitHub sees your internet address |
 
 - Every new dictation says whether its text stayed on this computer or which service got it.
 - "Stay offline" in Settings stops all of it, also an AI service on your own computer such as Ollama. Dictation works as before.
-- VoiceFlow does not look for new versions of itself: that part is off until the project has a key to sign them with.
 - Recordings of dictations are deleted after a day unless you star them. Dictations stay until you delete them or set a limit
   with "Keep dictations for".
 - Keys for AI services are in the keyring of your system, not in a file of VoiceFlow.
