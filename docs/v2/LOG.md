@@ -359,3 +359,14 @@ Notes on the last fixes:
 - The Linux job in CI lacked `strace`, `squashfs-tools`, `fuse3` and `tmux`, which `agent-e2e.sh` needs. `lint-workflows.sh` now checks it.
 - `check-isolation.sh` still erased everything the way it was called before U18, so that step failed, and it hid the message. "Erase everything" itself was fine. Only CI ran the script; `agent-e2e.sh` runs it now.
 - `LAPTOP-CHECKS.md` starts with the ten checks to do first.
+
+| Unit | Commit | Verdict | Evidence |
+|---|---|---|---|
+| Live words in the pill | merge: v2n-live-words | VERIFIED headless on the processor; a real graphics card, microphone, screen and the pill in WebKitGTK NOT VERIFIED (`LAPTOP-CHECKS.md`, first table) | Asked for by the operator on 2026-12-25 (`redo/DECISIONS.md`). Films, pictures and numbers: `evidence/live-words/`. The final text is the same byte for byte in 232 of 232 clips and in the app. Release to text: 152 ms with and without, twenty takes each. No words for silence, room noise and key taps. A cancelled take leaves no word on the disk. `scripts/check.sh` exit 0, `scripts/agent-e2e.sh` 235 PASS, `shipped-features.sh` and `cross-check.sh` pass. The merge has the same tree. |
+
+Notes on live words:
+- An engine can't always stop in the middle of a look. After two looks in a row of more than 300 ms the take shows the light alone; the next take tries once without showing anything.
+- While a long file or a meeting is written down, that comes first and the pill shows no words.
+- Numbers and spelled names often show as words and come out as digits in the text. Whispered words are wrong more often, about one in six.
+- The words that the pill shows may lack the last one or two: they are still being checked when the key comes up.
+- Found and not fixed: the U9 row in `LAPTOP-CHECKS.md` says Esc cancels a take, but no key does, only `voiceflow ptt cancel`. `agent-e2e.sh` prints two different checks under the name `isolation`.
