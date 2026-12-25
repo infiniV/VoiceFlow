@@ -20,7 +20,7 @@ Key 0x5B $true; Key 0x11 $true
 $listen.WaitForExit()
 $events = Get-Content -Raw "$Out/listen.txt"
 $events
-Check ($events -match 'Pressed\(Hold\)' -and $events -match 'Released\(Hold\)') 'hold hotkey: press and release'
+Check ($events -match 'Down\(Hold\)' -and $events -match 'Up \{ action: Hold') 'hold hotkey: press and release'
 
 # A WinForms text box in a separate process stands in for the target app and writes what it received to a file.
 $text = "VoiceFlow h$([char]0xE9)llo w$([char]0xF6)rld"
@@ -40,7 +40,7 @@ Get-Content "$Out/deliver.txt"
 $form.WaitForExit()
 $got = if (Test-Path "$Out/received.txt") { [IO.File]::ReadAllText((Resolve-Path "$Out/received.txt")) } else { '' }
 Check ($got -eq $text) "paste into a text box (got '$got')"
-Check ((Get-Content -Raw "$Out/deliver.txt") -match 'focused_app: Some') 'focused app'
+Check ((Get-Content -Raw "$Out/deliver.txt") -match 'target Some\(.*AppId\("pwsh.exe"\)') 'focused app'
 
 # The app itself. A file plays instead of the microphone, and no speech model is there: the pill shows that VoiceFlow
 # listens all the same.
