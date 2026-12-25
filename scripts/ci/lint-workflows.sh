@@ -67,6 +67,8 @@ for path in map(Path, sys.argv[1:]):
         fail("a pull request build may not need a secret")
     if path.stem in ("release", "promote") and events != {"workflow_dispatch"}:
         fail(f"starts on {sorted(events)}; releases are started by hand only")
+    if path.stem == "release" and "!contains(needs.*.result, 'cancelled')" not in flow["jobs"]["sign"]["if"]:
+        fail("job sign also runs when a build was cancelled, so a release could miss files")
     if path.stem == "promote":
         inputs = on["workflow_dispatch"]["inputs"]
         if inputs["percent"]["options"] != ["5", "25", "100"] or "stop" not in inputs["action"]["options"]:
