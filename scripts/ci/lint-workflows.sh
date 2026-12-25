@@ -76,6 +76,8 @@ for path in map(Path, sys.argv[1:]):
             fail(f"job {name} has no timeout-minutes")
         if paid := [str(one) for one in runners(job) if not isinstance(one, str) or one not in FREE]:
             fail(f"job {name} runs on {', '.join(paid)}, which is not in the list of free runners")
+        if any("rust-cache@" in step.get("uses", "") for step in job.get("steps", [])) and "-DGGML_NATIVE=OFF" not in str((flow.get("env") or {}).get("CMAKE_ARGS")):
+            fail(f"job {name} caches builds, but the speech library in them fits only the processor that built it; set CMAKE_ARGS: -DGGML_NATIVE=OFF for the workflow")
         for step in job.get("steps", []):
             if "actions/upload-artifact@" in step.get("uses", "") and path.stem != "release" and not 1 <= int((step.get("with") or {}).get("retention-days", 90)) <= 7:
                 fail(f"job {name} keeps its files longer than a week; give upload-artifact a retention-days of 7 or less")

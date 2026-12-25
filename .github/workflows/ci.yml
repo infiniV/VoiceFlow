@@ -24,6 +24,9 @@ defaults:
 env:
   # Nobody attaches a debugger here. A panic still names its file and line; compiling, linking and the caches get smaller.
   CARGO_PROFILE_DEV_DEBUG: 0
+  # The speech library is otherwise built for the very processor that compiles it. The runners have different ones, so from
+  # a cache it would be slow on the next runner or crash there. This is AVX2, which all of them have.
+  CMAKE_ARGS: -DGGML_NATIVE=OFF
 
 # Everything starts at once; `result` is the one to look at. The systems do not wait for each other.
 jobs:
@@ -204,7 +207,9 @@ jobs:
           VF_AGENT_JFK: /home/runner/vf-models/jfk.wav
           VF_AGENT_RESULTS: ${{ runner.temp }}/e2e
           XDG_RUNTIME_DIR: ${{ runner.temp }}
-        run: bash scripts/agent-e2e.sh ${{ matrix.parts }}
+        run: |
+          grep -m1 'model name' /proc/cpuinfo # the live words depend on how fast it is
+          bash scripts/agent-e2e.sh ${{ matrix.parts }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
