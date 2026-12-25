@@ -22,8 +22,12 @@ const HANG_SAMPLE: f32 = 7.0;
 const CRASH_SAMPLE: f32 = 6.0;
 /// Each second of this takes 50 ms, and a stopper stops it.
 const SLOW_SAMPLE: f32 = 5.0;
+/// Nothing comes back for three seconds, unless a stopper stops it.
+const STICKY_SAMPLE: f32 = 4.0;
 /// Fails or hangs only as long as the file named in the language option exists; the decode deletes it.
 const ONCE: &str = "once:";
+
+const FRAME: usize = 512;
 
 const QUICK: Limits = Limits {
     tick: Duration::from_millis(50),
@@ -38,6 +42,9 @@ const QUICK: Limits = Limits {
 struct Fake {
     gpu: bool,
     stop: Arc<AtomicBool>,
+    /// Has a voice gate, and hears two words a second.
+    hears: bool,
+    fed: usize,
 }
 
 fn hang() -> ! {
@@ -64,6 +71,7 @@ impl Engine for Fake {
         if name == "hangs.gguf" || (name == "hangs-once.gguf" && first(path)) {
             hang();
         }
+        self.hears = name == "hears.gguf";
         if name == "slow.gguf" {
             std::thread::sleep(Duration::from_millis(400));
         }
@@ -71,14 +79,26 @@ impl Engine for Fake {
         Ok(EngineInfo { model: spec.id.clone(), backend: backend.into(), load_ms: 1 })
     }
     fn decode(&mut self, pcm: &[f32], opts: &SttOptions, _: bool) -> Result<Decoded, Fault> {
-        if self.gpu && pcm.contains(&GPU_FAULT_SAMPLE) {
+        let accident =
+            || opts.vocabulary.first().and_then(|v| v.strip_prefix(ONCE)).is_none_or(|p| first(Path::new(p)));
+        if self.gpu && pcm.contains(&GPU_FAULT_SAMPLE) && accident() {
             return Err(Fault { message: "out of device memory".into(), gpu: true });
         }
         if self.gpu && pcm.contains(&GPU_ABORT_SAMPLE) {
             std::process::exit(134);
         }
-        let accident =
-            || opts.vocabulary.first().and_then(|v| v.strip_prefix(ONCE)).is_none_or(|p| first(Path::new(p)));
+        if pcm.contains(&STICKY_SAMPLE) && accident() {
+            for _ in 0..600 {
+                if self.stop.load(Ordering::SeqCst) {
+                    return Err(Fault::new("stopped"));
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        if self.hears {
+            let words: Vec<String> = (0..pcm.len() * 2 / RATE).map(|i| format!("w{i}")).collect();
+            return Ok(Decoded { text: words.join(" "), ..Default::default() });
+        }
         if pcm.contains(&HANG_SAMPLE) && accident() {
             hang();
         }
@@ -96,10 +116,13 @@ impl Engine for Fake {
         Ok(Decoded { text: format!("{} samples", pcm.len()), ..Default::default() })
     }
     fn vad_frame(&self) -> Option<usize> {
-        None
+        self.hears.then_some(FRAME)
     }
-    fn vad_feed(&mut self, _: &[f32]) -> Vec<f32> {
-        Vec::new()
+    fn vad_feed(&mut self, pcm: &[f32]) -> Vec<f32> {
+        self.fed += pcm.len();
+        let frames = self.fed / FRAME;
+        self.fed %= FRAME;
+        vec![if pcm.iter().any(|v| *v > 0.05) { 1.0 } else { 0.0 }; frames]
     }
     fn vad_reset(&mut self) {}
     fn vad_spans(&mut self, _: &[f32]) -> Option<Vec<(usize, usize)>> {
@@ -289,7 +312,7 @@ async fn feed(sup: &Supervisor, s: SessionId, pcm: &[f32]) -> anyhow::Result<()>
 
 async fn dictate(sup: &Supervisor, s: u64, pcm: &[f32], opts: SttOptions) -> anyhow::Result<String> {
     let s = SessionId(s);
-    sup.begin(s, opts).await?;
+    sup.begin(s, opts, false).await?;
     feed(sup, s, pcm).await?;
     Ok(sup.finish(s).await?.text)
 }
@@ -315,7 +338,7 @@ async fn a_killed_worker_fails_the_take_at_once_and_the_file_has_it() {
     assert_eq!(dictate(&w.sup, 1, &audio(1, 0.1), plain()).await.unwrap(), "16000 samples");
 
     let (s, pcm) = (SessionId(2), audio(1, 0.1));
-    w.sup.begin(s, plain()).await.unwrap();
+    w.sup.begin(s, plain(), false).await.unwrap();
     w.sup.push(s, pcm[..8_000].to_vec()).unwrap();
     let pid = w.pid();
     signal(pid, "-9");
@@ -390,7 +413,7 @@ async fn a_stopped_worker_is_found_while_the_user_talks() {
     let mut w = World::new("stopped");
     w.load("fake.gguf", ComputePref::Cpu).await;
     let (s, pcm) = (SessionId(1), audio(1, 0.1));
-    w.sup.begin(s, plain()).await.unwrap();
+    w.sup.begin(s, plain(), false).await.unwrap();
     let pid = w.pid();
     signal(pid, "-STOP");
     let t = Instant::now();
@@ -433,7 +456,7 @@ async fn a_crash_with_both_lanes_busy_loses_neither() {
     let mut job = w.start(w.meeting("fake", &slow, plain()));
     let p = job.first_piece().await;
     let s = SessionId(2);
-    w.sup.begin(s, plain()).await.unwrap();
+    w.sup.begin(s, plain(), false).await.unwrap();
     let pid = w.pid();
     signal(pid, "-9");
     assert!(feed_until_error(&w.sup, s).await);
@@ -474,7 +497,7 @@ async fn a_take_does_not_wait_for_a_meeting() {
     let mut worst = Duration::ZERO;
     for i in 0..5 {
         let s = SessionId(i);
-        w.sup.begin(s, plain()).await.unwrap();
+        w.sup.begin(s, plain(), false).await.unwrap();
         feed(&w.sup, s, &audio(1, 0.1)).await.unwrap();
         // The chunk that was running is still running.
         let t = Instant::now();
@@ -495,7 +518,7 @@ async fn a_meeting_waits_as_long_as_the_user_talks() {
     let mut job = w.start(w.meeting("fake", &slow, plain()));
     let p = job.first_piece().await;
     let s = SessionId(1);
-    w.sup.begin(s, plain()).await.unwrap();
+    w.sup.begin(s, plain(), false).await.unwrap();
     tokio::time::sleep(Duration::from_millis(1_800)).await;
     while job.pieces.try_recv().is_ok() {}
     tokio::time::sleep(Duration::from_millis(1_800)).await;
@@ -545,7 +568,7 @@ async fn new_settings_during_a_take_leave_it_one_outcome() {
     let mut job = w.start(w.meeting("fake", &slow, plain()));
     let p = job.first_piece().await;
     let (s, pcm) = (SessionId(1), audio(1, 0.1));
-    w.sup.begin(s, plain()).await.unwrap();
+    w.sup.begin(s, plain(), false).await.unwrap();
     feed(&w.sup, s, &pcm).await.unwrap();
     assert_eq!(w.load("fake.gguf", ComputePref::Gpu).await.backend, "vulkan:fake", "the running worker changed");
     assert!(w.sup.finish(s).await.is_err(), "the new worker never heard this take");
@@ -597,6 +620,73 @@ async fn unload_stops_the_worker_and_the_next_take_starts_one() {
     w.end().await;
 }
 
+/// Feeds `pcm` at twice the speed of speech, and returns the words that came meanwhile.
+async fn talk(sup: &Supervisor, s: SessionId, pcm: &[f32], opts: SttOptions, words: bool) -> String {
+    let mut heard = sup.words();
+    sup.begin(s, opts, words).await.unwrap();
+    for c in pcm.chunks(1600) {
+        sup.push(s, c.to_vec()).unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let mut out = String::new();
+    while let Ok((of, text)) = heard.try_recv() {
+        assert_eq!(of, s);
+        out += &text;
+    }
+    out
+}
+
+async fn words_come_while_the_user_talks_and_the_text_is_the_same() {
+    let mut w = World::new("words");
+    w.load("hears.gguf", ComputePref::Cpu).await;
+    let pcm = audio(4, 0.1);
+    let shown = talk(&w.sup, SessionId(1), &pcm, plain(), true).await;
+    let text = w.sup.finish(SessionId(1)).await.unwrap().text;
+    assert!(shown.starts_with(" w0 w1 w2") && text.starts_with(shown.trim()), "{shown:?} of {text:?}");
+    assert_eq!(talk(&w.sup, SessionId(2), &pcm, plain(), false).await, "", "nobody asked");
+    assert_eq!(w.sup.finish(SessionId(2)).await.unwrap().text, text);
+    assert_eq!(talk(&w.sup, SessionId(3), &vec![0.01; 4 * RATE], plain(), true).await, "", "nobody speaks");
+    w.sup.cancel(SessionId(3));
+    w.end().await;
+}
+
+async fn a_release_stops_a_look_at_once() {
+    let mut w = World::new("release");
+    w.load("hears.gguf", ComputePref::Cpu).await;
+    let pcm = audio(2, STICKY_SAMPLE);
+    for (i, end) in ["release", "late", "cancel"].into_iter().enumerate() {
+        let s = SessionId(i as u64);
+        let opts = w.once(end);
+        talk(&w.sup, s, &pcm, opts, true).await;
+        assert!(!w.dir.join(end).exists(), "a look is under way");
+        let t = Instant::now();
+        match end {
+            "release" => w.sup.hush(s),
+            "cancel" => w.sup.cancel(s),
+            _ => {}
+        }
+        if end == "cancel" {
+            assert_eq!(dictate(&w.sup, 9, &audio(1, 0.1), plain()).await.unwrap(), "w0 w1", "the next take");
+        } else {
+            assert_eq!(w.sup.finish(s).await.unwrap().text, "w0 w1 w2 w3", "{end}");
+        }
+        assert!(t.elapsed() < Duration::from_millis(150), "{end}: {:?}", t.elapsed());
+    }
+    assert_eq!(w.sup.restarts(), 0);
+    w.end().await;
+}
+
+async fn a_look_that_fails_costs_only_the_words() {
+    let mut w = World::new("look-fails");
+    assert_eq!(w.load("hears.gguf", ComputePref::Gpu).await.backend, "vulkan:fake");
+    let opts = w.once("fault");
+    assert_eq!(talk(&w.sup, SessionId(1), &audio(3, GPU_FAULT_SAMPLE), opts, true).await, "");
+    assert!(!w.dir.join("fault").exists(), "a look had the fault");
+    assert_eq!(w.sup.finish(SessionId(1)).await.unwrap().text, "w0 w1 w2 w3 w4 w5");
+    assert_eq!((w.sup.restarts(), w.sup.info().unwrap().backend.as_str()), (0, "vulkan:fake"));
+    w.end().await;
+}
+
 type Test = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
 
 macro_rules! tests {
@@ -628,6 +718,9 @@ fn main() {
         new_settings_during_a_take_leave_it_one_outcome,
         a_meeting_with_another_model_leaves_the_first_one_loaded,
         unload_stops_the_worker_and_the_next_take_starts_one,
+        words_come_while_the_user_talks_and_the_text_is_the_same,
+        a_release_stops_a_look_at_once,
+        a_look_that_fails_costs_only_the_words,
     ];
     // `kill -STOP` has no counterpart on Windows.
     let chosen = |name: &str| {

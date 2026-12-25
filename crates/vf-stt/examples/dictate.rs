@@ -106,22 +106,23 @@ fn main() -> anyhow::Result<()> {
             println!("text: {}", r.text);
             return anyhow::Ok(());
         }
-        let mut partials = sup.partials();
+        let mut words = sup.words();
         tokio::spawn(async move {
-            while let Ok((s, text)) = partials.recv().await {
-                println!("  partial[{}]: {text}", s.0);
+            while let Ok((s, text)) = words.recv().await {
+                println!("  words[{}]:{text}", s.0);
             }
         });
         let mut all_match = true;
         for run in 0..runs {
             let s = SessionId(run as u64 + 1);
-            sup.begin(s, SttOptions::default()).await?;
+            sup.begin(s, SttOptions::default(), true).await?;
             let start = tokio::time::Instant::now();
             for (i, chunk) in pcm.chunks(1600).enumerate() {
                 tokio::time::sleep_until(start + Duration::from_millis(100 * i as u64)).await;
                 sup.push(s, chunk.to_vec())?;
             }
             tokio::time::sleep_until(start + Duration::from_millis(100 * pcm.len().div_ceil(1600) as u64)).await;
+            sup.hush(s);
             let r = sup.finish(s).await?;
             let ok = normalize(&r.text) == normalize(EXPECTED);
             all_match &= ok;

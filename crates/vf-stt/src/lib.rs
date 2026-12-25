@@ -1,6 +1,8 @@
 //! `SpeechEngine` over a supervised `voiceflow stt-worker` child, the model catalog and the downloader.
 
 mod download;
+#[doc(hidden)]
+pub mod preview;
 mod process;
 pub mod protocol;
 #[doc(hidden)]

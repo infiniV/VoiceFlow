@@ -2,6 +2,7 @@
 //! `bench/stt/bench.py` prepares the clips and turns the lines into tables.
 //!
 //!     vf-bench run --manifest m.jsonl --model x.gguf --vad silero.gguf --out o.jsonl [--policy worker] [--compute gpu]
+//!                      with --live 1 also the live words of the pill, on a clock that counts the real decodes
 //!     vf-bench learn|rules --runs o.jsonl ...  the text layer over finished transcripts
 //!     vf-bench words ...    word timestamps for each clip
 //!     vf-bench probe ...    random windows of speech: how often is the transcript empty, and what recovers it
@@ -48,6 +49,11 @@ struct Row {
     /// Highest speech probability of the VAD over the clip, and the audio it called speech.
     voice_peak: f32,
     voice_ms: u64,
+    /// `--live 1`: what the pill showed while the clip played, with the time, and how long each look at the audio took.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    shown: Vec<(u64, String)>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    looks_ms: Vec<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]

@@ -1,8 +1,9 @@
 //! What the `stt-worker` does with audio: a long take is cut at its pauses, a meeting into chunks. `serve.rs` decides
 //! what comes first.
+use crate::preview::{Pace, Preview};
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use vf_core::{
     Channel, ComputePref, EngineInfo, ModelSpec, Piece, SessionId, SttOptions, SttResult, SttTimings, TimedText,
 };
@@ -133,6 +134,7 @@ pub struct Dictation {
     language: Option<String>,
     decode_ms: u64,
     fault: Option<Fault>,
+    preview: Option<Preview>,
 }
 
 impl Dictation {
@@ -149,7 +151,54 @@ impl Dictation {
             language: None,
             decode_ms: 0,
             fault: None,
+            preview: None,
         }
+    }
+
+    /// Lets [`Dictation::preview`] find words for the pill. Without a voice gate silence can't be told from speech, and
+    /// the model makes up words for silence.
+    pub fn with_preview(mut self, engine: &dyn Engine, pace: Pace) -> Dictation {
+        self.preview = engine.vad_frame().map(|frame| Preview::new(pace, frame));
+        self
+    }
+
+    /// The key came up: nobody looks at the pill for words any more.
+    pub fn hush(&mut self) {
+        self.preview = None;
+    }
+
+    pub fn pace(&self) -> Option<Pace> {
+        self.preview.as_ref().map(Preview::pace)
+    }
+
+    /// True when it is time for [`Dictation::preview`]. The take is `now` old.
+    pub fn wants_preview(&self, now: Duration) -> bool {
+        self.preview.as_ref().is_some_and(|p| p.due(now, self.pcm.len(), |r| r.end).is_some())
+    }
+
+    /// Decodes the last few seconds for the pill and returns the words to add there. The take does not notice. `stopped`
+    /// is asked right after the decode, as in [`Pages::step`], and `clock` says how old the take is.
+    pub fn preview(
+        &mut self,
+        engine: &mut dyn Engine,
+        clock: impl Fn() -> Duration,
+        stopped: impl FnOnce() -> bool,
+    ) -> String {
+        let Some(preview) = &mut self.preview else { return String::new() };
+        let (pcm, began) = (&self.pcm, clock());
+        let middle = |r: std::ops::Range<usize>| r.start + quietest(&pcm[r.clone()], r.len() / 2);
+        let Some(look) = preview.due(began, pcm.len(), middle) else { return String::new() };
+        let heard = engine.decode(&pcm[look.audio.clone()], &self.opts, false);
+        let now = clock();
+        match heard {
+            _ if stopped() => preview.stopped(now),
+            Ok(d) => return preview.answer(look, &d.text, now.saturating_sub(began), now),
+            Err(f) => {
+                log::warn!("stt-worker: no words for the pill in this take: {}", f.message);
+                preview.failed();
+            }
+        }
+        String::new()
     }
 
     pub(crate) fn id(&self) -> SessionId {
@@ -191,6 +240,9 @@ impl Dictation {
         for p in engine.vad_feed(&self.pcm[from..]) {
             self.frames_scored += 1;
             let frame_end = self.frames_scored * frame;
+            if let Some(preview) = &mut self.preview {
+                preview.frame(frame_end, p >= SPEECH);
+            }
             if p >= SPEECH {
                 self.last_speech_end = Some(frame_end);
                 continue;

@@ -19,7 +19,7 @@ pub struct Supervisor {
     exe: PathBuf,
     rt: Handle,
     limits: Limits,
-    partials: broadcast::Sender<(SessionId, String)>,
+    words: broadcast::Sender<(SessionId, String)>,
     state: Mutex<State>,
     jobs: AtomicU64,
 }
@@ -120,8 +120,8 @@ impl Supervisor {
 
     #[doc(hidden)]
     pub fn with_limits(exe: PathBuf, rt: Handle, limits: Limits) -> Supervisor {
-        let (partials, state) = (broadcast::channel(64).0, Mutex::default());
-        Supervisor { exe, rt, limits, partials, state, jobs: AtomicU64::new(1) }
+        let (words, state) = (broadcast::channel(64).0, Mutex::default());
+        Supervisor { exe, rt, limits, words, state, jobs: AtomicU64::new(1) }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -150,8 +150,9 @@ impl Supervisor {
         st.restarts
     }
 
-    pub fn partials(&self) -> broadcast::Receiver<(SessionId, String)> {
-        self.partials.subscribe()
+    /// More words of the take that is being recorded, as they are heard. For the pill: they are not the text.
+    pub fn words(&self) -> broadcast::Receiver<(SessionId, String)> {
+        self.words.subscribe()
     }
 
     /// Chooses the model for dictation and loads it. Does nothing if it is loaded. Another model or processor replaces
@@ -189,7 +190,7 @@ impl Supervisor {
             Some(p) => p.clone(),
             None => {
                 let main = st.main.as_ref().map(|m| m.spec.id.clone());
-                let p = Process::spawn(&self.exe, &self.rt, self.limits, main, self.partials.clone())?;
+                let p = Process::spawn(&self.exe, &self.rt, self.limits, main, self.words.clone())?;
                 let p = Arc::new(p);
                 st.process = Some(p.clone());
                 p
@@ -233,12 +234,13 @@ impl Supervisor {
         Err(last)
     }
 
-    pub async fn begin(&self, s: SessionId, opts: SttOptions) -> Result<()> {
+    /// `words`: look for words while the take is recorded, see [`Supervisor::words`].
+    pub async fn begin(&self, s: SessionId, opts: SttOptions, words: bool) -> Result<()> {
         self.state().try_gpu_again();
         // An unload may end the process between the two steps.
         for _ in 0..3 {
             let (using, info) = self.main().await?;
-            if using.process().begin(s, &info.model, opts.clone()).is_ok() {
+            if using.process().begin(s, &info.model, opts.clone(), words).is_ok() {
                 self.state().holds = Some((s, using.process().clone()));
                 return Ok(());
             }
@@ -255,6 +257,13 @@ impl Supervisor {
     /// Never waits. An error means the worker with this take is gone.
     pub fn push(&self, s: SessionId, pcm16k: Vec<f32>) -> Result<()> {
         self.holder(s)?.push(s, pcm16k)
+    }
+
+    /// The key came up: stops looking for words, before the last of the audio is here.
+    pub fn hush(&self, s: SessionId) {
+        if let Ok(process) = self.holder(s) {
+            process.hush(s);
+        }
     }
 
     pub async fn finish(&self, s: SessionId) -> Result<SttResult> {

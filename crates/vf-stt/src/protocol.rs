@@ -46,15 +46,20 @@ pub enum Request {
     Free {
         model: ModelId,
     },
-    /// One take at a time.
+    /// One take at a time. With `words` the worker looks for words to show while the take is recorded.
     Begin {
         s: SessionId,
         model: ModelId,
         opts: SttOptions,
+        words: bool,
     },
     Push {
         s: SessionId,
         pcm: Vec<f32>,
+    },
+    /// The key came up. No more [`Response::Words`]: what is left of the time belongs to the text.
+    Hush {
+        s: SessionId,
     },
     Finish {
         s: SessionId,
@@ -81,7 +86,10 @@ pub enum Request {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Response {
     Loaded(EngineInfo),
-    Partial {
+    /// A part of a long take is decoded. It says that the worker is not stuck.
+    Going,
+    /// More words of the take that is being recorded, for the pill and nothing else.
+    Words {
         s: SessionId,
         text: String,
     },
@@ -196,8 +204,9 @@ mod tests {
         let requests = vec![
             Request::Load { spec: spec(), path: "/m/m.gguf".into(), compute: ComputePref::Gpu },
             Request::Free { model: model.clone() },
-            Request::Begin { s, model: model.clone(), opts: opts.clone() },
+            Request::Begin { s, model: model.clone(), opts: opts.clone(), words: true },
             Request::Push { s, pcm: vec![0.0, -0.5, 0.25, f32::MIN_POSITIVE] },
+            Request::Hush { s },
             Request::Finish { s },
             Request::Cancel { s },
             file(What::Take, Lane::Live),
@@ -209,7 +218,8 @@ mod tests {
         let segments = vec![TimedText { start_ms: 0, end_ms: 1200, text: "hello world".into() }];
         let responses = vec![
             Response::Loaded(EngineInfo { model: spec().id, backend: "vulkan:RTX 3060".into(), load_ms: 900 }),
-            Response::Partial { s, text: "hello".into() },
+            Response::Going,
+            Response::Words { s, text: "hello".into() },
             Response::Final {
                 of: Key::Take(s),
                 result: SttResult {

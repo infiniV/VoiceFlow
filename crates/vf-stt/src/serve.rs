@@ -1,6 +1,8 @@
 //! The worker's order of work. One thread decodes; a take that is being recorded goes before every file, and a file
-//! gives way between two chunks. Whatever could keep that thread busy for long (loading a model, reading a meeting)
+//! gives way between two chunks. The words for the pill come last: they are looked for only while nothing else is to do,
+//! and anything but more audio stops that. Whatever could keep that thread busy for long (loading a model, reading a meeting)
 //! runs on a thread of its own.
+use crate::preview::Pace;
 use crate::protocol::{self, JobId, Key, Lane, Request, Response, What};
 use crate::worker::{Cuts, Dictation, Engine, Fault, Pages, Replay, Stopper};
 use std::collections::HashMap;
@@ -21,39 +23,57 @@ fn lock<T: ?Sized>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Stops the meeting chunk that is being decoded when a take ends meanwhile. The chunk is decoded again afterwards.
+/// A decode that may be stopped.
+#[derive(Clone, Copy, PartialEq)]
+enum Running {
+    /// Of a meeting. It is decoded again afterwards.
+    Chunk,
+    /// For the pill.
+    Look,
+}
+
+/// Stops what is being decoded when something comes that must not wait for it.
 #[derive(Default)]
 struct Brake {
-    /// Requests that must not wait, sent and not yet handled.
+    /// Requests other than audio, sent and not yet handled.
     waiting: u32,
-    running: Option<Stopper>,
+    running: Option<(Running, Stopper)>,
     pulled: bool,
 }
 
 impl Brake {
-    fn pull(&mut self) {
+    fn pull(&mut self, req: &Request) {
+        if is_audio(req) {
+            return;
+        }
         self.waiting += 1;
-        if let Some(stop) = &self.running {
+        if let Some((what, stop)) = &self.running
+            && (*what == Running::Look || cannot_wait(req))
+        {
             stop(true);
             self.pulled = true;
         }
     }
 
-    /// False when something is waiting, so the chunk should not start.
-    fn arm(&mut self, stopper: Option<Stopper>) -> bool {
+    /// False when something is waiting, so the decode should not start.
+    fn arm(&mut self, what: Running, stopper: Option<Stopper>) -> bool {
         if self.waiting == 0 {
-            self.running = stopper;
+            self.running = stopper.map(|s| (what, s));
         }
         self.waiting == 0
     }
 
-    /// True when the chunk was stopped, or may have been.
+    /// True when the decode was stopped, or may have been.
     fn release(&mut self) -> bool {
-        if let Some(stop) = self.running.take() {
+        if let Some((_, stop)) = self.running.take() {
             stop(false);
         }
         std::mem::take(&mut self.pulled)
     }
+}
+
+fn is_audio(req: &Request) -> bool {
+    matches!(req, Request::Push { .. })
 }
 
 fn cannot_wait(req: &Request) -> bool {
@@ -123,13 +143,27 @@ fn send(out: &Out, r: &Response) -> bool {
     protocol::write_frame(&mut *lock(out), r).is_ok()
 }
 
+/// What to do while no request waits.
+#[derive(Clone, Copy)]
+enum Next {
+    File(usize),
+    Look,
+}
+
+struct Take {
+    model: ModelId,
+    dictation: Dictation,
+    began: Instant,
+}
+
 struct Worker {
     make: Maker,
     out: Out,
     brake: Arc<Mutex<Brake>>,
     tx: Sender<Event>,
     models: HashMap<ModelId, Box<dyn Engine>>,
-    take: Option<(ModelId, Dictation)>,
+    paces: HashMap<ModelId, Pace>,
+    take: Option<Take>,
     files: Vec<File>,
 }
 
@@ -151,7 +185,8 @@ pub fn serve(
             gone();
         });
     }
-    Worker { make, out, brake, tx, models: HashMap::new(), take: None, files: Vec::new() }.run(&rx)
+    let (models, paces) = Default::default();
+    Worker { make, out, brake, tx, models, paces, take: None, files: Vec::new() }.run(&rx)
 }
 
 fn read(mut input: impl Read, tx: &Sender<Event>, out: &Out, brake: &Mutex<Brake>) {
@@ -168,9 +203,7 @@ fn read(mut input: impl Read, tx: &Sender<Event>, out: &Out, brake: &Mutex<Brake
                 }
             }
             Ok(req) => {
-                if cannot_wait(&req) {
-                    lock(brake).pull();
-                }
+                lock(brake).pull(&req);
                 if tx.send(Event::Request(req)).is_err() {
                     return;
                 }
@@ -203,7 +236,8 @@ impl Worker {
                 (Some(Event::End(code)), _) => return code,
                 (Some(Event::Request(Request::Shutdown)), _) => return 0,
                 (Some(e), _) => self.handle(e),
-                (None, Some(at)) => self.step(at),
+                (None, Some(Next::File(at))) => self.step(at),
+                (None, Some(Next::Look)) => self.look(),
                 (None, None) => true,
             };
             if !ok {
@@ -212,11 +246,13 @@ impl Worker {
         }
     }
 
-    /// The file to go on with now.
-    fn ready(&self) -> Option<usize> {
+    fn ready(&self) -> Option<Next> {
         let can = |f: &File| f.work.is_some() && (f.lane == Lane::Live || self.take.is_none());
         let files = self.files.iter().enumerate().filter(|(_, f)| can(f));
-        files.min_by_key(|(_, f)| f.rank()).map(|(i, _)| i)
+        if let Some((at, _)) = files.min_by_key(|(_, f)| f.rank()) {
+            return Some(Next::File(at));
+        }
+        self.take.as_ref().filter(|t| t.dictation.wants_preview(t.began.elapsed())).map(|_| Next::Look)
     }
 
     fn answer(&self, of: Key, result: Result<SttResult, Fault>) -> bool {
@@ -233,7 +269,7 @@ impl Worker {
     fn handle(&mut self, event: Event) -> bool {
         match event {
             Event::Request(req) => {
-                if cannot_wait(&req) {
+                if !is_audio(&req) {
                     lock(&self.brake).waiting -= 1;
                 }
                 self.request(req)
@@ -269,6 +305,7 @@ impl Worker {
         match req {
             Request::Load { spec, path, compute } => {
                 self.models.remove(&spec.id);
+                self.paces.remove(&spec.id);
                 let (make, tx) = (self.make.clone(), self.tx.clone());
                 let load = move || {
                     let mut engine = make();
@@ -285,28 +322,36 @@ impl Worker {
                 self.models.remove(&model);
                 true
             }
-            Request::Begin { s, model, opts } => {
+            Request::Begin { s, model, opts, words } => {
                 if let Some(e) = self.models.get_mut(&model) {
                     e.vad_reset();
-                    self.take = Some((model, Dictation::new(s, opts, Cuts::default())));
+                    let mut dictation = Dictation::new(s, opts, Cuts::default());
+                    // What can't be stopped would keep the text waiting.
+                    if words && e.stopper().is_some() {
+                        dictation = dictation.with_preview(&**e, self.paces.get(&model).copied().unwrap_or_default());
+                    }
+                    self.take = Some(Take { model, dictation, began: Instant::now() });
                 } else {
                     log::error!("stt-worker: a take for a model that is not loaded: {}", model.0);
                 }
                 true
             }
             Request::Push { s, pcm } => {
-                let Some((model, take)) = self.take.as_mut().filter(|(_, t)| t.id() == s) else { return true };
-                let Some(engine) = self.models.get_mut(model) else { return true };
-                if !take.push(&mut **engine, pcm) {
-                    return true;
+                let Some(take) = self.take.as_mut().filter(|t| t.dictation.id() == s) else { return true };
+                let Some(engine) = self.models.get_mut(&take.model) else { return true };
+                !take.dictation.push(&mut **engine, pcm) || send(&self.out, &Response::Going)
+            }
+            Request::Hush { s } => {
+                if let Some(take) = self.take.as_mut().filter(|t| t.dictation.id() == s) {
+                    take.dictation.hush();
                 }
-                send(&self.out, &Response::Partial { s, text: take.text() })
+                true
             }
             Request::Finish { s } => {
                 let received = Instant::now();
-                let result = match self.take.take_if(|(_, t)| t.id() == s) {
-                    Some((model, take)) => match self.models.get_mut(&model) {
-                        Some(engine) => take.finish(&mut **engine, received),
+                let result = match self.take.take_if(|t| t.dictation.id() == s) {
+                    Some(take) => match self.models.get_mut(&take.model) {
+                        Some(engine) => take.dictation.finish(&mut **engine, received),
                         None => Err(Fault::new("no model loaded")),
                     },
                     None => Err(Fault::new(format!("no take {}", s.0))),
@@ -314,8 +359,8 @@ impl Worker {
                 self.answer(Key::Take(s), result)
             }
             Request::Cancel { s } => {
-                if let Some((model, _)) = self.take.take_if(|(_, t)| t.id() == s)
-                    && let Some(engine) = self.models.get_mut(&model)
+                if let Some(take) = self.take.take_if(|t| t.dictation.id() == s)
+                    && let Some(engine) = self.models.get_mut(&take.model)
                 {
                     engine.vad_reset();
                 }
@@ -347,6 +392,21 @@ impl Worker {
         }
     }
 
+    /// Looks for more words of the take that is being recorded.
+    fn look(&mut self) -> bool {
+        let Some(take) = &mut self.take else { return true };
+        let Some(engine) = self.models.get_mut(&take.model) else { return true };
+        if !lock(&self.brake).arm(Running::Look, engine.stopper()) {
+            return true;
+        }
+        let (dictation, began) = (&mut take.dictation, take.began);
+        let text = dictation.preview(&mut **engine, || began.elapsed(), || lock(&self.brake).release());
+        if let Some(pace) = dictation.pace() {
+            self.paces.insert(take.model.clone(), pace);
+        }
+        text.is_empty() || send(&self.out, &Response::Words { s: dictation.id(), text })
+    }
+
     /// Decodes one chunk of a file.
     fn step(&mut self, at: usize) -> bool {
         let file = &mut self.files[at];
@@ -357,7 +417,7 @@ impl Worker {
         match &mut file.work {
             Some(Work::Pages(pages)) => {
                 if !pages.is_done() {
-                    if !lock(&self.brake).arm(engine.stopper()) {
+                    if !lock(&self.brake).arm(Running::Chunk, engine.stopper()) {
                         return true;
                     }
                     let result = pages.step(&mut **engine, &file.opts, || lock(&self.brake).release());
