@@ -28,6 +28,8 @@ impl From<anyhow::Error> for Failure {
 
 /// Returns the process exit code. The transcript goes to stdout or `out`; progress and errors go to stderr.
 pub fn run(file: PathBuf, format: ExportFormat, model: Option<ModelId>, out: Option<PathBuf>) -> i32 {
+    let typed_in = typed_in(|name| std::env::var_os(name).map(PathBuf::from), std::env::current_exe().ok());
+    let (file, out) = (typed_in.join(file), out.map(|o| typed_in.join(o)));
     let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
         Ok(rt) => rt,
         Err(e) => {
@@ -46,6 +48,13 @@ pub fn run(file: PathBuf, format: ExportFormat, model: Option<ModelId>, out: Opt
             1
         }
     }
+}
+
+/// The folder that the names on the command line start from. An AppImage moves into itself before we run, and leaves the
+/// folder it was started in as `OWD`. A program that it starts inherits both names, so they count only from inside it.
+fn typed_in(var: impl Fn(&str) -> Option<PathBuf>, exe: Option<PathBuf>) -> PathBuf {
+    let inside = var("APPDIR").zip(exe).is_some_and(|(dir, exe)| dir.canonicalize().is_ok_and(|d| exe.starts_with(d)));
+    var("OWD").filter(|_| inside).unwrap_or_default()
 }
 
 async fn transcribe(
@@ -168,5 +177,25 @@ struct RemoveOnDrop(PathBuf);
 impl Drop for RemoveOnDrop {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_start_from_the_folder_the_user_is_in() {
+        let mount = std::env::temp_dir().canonicalize().unwrap();
+        let owd = PathBuf::from("/home/me/notes");
+        let var = |name: &str| match name {
+            "APPDIR" => Some(mount.clone()),
+            "OWD" => Some(owd.clone()),
+            _ => None,
+        };
+        assert_eq!(typed_in(var, Some(mount.join("usr/bin/voiceflow"))), owd);
+        // Started by a program from another AppImage, and started without one.
+        assert_eq!(typed_in(var, Some("/usr/bin/voiceflow".into())), PathBuf::new());
+        assert_eq!(typed_in(|_| None, Some("/usr/bin/voiceflow".into())), PathBuf::new());
     }
 }

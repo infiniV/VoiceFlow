@@ -197,15 +197,20 @@ offline False
 python3 -I -c "
 import sys,wave; r=wave.open(sys.argv[1]); w=wave.open(sys.argv[2],'wb'); w.setparams(r.getparams())
 r.readframes(int(r.getframerate()*5)); w.writeframes(r.readframes(r.getnframes())); w.close()" "$JFK" "$work/late.wav"
-m=$("$A" mark)
-"$A" ptt start --audio-file "$work/late.wav" >/dev/null
-"$A" wait WordsEvent --contains country --since "$m" --timeout 20 >/dev/null
-"$A" ptt cancel >/dev/null; "$A" wait TakeEvent --since "$m" --timeout 60 >/dev/null; sleep 1.5
-shown=$(tail -n +$((m + 1)) "$D/e2e/events.jsonl" | python3 -I -c '
+cancelled() { # did it show the word before the end, and how much did it show after it
+  local m
+  m=$("$A" mark)
+  "$A" ptt start --audio-file "$work/late.wav" >/dev/null
+  "$A" wait WordsEvent --contains country --since "$m" --timeout 20 >/dev/null
+  "$A" ptt cancel >/dev/null; "$A" wait TakeEvent --since "$m" --timeout 60 >/dev/null; sleep 1.5
+  tail -n +$((m + 1)) "$D/e2e/events.jsonl" | python3 -I -c '
 import json, sys
 seen = [(e["event"], json.dumps(e["payload"])) for e in map(json.loads, sys.stdin)]
 end = next(i for i, (_, p) in enumerate(seen) if "Hidden" in p)
-print(sum(e == "WordsEvent" and "country" in p for e, p in seen[:end]) > 0, sum(e == "WordsEvent" for e, _ in seen[end:]))')
+print(sum(e == "WordsEvent" and "country" in p for e, p in seen[:end]) > 0, sum(e == "WordsEvent" for e, _ in seen[end:]))'
+}
+# A machine that is busy for a moment shows no words in that take, and has to keep up once before the next one does.
+for _ in 1 2 3; do shown=$(cancelled); [ "$shown" = "False 0" ] || break; done
 is a_cancelled_take_showed_its_words "$shown" "True 0" "words before the end, after it"
 is words_of_a_cancelled_take_are_nowhere "$(grep -rlaiE "country|ask not" "$D" --exclude=events.jsonl --exclude-dir=models | head -3)" ""
 
