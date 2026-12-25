@@ -1,18 +1,20 @@
 # Working on VoiceFlow
 
 VoiceFlow 2.0 is a [Tauri](https://tauri.app) app: Rust in `crates/` and `app/src-tauri/`, React in `app/src/`.
-[docs/architecture.md](docs/architecture.md) says how the parts fit. [docs/README.md](docs/README.md) says what else is written
+[docs/architecture.md](docs/architecture.md) says how the parts fit. [docs/README.md](docs/README.md) says what else is
+written
 down.
 
-**A build from a checkout never touches your real history.** It is "VoiceFlow Dev", with a folder, keys and an orange tray icon
-of its own, and it never starts at login. On Linux it adds a "VoiceFlow Dev" entry to your launcher. Only `VOICEFLOW_CHANNEL=release` makes a build that opens the folder of an installed
-VoiceFlow.
+**A build from a checkout never touches your real history.** It is "VoiceFlow Dev", with a folder, keys and an orange tray
+icon
+of its own, and it never starts at login. On Linux it adds an entry with that name to your launcher. Only
+`VOICEFLOW_CHANNEL=release` makes a build that opens the folder of an installed VoiceFlow.
 
 ## What you need
 
 - Rust, stable, 1.88 or newer, with `clippy` and `rustfmt` ([rustup.rs](https://rustup.rs))
 - Node 24 and [pnpm](https://pnpm.io)
-- About 15 GB of free disk space for the build
+- Plan for 15 GB of free disk space
 - On Linux, these system packages:
 
 **Ubuntu 24.04** (this list is what the CI installs):
@@ -25,14 +27,17 @@ sudo apt install build-essential pkg-config git curl \
   clang cmake ninja-build dbus python3-numpy strace
 ```
 
-**Debian 12**: the same names, and `libclang-dev`. `scripts/release/linux-deps.sh` is what the release build uses; it changes the system it runs on, so
+**Debian 12**: the same names, and `libclang-dev`. `scripts/release/linux-deps.sh` is what the release build uses; it
+changes the system it runs on, so
 give it a container.
 
-**Fedora and Arch**: nobody has written down a list that was tried. Look for the packages with the same libraries. If you get it
+**Fedora and Arch**: nobody has written down a list that was tried. Look for the packages with the same libraries. If you
+get it
 to build, a pull request with the list is welcome.
 
 **Windows and macOS**: `.github/workflows/ci.yml` builds on GitHub's own `windows-2025` and `macos-15` machines and installs
-nothing there but Rust, Node and pnpm. They come with the C++ tools of Visual Studio or Xcode and with CMake, which you need too.
+nothing there but Rust, Node and pnpm. They come with the C++ tools of Visual Studio or Xcode and with CMake, which you need
+too.
 Nobody has written down what a fresh computer needs.
 
 ## First build
@@ -44,13 +49,14 @@ pnpm -C app install
 pnpm -C app tauri dev
 ```
 
-The first build takes several minutes, because it also compiles the speech engine. Then VoiceFlow Dev opens, and a change
+The first build can take many minutes, because it also compiles the speech engine. Then VoiceFlow Dev opens, and a change
 in `app/src/` shows at once.
 
 Two parts are off in a plain build, because they need more from your system. Add them with `--features`:
 
 - `layer-shell`: the pill at the edge of the screen on Linux. Needs `libgtk-layer-shell-dev`.
-- `vulkan`: speech on the graphics chip on Linux and Windows. Needs the Vulkan headers and `glslc`. Those of Debian 12 are too old.
+- `vulkan`: speech on the graphics chip on Linux and Windows. Needs the Vulkan headers and `glslc`. Those of Debian 12 are
+  too old.
 
 ```bash
 pnpm -C app tauri dev --features layer-shell
@@ -101,7 +107,8 @@ system and writing down what happened helps as much as code.
 
 ## Commits and pull requests
 
-- Commits: `type(scope): what is different now`, for example `fix(hotkeys): the modifier count is read on Linux only`. Types in
+- Commits: `type(scope): what is different now`, for example `fix(hotkeys): the modifier count is read on Linux only`. Types
+  in
   use: `feat`, `fix`, `test`, `docs`, `chore`. The scope can be left out.
 - Pull requests go to `main`. Say why, what changed, and how you checked it. Say plainly what you could not check.
 - Never put a real dictation, a name or a key into a test, a picture or an issue.
