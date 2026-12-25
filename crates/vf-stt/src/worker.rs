@@ -118,6 +118,8 @@ const PART_SILENCE: usize = RATE / 2;
 /// Quiet that ends a part, and what is kept of it on both sides.
 const PART_PAUSE: usize = RATE / 2;
 const PART_PAD: usize = RATE / 5;
+/// Shorter audio has not enough quiet in it to drown a word: there the model is right that nobody speaks.
+const LOOK_FROM: usize = 5 * RATE / 2;
 /// The longest second look. A take that needs more says that it was not understood.
 const LOOK_LIMIT: Duration = Duration::from_secs(3);
 
@@ -154,8 +156,11 @@ fn hear(voices: &mut Vec<Voice>, start: usize, end: usize) {
     }
 }
 
-/// What to decode alone of `start..end`, relative to it.
+/// What to decode alone of `start..end`, relative to it. Nothing if there is no use in it.
 fn parts(voices: &[Voice], start: usize, end: usize) -> Vec<(usize, usize)> {
+    if end.saturating_sub(start) < LOOK_FROM {
+        return Vec::new();
+    }
     let inside = voices.iter().filter(|v| v.voiced >= PART_VOICE && v.start < end && v.end > start);
     inside.map(|v| (v.start.saturating_sub(PART_PAD).max(start) - start, (v.end + PART_PAD).min(end) - start)).collect()
 }
@@ -904,6 +909,8 @@ mod tests {
         let clicks = [quiet(1_000), tone(150), quiet(900), tone(100), quiet(1_000)].concat();
         assert_eq!(take(&mut e, Cuts::default(), &clicks, 1600).text, "");
         assert_eq!(e.decodes.len(), 1, "a click in the quiet became a word: {:?}", e.decodes);
+        let tap = [quiet(900), tone(400), quiet(1_000)].concat();
+        assert_eq!(take(&mut e, Cuts::default(), &tap, 1600).text, "", "nor a noise in a short tap: {:?}", e.decodes);
     }
 
     #[test]

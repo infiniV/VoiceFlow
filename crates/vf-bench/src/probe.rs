@@ -71,13 +71,16 @@ fn whole(id: &str, set: &str, x: &[f32], retry_all: bool, asr: &mut Asr, vad: &m
                 _ => parts.push((a, b)),
             }
         }
+        let silence = |n: usize| vec![0.0; n];
         let scores = vad.scores(x)?;
         for &(a, b) in &parts {
             let frames = &scores[a / vad.frame..b.div_ceil(vad.frame).min(scores.len())];
             let voiced = frames.iter().filter(|p| **p >= SPEECH).count() * vad.frame;
-            let alone = asr.decode(&x[a.saturating_sub(PAD)..(b + PAD).min(x.len())]);
+            let part = &x[a.saturating_sub(PAD)..(b + PAD).min(x.len())];
+            let (alone, padded) = (asr.decode(part), asr.decode(&[part, &silence(RATE / 2)].concat()));
             each.push(serde_json::json!({
                 "from_ms": ms(a), "to_ms": ms(b), "voiced_ms": ms(voiced), "text": alone.text, "ms": alone.ms,
+                "text_500ms": padded.text, "ms_500ms": padded.ms,
                 "peak": frames.iter().copied().fold(0.0, f32::max), "mean": frames.iter().sum::<f32>() / frames.len() as f32,
             }));
         }
@@ -85,7 +88,6 @@ fn whole(id: &str, set: &str, x: &[f32], retry_all: bool, asr: &mut Asr, vad: &m
             *p = (p.0.saturating_sub(PAD), (p.1 + PAD).min(x.len()));
         }
         let (a, b) = (parts[0].0, parts[parts.len() - 1].1);
-        let silence = |n: usize| vec![0.0; n];
         let mut put = |k: &str, clips: Vec<Vec<f32>>| {
             let outs: Vec<_> = clips.iter().map(|c| asr.decode(c)).collect();
             let text = outs.iter().map(|o| o.text.as_str()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" ");
