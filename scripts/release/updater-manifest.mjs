@@ -29,7 +29,7 @@ function release([dir, version, baseUrl]) {
   const files = {};
   for (const [pattern, key] of PACKAGES) {
     const hits = names.filter((f) => pattern.test(f));
-    if (!hits.length && key.startsWith("darwin")) continue; // the macOS beta is optional
+    if (!hits.length && key.startsWith("darwin")) continue; // the macOS build is optional
     if (hits.length !== 1) throw new Error(`expected one file matching ${pattern} in ${dir}, found ${hits.length}`);
     const bytes = readFileSync(join(dir, hits[0]));
     if (!bytes.length) throw new Error(`${hits[0]} is empty`);

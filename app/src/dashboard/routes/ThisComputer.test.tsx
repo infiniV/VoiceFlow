@@ -48,13 +48,13 @@ describe("This computer", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("System Settings didn't open.");
   });
 
-  it("calls macOS a beta, and nothing else", async () => {
+  it("calls macOS experimental, and nothing else", async () => {
     const { unmount } = renderRoute("/settings/computer", { override: { getCapabilities: () => on("macos") } });
-    expect(await screen.findByText(/on macOS \(beta\)/)).toBeInTheDocument();
+    expect(await screen.findByText(/on macOS \(experimental\)/)).toBeInTheDocument();
     unmount();
     renderRoute("/settings/computer", { override: { getCapabilities: () => on("windows") } });
     expect(await screen.findByText(/on Windows/)).toBeInTheDocument();
-    expect(screen.queryByText(/beta/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/experimental/)).not.toBeInTheDocument();
   });
 
   it("asks the desktop for permission to paste, and says what came of it", async () => {

@@ -102,7 +102,7 @@ function Welcome({ download: { model }, onNext }: { download: Download; onNext: 
         Let go, and it's written.
       </h1>
       <p className="lead">In your terminal, your editor, any app. Your voice is turned into text on this computer and never leaves it.</p>
-      {report.data?.caps.os === "MacOs" && <p className="small">VoiceFlow on macOS is a beta. It is tested less than on Linux, so some things may not work yet.</p>}
+      {report.data?.caps.os === "MacOs" && <p className="small">VoiceFlow on macOS is experimental. It is tested less than on Linux and Windows, so some things may not work yet.</p>}
       <div className="acts">
         <Button variant="main" big data-start onClick={onNext}>
           Set it up

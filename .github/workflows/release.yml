@@ -12,7 +12,7 @@ on:
         type: boolean
         default: false
       macos:
-        description: Include the macOS beta. Publishing it needs the Apple certificate.
+        description: Include the experimental macOS build. Without the Apple certificate macOS asks people to allow it by hand.
         type: boolean
         default: false
 
@@ -74,7 +74,7 @@ jobs:
           path: dist-release/*
           if-no-files-found: error
 
-  # A beta until someone uses it daily; the file name says so.
+  # Experimental until someone uses it daily; the file name says so.
   macos:
     needs: preflight
     if: inputs.macos
@@ -103,7 +103,6 @@ jobs:
       - run: pnpm -C app install --frozen-lockfile
       - name: Signing identity
         env:
-          PUBLISH: ${{ needs.preflight.outputs.publish }}
           CERT: ${{ secrets.APPLE_CERTIFICATE }}
           CERT_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -111,12 +110,8 @@ jobs:
           API_KEY: ${{ secrets.APPLE_API_KEY }}
           API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
         run: |
-          if [ -z "$CERT" ] && [ "$PUBLISH" = true ]; then
-            echo "publishing a Mac build needs a Developer ID certificate (packaging/README.md)" >&2
-            exit 1
-          fi
           if [ -z "$CERT" ]; then
-            echo "::warning::No Developer ID certificate: this build is ad-hoc signed and Gatekeeper will refuse it."
+            echo "::warning::No Developer ID certificate: this build is ad-hoc signed, and macOS opens it only after Open Anyway (README.md)."
             echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
             exit 0
           fi
@@ -150,8 +145,8 @@ jobs:
             xcrun stapler validate "$app"
           fi
           mkdir out
-          cp "$BUNDLE"/dmg/*.dmg "out/VoiceFlow_${VERSION}_beta_${ARCH}.dmg"
-          tar -C "$BUNDLE/macos" -czf "out/VoiceFlow_${VERSION}_beta_${ARCH}.app.tar.gz" VoiceFlow.app
+          cp "$BUNDLE"/dmg/*.dmg "out/VoiceFlow_${VERSION}_experimental_${ARCH}.dmg"
+          tar -C "$BUNDLE/macos" -czf "out/VoiceFlow_${VERSION}_experimental_${ARCH}.app.tar.gz" VoiceFlow.app
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pkg-macos-${{ matrix.arch }}
@@ -347,7 +342,7 @@ jobs:
         run: |
           scripts/release/notes.sh "$VERSION" > notes.md
           if ls dist/*.dmg >/dev/null 2>&1; then
-            printf '\nThe macOS build is a beta: it is not yet used daily by anyone who works on it.\n' >> notes.md
+            printf '\n**The macOS build is experimental.** Nobody who works on it uses it daily yet. The README says how to open it the first time.\n' >> notes.md
           fi
           (cd dist && sha256sum -- * > SHA256SUMS)
           cat dist/SHA256SUMS

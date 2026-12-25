@@ -90,12 +90,12 @@ describe("setup, step 1", () => {
 });
 
 describe("setup on a Mac", () => {
-  it.each(["MacOs", "Windows", "Linux"] as const)("says beta on macOS only (%s)", async (os) => {
+  it.each(["MacOs", "Windows", "Linux"] as const)("says experimental on macOS only (%s)", async (os) => {
     const report = desktopFixture("ready");
     open(0, { override: { getCapabilities: () => ({ ...report, caps: { ...report.caps, os } }) } });
     await screen.findByText(/already on this computer/);
     await say(() => {});
-    expect(screen.queryAllByText(/VoiceFlow on macOS is a beta/)).toHaveLength(os === "MacOs" ? 1 : 0);
+    expect(screen.queryAllByText(/VoiceFlow on macOS is experimental/)).toHaveLength(os === "MacOs" ? 1 : 0);
   });
 });
 

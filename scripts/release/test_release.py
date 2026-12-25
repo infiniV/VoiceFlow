@@ -389,7 +389,7 @@ def manifest_cases(tmp, check):
 
     for f in ("a.AppImage", "a.deb", "a.rpm", "a_x64-setup.exe"):
         (d / f).write_text(f)
-    check("updater manifest: without the macOS beta", attempt("release", d, "2.0.0", "https://example.invalid"), 0,
+    check("updater manifest: without the macOS build", attempt("release", d, "2.0.0", "https://example.invalid"), 0,
           hashlib.sha256(b"a.deb").hexdigest())
     check("updater manifest: signed, and nobody gets it yet", signed("2.1.0", "v1.json"), 0, '"rollout":{"percent":0}')
     check("updater manifest: signed with another key", attempt("list", tmp / "release.json", tmp / "release.json.sig", other_key(pub, tmp)), 1, "not from the key")

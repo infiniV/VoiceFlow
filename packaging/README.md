@@ -44,18 +44,18 @@ Pull request builds need none of this. Nothing is released until all of it exist
 4. **Windows, optional.** Without it the installer is unsigned, as in version 1, and Windows warns about it; `README.md` says so.
    To sign: apply at signpath.org (free for open source). Project `voiceflow`, policy `release-signing`, artifact
    configurations `binaries` and `installer`. Repository variable `SIGNPATH_ORGANIZATION_ID`; in `signing`: `SIGNPATH_API_TOKEN`.
-5. **macOS beta, only if it is released.** Apple Developer Program, 99 dollars a year. In `signing`: `APPLE_CERTIFICATE` (the p12
+5. **macOS, optional.** Without it the build is only ad-hoc signed: people have to allow it by hand the first time, and may have to
+   give Accessibility again after an update; `README.md` says so. To sign: Apple Developer Program, 99 dollars a year. In `signing`: `APPLE_CERTIFICATE` (the p12
    in base64), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_API_ISSUER`, `APPLE_API_KEY`, `APPLE_API_KEY_P8`.
 6. **Updates.** A branch `updates`, served by GitHub Pages. The Promote workflow writes to it.
 7. Turn on immutable releases.
 
 ## Releasing
 
-1. Set the version in `Cargo.toml`, `app/package.json` and `app/src-tauri/tauri.conf.json`, and refresh `Cargo.lock`. Take
-   "(not released)" out of the heading in `CHANGELOG.md`, or add the section. In `README.md` rewrite the note at the top and the
-   start of Install. `scripts/release/preflight.sh vX.Y.Z` must pass.
+1. Set the version in `Cargo.toml`, `app/package.json` and `app/src-tauri/tauri.conf.json`, and refresh `Cargo.lock`. Add the
+   section to `CHANGELOG.md`. `scripts/release/preflight.sh vX.Y.Z` must pass.
 2. Push the tag `vX.Y.Z`. Nothing starts by itself.
-3. Actions, Release, Run workflow: choose the tag, tick `publish`. Approve the `release` step after looking at the files.
+3. Actions, Release, Run workflow: choose the tag, tick `publish`, and `macos` for the Mac build. Approve the `release` step after looking at the files.
 4. Actions, Promote: offer it to 5, 25, then 100 percent. `stop` makes it 0: nobody gets it any more, also not with "Check
    now", and a copy that has it downloaded drops it at its next check, within 6 hours. There is no downgrade.
 
