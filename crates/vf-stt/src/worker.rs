@@ -550,6 +550,8 @@ mod tests {
         vad: bool,
         /// Makes up a word for audio this short, as the real model does.
         invents_under: usize,
+        /// Hears nothing when less than a third of the audio is a voice, as the real model may.
+        drowns: bool,
         decodes: Vec<usize>,
         pending: Vec<f32>,
     }
@@ -560,7 +562,9 @@ mod tests {
         }
         fn decode(&mut self, pcm: &[f32], _: &SttOptions, _: bool) -> Result<Decoded, Fault> {
             self.decodes.push(pcm.len());
+            let voice = pcm.iter().filter(|v| v.abs() > SPEECH_LEVEL).count();
             let heard = pcm.iter().any(|v| *v != 0.0) || pcm.len() < self.invents_under;
+            let heard = heard && !(self.drowns && voice * 3 < pcm.len());
             Ok(Decoded { text: if heard { format!("w{}", pcm.len()) } else { String::new() }, ..Default::default() })
         }
         fn vad_frame(&self) -> Option<usize> {
@@ -580,8 +584,14 @@ mod tests {
             self.pending.clear();
         }
         fn vad_spans(&mut self, pcm: &[f32]) -> Option<Vec<(usize, usize)>> {
-            let voice = pcm.iter().any(|v| v.abs() > SPEECH_LEVEL);
-            self.vad.then(|| if voice { vec![(0, pcm.len())] } else { vec![] })
+            let mut spans: Vec<(usize, usize)> = Vec::new();
+            for (at, _) in pcm.iter().enumerate().filter(|(_, v)| v.abs() > SPEECH_LEVEL) {
+                match spans.last_mut() {
+                    Some(last) if at - last.1 < RATE / 2 => last.1 = at + 1,
+                    _ => spans.push((at, at + 1)),
+                }
+            }
+            self.vad.then_some(spans)
         }
     }
 
@@ -603,7 +613,51 @@ mod tests {
     }
 
     fn fake(vad: bool) -> Fake {
-        Fake { vad, invents_under: 2 * RATE, decodes: vec![], pending: vec![] }
+        Fake { vad, invents_under: 2 * RATE, drowns: false, decodes: vec![], pending: vec![] }
+    }
+
+    /// Two short phrases with much quiet around them: the shape of a take that came back without a word.
+    fn drowned() -> Vec<f32> {
+        [quiet(1_500), tone(900), quiet(1_200), tone(700), quiet(2_400)].concat()
+    }
+
+    #[test]
+    fn words_that_the_quiet_around_them_drowns_are_found() {
+        let (dir, mut e) = (folder("drowned"), Fake { drowns: true, ..fake(true) });
+        let words = |text: &str| text.split_whitespace().count();
+        let live = take(&mut e, Cuts::default(), &drowned(), 1600);
+        assert_eq!(words(&live.text), 2, "each phrase on its own: {:?}", e.decodes);
+        assert_eq!((e.decodes.len(), live.segments.len()), (3, 1), "one more decode for each phrase");
+
+        let wav = dir.join("a.wav");
+        write(&wav, &drowned());
+        let mut again = Replay::new(&wav, SttOptions::default(), Some(Box::new(fake(true)))).unwrap();
+        while again.step(&mut e) {}
+        assert_eq!(again.finish(&mut e).unwrap().segments, live.segments, "from history");
+
+        // In a meeting the quiet at both ends is not decoded, the one between is.
+        write(&wav, &[tone(300), quiet(1_900), tone(300)].concat());
+        let said: Vec<TimedText> = pages(&mut e, &wav, 0).into_iter().flat_map(|p| p.segments).collect();
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said[1].start_ms >= 1_900 && said[1].end_ms <= 2_500, "at its own time: {said:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_last_word_of_a_long_take_is_not_drowned_either() {
+        let mut e = Fake { drowns: true, ..fake(true) };
+        let audio = [tone(29_000), quiet(2_000), tone(500), quiet(1_500)].concat();
+        let r = take(&mut e, Cuts::default(), &audio, 1600);
+        let last = r.segments.last().unwrap();
+        assert!(last.end_ms == 33_000 && r.segments.len() == 3, "{:?}", r.segments);
+    }
+
+    #[test]
+    fn a_click_is_not_worth_a_second_look() {
+        let mut e = Fake { drowns: true, ..fake(true) };
+        let clicks = [quiet(1_000), tone(150), quiet(900), tone(100), quiet(1_000)].concat();
+        assert_eq!(take(&mut e, Cuts::default(), &clicks, 1600).text, "");
+        assert_eq!(e.decodes.len(), 1, "a click in the quiet became a word: {:?}", e.decodes);
     }
 
     #[test]
