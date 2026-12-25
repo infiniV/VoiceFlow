@@ -38,7 +38,6 @@ for _ in 1 2 3 4; do
   pm=$("$A" mark); dictate again >/dev/null
 done
 if [[ $got = ok* && $got = *"country can do for you"* ]]; then pred PASS words.while_talking "$got ($looks)"
-elif [[ $looks = *"too slow"* ]]; then say "INFO words.while_talking not checked, this computer is too slow for it: $looks"
 else pred FAIL words.while_talking "$got ($looks)"; fi
 live_words() { call set_settings "$(call get_settings | jq_py "s=d['ok']; s['ui']['live_words']=$1; print(json.dumps({'settings': s}))")" >/dev/null; }
 live_words False
