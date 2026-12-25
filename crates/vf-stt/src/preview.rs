@@ -240,7 +240,8 @@ fn split(text: &str) -> Vec<String> {
             || c.is_alphanumeric() && (unspaced(c) || unspaced(before));
         if c.is_alphanumeric()
             && let Some(w) = words.last_mut()
-            && let Some(at) = w.rfind(char::is_alphanumeric).map(|at| at + w[at..].chars().next().map_or(0, char::len_utf8))
+            && let Some(at) =
+                w.rfind(char::is_alphanumeric).map(|at| at + w[at..].chars().next().map_or(0, char::len_utf8))
             && at < w.len()
             && !w[at..].contains(['\'', '’', ' '])
         {
@@ -346,7 +347,9 @@ mod tests {
         }
 
         fn look(&mut self) {
-            let Some(look) = self.preview.due(self.now, self.len, |r| r.start + r.len() * 3 / 4 / WORD * WORD) else { return };
+            let Some(look) = self.preview.due(self.now, self.len, |r| r.start + r.len() * 3 / 4 / WORD * WORD) else {
+                return;
+            };
             let inside = |(end, _): &&(usize, String)| *end > look.audio.start + WORD / 2 && *end <= look.audio.end;
             let heard = self.said.iter().filter(inside).map(|(_, w)| w.clone()).collect();
             let text = (self.ear)(self.looks.len(), heard).join(" ");
@@ -508,7 +511,9 @@ mod tests {
     fn a_word_that_grows_a_second_half_is_not_said_twice() {
         let mut t = Talk::new(60);
         t.say("send it to my").pause(100);
-        t.ear = |_, w| w.join(" ").replace("personal mail", "personal-mail.example.org").split(' ').map(String::from).collect();
+        t.ear = |_, w| {
+            w.join(" ").replace("personal mail", "personal-mail.example.org").split(' ').map(String::from).collect()
+        };
         t.say("personal mail and to the office as well").pause(2_000);
         assert_eq!(t.shown(), "send it to my personal-mail.example.org and to the office as well");
     }
@@ -520,7 +525,10 @@ mod tests {
             (" well - no ... ", vec![" well -", " no ..."]),
             ("把Git合并。", vec!["把", "Git", "合", "并。"]),
             ("これは test です", vec!["こ", "れ", "は", " test", " で", "す"]),
-            ("My e-mail isn't a.b@c.org, is it?", vec![" My", " e", "-mail", " isn't", " a", ".b", "@c", ".org,", " is", " it?"]),
+            (
+                "My e-mail isn't a.b@c.org, is it?",
+                vec![" My", " e", "-mail", " isn't", " a", ".b", "@c", ".org,", " is", " it?"],
+            ),
             ("", vec![]),
         ] {
             assert_eq!(split(text), want);

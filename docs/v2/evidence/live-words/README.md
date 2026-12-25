@@ -17,7 +17,7 @@ model (Q8), with `vf-bench run --live 1` and `bench/stt/live.py`. Nothing here s
 | What | Result |
 |---|---|
 | Final text with and without live words | The same byte for byte in 232 of 232 clips, and in the app (`words.change_nothing`) |
-| From the start of the voice to the first word | 1.1 to 1.2 s in most of 60 clips; up to 6 s when the computer was busy and a look had taken too long |
+| From the start of the voice to the first word | 1.2 s in the middle clip, within 2 s in 45 of 59. The slow ones, up to 6 s, had loud noise or came right after the computer was too busy |
 | Longest wait for the next word in a take | About 2 s in the middle clip, pauses included; 6.4 s at worst, with loud noise |
 | One look | About 65 ms; the slowest 605 ms, with other work running |
 | Time spent looking | 6 to 12 % |
