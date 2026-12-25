@@ -21,6 +21,7 @@ import { MicTest } from "@/dashboard/routes/settings/MicTest";
 import { useKeys } from "@/dashboard/routes/settings/keys";
 import type { KeyField } from "@/dashboard/routes/settings/keys";
 import { Rewrite } from "@/dashboard/routes/settings/Rewrite";
+import { Updates } from "@/dashboard/routes/settings/Updates";
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -225,6 +226,7 @@ function Page({ settings: s, save }: { settings: Settings_Serialize; save: (p: S
         ),
       }),
     recordings: () => toggleRow("recordings", s.history.keep_audio, (keep_audio) => ({ history: { keep_audio } })),
+    updates: () => <Updates key="updates" {...row("updates")} on={s.general.updates} offline={s.general.offline} onChange={(updates) => void save({ general: { updates } })} />,
     offline: () => toggleRow("offline", s.general.offline, (offline) => ({ general: { offline } })),
 
     paste: () => keyRow("paste", "paste_last"),

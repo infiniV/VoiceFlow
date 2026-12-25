@@ -1,7 +1,7 @@
 # Changelog
 
 One section per version, newest first, written for people who use VoiceFlow. The release workflow copies the section for the
-tag into the GitHub release and the updater prompt.
+tag into the GitHub release, which is also where the app sends people who install by hand.
 
 ## 2.0.0 (not released)
 
@@ -23,7 +23,8 @@ VoiceFlow is written anew. It looks different, needs neither Python nor Qt, and 
 - **More Linux desktops.** Sway, niri, GNOME, KDE and X11 have ways of their own to hear the key and to paste. So far only
   Hyprland was used by a person. The [README](README.md) has the state of each.
 - **"This computer"** in Settings shows what works on yours and how to fix the rest.
-- **"Stay offline"** stops every connection, also to an AI service on your own computer. Each dictation says whether its text left the computer.
+- **"Stay offline"** stops every connection, also to an AI service on your own computer. Each dictation says whether its
+  text left the computer.
 - **"Save a report…"** makes a problem report you read before you save it. It has nothing you said in it.
 - **deb and rpm packages**, about 35 MB. The AppImage is about 110 MB, that of version 1 was 868 MiB.
 - **`voiceflow transcribe FILE`** writes down a sound file from the command line.
@@ -38,9 +39,9 @@ VoiceFlow is written anew. It looks different, needs neither Python nor Qt, and 
 
 **If you come from version 1**
 
-- 2.0 has a folder of its own and starts empty. Nothing is copied until you press the button: setup offers to copy your dictations, meetings, settings and saved keys, and
-  so does "Copy from the older VoiceFlow" in Settings, under "Rarely needed". It copies the recordings too, so they need
-  their space twice.
+- 2.0 has a folder of its own and starts empty. Nothing is copied until you press the button: setup offers to copy your
+  dictations, meetings, settings and saved keys, and so does "Copy from the older VoiceFlow" in Settings, under "Rarely
+  needed". It copies the recordings too, so they need their space twice.
 - Version 1 keeps its folder `~/.VoiceFlow`, unchanged. Once you are happy with 2.0 you can delete it yourself.
 - Do not run both at once: they would listen for the same key.
 - GNOME and KDE: the deb and the rpm install a rule that lets programs you run send key presses. The [README](README.md)

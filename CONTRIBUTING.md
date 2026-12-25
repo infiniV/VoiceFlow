@@ -15,14 +15,14 @@ icon of its own, and it never starts at login. On Linux it adds an entry with th
 - Plan for 15 GB of free disk space
 - On Linux, these system packages:
 
-**Ubuntu 24.04** (this list is what the CI installs):
+**Ubuntu 24.04** (what the CI installs, and what the end-to-end tests need):
 
 ```bash
 sudo apt install build-essential pkg-config git curl \
   libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libgtk-layer-shell-dev libgtk-3-bin \
   libasound2-dev libdbus-1-dev libssl-dev libxdo-dev libudev-dev libpipewire-0.3-dev \
   libx11-dev libxi-dev libxtst-dev libxkbcommon-dev libwayland-dev \
-  clang cmake ninja-build dbus python3-numpy strace
+  clang cmake ninja-build dbus python3-numpy strace squashfs-tools fuse3
 ```
 
 **Debian 12**: the same names, and `libclang-dev`. `scripts/release/linux-deps.sh` is what the release build uses; it
@@ -31,10 +31,10 @@ changes the system it runs on, so give it a container.
 **Fedora and Arch**: nobody has written down a list that was tried. Look for the packages with the same libraries. If you
 get it to build, a pull request with the list is welcome.
 
-**Windows and macOS**: nobody has built or started this version there; its code has only passed a type check. `.github/workflows/ci.yml`
-is written to build it on GitHub's own `windows-2025` and `macos-15` machines and installs nothing there but Rust, Node and
-pnpm. You also need CMake and the C++ tools of Visual Studio or Xcode, which those machines come with. Nobody has written
-down what a fresh computer needs.
+**Windows and macOS**: nobody has built or started this version there; its code has only passed a type check.
+`.github/workflows/ci.yml` is written to build it on GitHub's own `windows-2025` and `macos-15` machines and installs
+nothing there but Rust, Node and pnpm. You also need CMake and the C++ tools of Visual Studio or Xcode, which those machines
+come with. Nobody has written down what a fresh computer needs.
 
 ## First build
 

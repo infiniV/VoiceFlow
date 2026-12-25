@@ -325,3 +325,17 @@ Notes on U20:
 - The Windows script in it has not been parsed: there is no PowerShell here.
 - The pill may not show over a full-screen Mac app. A refused microphone on macOS has no row of its own.
 - macOS still needs Accessibility for the key, because the library uses an active event tap. Pasting needs it anyway.
+
+| Unit | Commit | Verdict | Evidence |
+|---|---|---|---|
+| U21 updater | merge: v2n-u21-updater | VERIFIED headless against a local server, with a stand-in AppImage; Windows and macOS installs, real deb and rpm, an AppImage on a desktop, a real key and Promote on GitHub NOT VERIFIED (`LAPTOP-CHECKS.md`) | At 10 percent bucket 5 updates and bucket 50 does not, Check now does, 0 percent stops both. A wrong signature, an older version, a cut-off download and a full disk leave the old file byte for byte. A take delays the check, the download and the installation. The history is copied before a migration. 10 of 10 rules broken on purpose are caught. On the merge with U20: `scripts/check.sh` exit 0, `scripts/agent-e2e.sh` 230 PASS, `shipped-features.sh`, `lint-workflows.sh` and `test_release.py` pass. |
+
+Notes on U21:
+- The updater is off until the operator makes a signing key. The app says so, and the Release workflow refuses to publish without it. Steps are in `packaging/README.md`.
+- It is our own small crate, not Tauri's plugin: the plugin's network client would go around Stay offline, and its list is not signed, so an old release could pass as new.
+- The version and the hash of every file are signed. The percentage is not, so whoever holds the server can only choose how many people get a real release.
+- deb and rpm show a notice with a link. AUR and Nix builds have no updater.
+- That a file job delays an update is wired and unit tested, not run end to end.
+- A copy that already downloaded a release drops it up to 6 hours after the release is stopped. If the user quits before that, it installs.
+- Someone who never quits, or only shuts the computer down, may get an update only through "Install and restart".
+- `voiceflow transcribe` in a terminal does not hold an update back.

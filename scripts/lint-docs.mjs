@@ -202,7 +202,16 @@ if (sound.length) {
   process.exit(2);
 }
 
+/** The README may say that updates are off only while there is no signing key, and must say what is sent once there is one. */
+const updatesLie = (readme, key) => readme.includes("does not look for new versions") !== key.startsWith("No key yet");
+if (!updatesLie("", "No key yet.") || !updatesLie("It does not look for new versions", "RWQ") || updatesLie("", "RWQ")) {
+  console.error("lint-docs: the rule for updates is broken");
+  process.exit(2);
+}
+
 const errors = PAGES.flatMap((p) => (existsSync(p) ? lint(p, read(p)) : [`${p}: the page is missing`]));
+if (existsSync("README.md") && updatesLie(read("README.md"), read("crates/vf-update/update-key.pub")))
+  errors.push("README.md: what it says about updates does not fit crates/vf-update/update-key.pub");
 if (errors.length) {
   console.error(errors.join("\n"));
   console.error(`\nlint-docs: ${errors.length} problem(s)`);

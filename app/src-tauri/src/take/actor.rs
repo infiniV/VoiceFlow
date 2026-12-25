@@ -165,6 +165,7 @@ impl Actor {
         }
         log::info!("phase {}", phase_name(&phase));
         self.last_use = Instant::now();
+        crate::updates::take_is_on(phase != Phase::Idle);
         crate::tray::set_phase(&self.core.app, &phase);
         crate::windows::on_phase(&self.core, &phase);
         PhaseEvent(phase.clone()).emit(&self.core.app).ok();

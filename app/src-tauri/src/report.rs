@@ -24,6 +24,8 @@ struct Facts {
     os: String,
     desktop: String,
     checks: Vec<Check>,
+    /// Which list of releases this copy follows and when it last looked. Not when its turn comes.
+    updates: String,
     /// The chosen speech model.
     model: String,
     /// What it runs on, with the name of the graphics card if that is it. `None` while no model is loaded.
@@ -147,6 +149,7 @@ fn facts(core: &Core) -> Facts {
         install: install(core.caps.flatpak),
         os: os(),
         desktop: desktop(&core.caps),
+        updates: crate::updates::for_the_report(core),
         checks: core.report().rows.iter().map(Check::of).collect(),
         model: model(&core.settings().stt.model.0),
         backend: core.stt.info().map(|i| i.backend),
@@ -169,6 +172,7 @@ fn render(f: &Facts) -> String {
     line(format_args!("Version: {} ({}, {})", f.version, f.channel, f.install));
     line(format_args!("System: {}", f.os));
     line(format_args!("Desktop: {}", f.desktop));
+    line(format_args!("Updates: {}", f.updates));
     line(format_args!("Speech model: {}", f.model));
     line(format_args!("It runs on: {}", f.backend.as_deref().unwrap_or("nothing now, no model is loaded")));
 
@@ -286,6 +290,7 @@ mod tests {
             install: "AppImage",
             os: "Arch Linux, x86_64".into(),
             desktop: "Hyprland on Wayland".into(),
+            updates: "stable, never looked".into(),
             checks: vec![Check::of(&row)],
             model: model(&format!("{CUSTOM_MODEL_PREFIX}{MARK}")),
             backend: Some("vulkan:RTX 3060".into()),
@@ -306,6 +311,7 @@ mod tests {
             "Version: 2.0.0 (test, AppImage)",
             "System: Arch Linux, x86_64",
             "Desktop: Hyprland on Wayland",
+            "Updates: stable, never looked",
             "It runs on: vulkan:RTX 3060",
             "hotkey: Degraded, Portal. Works, mostly.",
             "The last 4 dictations",

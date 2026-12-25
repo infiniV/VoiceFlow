@@ -5,7 +5,7 @@
 # loopback = JFK) and transcribe it, delete its folder and fill its disk while it records, and kill the app twice in the
 # middle of a transcript. Then dictate beside a long transcript, and with the speech worker killed, stopped and
 # unloaded. Before all that, scripts/e2e-data.sh starts the app on damaged data folders and scripts/e2e-privacy.sh
-# checks staying offline, the problem report and "Erase everything".
+# checks staying offline, the problem report and "Erase everything", and scripts/e2e-updates.sh updates an AppImage.
 # Then a second instance where setup is not done and the speech model comes late, and one for each way GNOME and KDE
 # can paste, or not.
 #
@@ -89,6 +89,12 @@ while read -r verdict name detail; do
   case $verdict in PASS | FAIL) pred "$verdict" "$name" "${detail#:: }" ;; esac
 done < <("$ROOT/scripts/e2e-privacy.sh" "$RES/privacy" 2>"$RES/privacy.err")
 [ "$(grep -c ' privacy\.' "$SUMMARY")" -ge 35 ] || pred FAIL privacy.ran "$(tail -3 "$RES/privacy.err")"
+
+# Updates against a server on this computer: who gets one, what is refused, and a real AppImage that replaces itself.
+while read -r verdict name detail; do
+  case $verdict in PASS | FAIL) pred "$verdict" "$name" "${detail#:: }" ;; esac
+done < <("$ROOT/scripts/e2e-updates.sh" "$RES/updates" 2>"$RES/updates.err")
+[ "$(grep -c ' updates\.' "$SUMMARY")" -ge 43 ] || pred FAIL updates.ran "$(tail -3 "$RES/updates.err")"
 
 # The app finds this git first. It is the real one, and hangs while the file `slow` is there.
 mkdir -p "$RES/bin"

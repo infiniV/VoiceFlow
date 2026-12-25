@@ -36,6 +36,7 @@ The same program is the command line:
 | `vf-net` | The one network client, and the switch "Stay offline" |
 | `vf-store` | The database, its migrations and repair, the copy from version 1 |
 | `vf-meetings` | Recording, recovery, the queue of transcripts, export |
+| `vf-update` | Which release this copy gets and when, the signed list, the download, putting it in place |
 | `vf-bench` | Measures speech models. Not part of the app |
 | `voiceflow` (`app/src-tauri`) | Joins them: commands, events, windows, tray |
 
@@ -84,6 +85,7 @@ which is generated from the commands and types.
 | Data folder | `VoiceFlow` | `VoiceFlow-dev` | the folder given |
 | Keys of AI services | keyring, `VoiceFlow` | keyring, `VoiceFlow-dev` | `secrets.json` in the folder |
 | Start at login | when asked | never | never |
+| Looks for updates | once `crates/vf-update/update-key.pub` has a key | never | never, except an `e2e` build with a local server in `VOICEFLOW_UPDATES` |
 | Copy from version 1 | when it left a database | only with `VOICEFLOW_V1_DB` | only with `VOICEFLOW_V1_DB` |
 
 The data folder is in `~/.local/share` on Linux, `~/Library/Application Support` on macOS and `%LOCALAPPDATA%` on Windows. Only
@@ -97,6 +99,7 @@ version 1 stops at once.
 | `models/` | Speech models |
 | `exports/` | Meetings saved as text, Markdown, SRT or JSON |
 | `backups/` | The database before each of the last two upgrades |
+| `updates/` | A downloaded release, and `state.json`: when this copy last looked and when its turn comes |
 | `logs/` | `voiceflow.log` (1 MB, two older), `speech.log`, `crash.json`. Never dictated words, window titles, device names or keys |
 
 - A database that is newer, damaged or closed to us never stops the start. The app works in `voiceflow-side.db` or a new file,
@@ -104,6 +107,20 @@ version 1 stops at once.
 - Files are deleted only through `vf_core::remove_inside` and `clear_inside`, which refuse anything outside the folder and never
   follow a link.
 - A correction becomes a suggestion. Only the user's yes makes it a rule, and a no is remembered.
+
+## Updates
+
+Off today: there is no signing key yet, and the app says so. [packaging/README.md](../packaging/README.md) has the steps.
+
+- The app reads `stable.json`, or `beta.json` for a version with a `-` in it, from the project's GitHub Pages. The version, and the
+  address, size and SHA-256 of each file, are signed together. The format is at the top of `crates/vf-update/src/manifest.rs`.
+- Each copy draws a number from 0 to 99 once and takes a release when the list's percentage is above it, or when the user presses
+  "Check now". The number is never sent. The percentage is not signed on purpose: whoever holds the server can choose how many get
+  a real release, and nothing more. An older release than one seen before is refused.
+- A request says which version asks, and nothing else about the user. The server sees the internet address.
+- Nothing is looked for, downloaded or installed during a dictation or a meeting. A release that is ready goes in on quit.
+- The AppImage, Windows and macOS replace themselves. The deb and the rpm show a link. Without the cargo feature `updater`, which is
+  on by default, none of this is in the program.
 
 ## How the paste keys are pressed on Linux
 

@@ -106,8 +106,7 @@ to the internet for these things only:
 
 - Every dictation says whether its text stayed on this computer or which service got it.
 - "Stay offline" in Settings stops all of it, also an AI service on your own computer such as Ollama. Dictation works as before.
-- **Updates.** VoiceFlow does not look for new versions. The code for it is there, and it stays off until the project has a key to
-  sign them with. There is none yet.
+- VoiceFlow does not look for new versions of itself: that part is off until the project has a key to sign them with.
 - Recordings of dictations are deleted after a day unless you star them. Dictations stay until you delete them or set a limit
   with "Keep dictations for".
 - Keys for AI services are in the keyring of your system, not in a file of VoiceFlow.

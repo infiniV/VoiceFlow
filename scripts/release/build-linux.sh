@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the Linux packages into dist-release/. Run inside the Debian 12 container (scripts/release/linux-deps.sh).
 #   scripts/release/build-linux.sh
-# Env: CARGO_TARGET_DIR, VF_OUT (where the packages go; replaces packages there), VF_BUILD_CONFIG (extra `--config` JSON: updater key, version).
+# Env: CARGO_TARGET_DIR, VF_OUT (where the packages go; replaces packages there), VF_BUILD_CONFIG (extra `--config` JSON, such as another version).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 export APPIMAGE_EXTRACT_AND_RUN=1 # linuxdeploy is an AppImage, and containers have no FUSE

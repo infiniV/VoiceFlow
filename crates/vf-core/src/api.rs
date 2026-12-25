@@ -95,3 +95,56 @@ pub struct ProviderRow {
     pub has_key: bool,
     pub preset: bool,
 }
+
+/// Why this copy never looks for updates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub enum UpdatesOff {
+    /// Not an installed VoiceFlow.
+    NotInstalled,
+    /// Built before there was a key to check updates with.
+    NoKey,
+    /// Built without the updater, for a package manager that does it.
+    PackageManager,
+}
+
+/// What the updater is doing. Sizes are bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub enum UpdateState {
+    Off(UpdatesOff),
+    /// Nothing to say.
+    Idle,
+    /// The user asked, and there is nothing for this copy.
+    Nothing,
+    /// It looks once the dictation, meeting or file job is over.
+    Waiting,
+    Checking,
+    /// `paused`: until the dictation, meeting or file job is over.
+    Downloading {
+        version: String,
+        done: u64,
+        total: u64,
+        paused: bool,
+    },
+    /// Downloaded and checked. It is installed on quit, or when the user asks.
+    Ready {
+        version: String,
+    },
+    /// This copy can't replace itself; the user gets the new one at `link`.
+    Available {
+        version: String,
+        link: String,
+    },
+    /// The user asked and it did not work. `why` is a sentence for them.
+    Failed {
+        why: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct Updates {
+    pub state: UpdateState,
+    /// The version that is running.
+    pub version: String,
+    /// When the server last gave an answer that could be used, in seconds since 1970.
+    pub last_check: Option<u64>,
+}

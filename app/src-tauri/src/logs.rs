@@ -31,6 +31,7 @@ const OURS: &[&str] = &[
     "vf_store",
     "vf_stt",
     "vf_text",
+    "vf_update",
 ];
 
 struct Names {

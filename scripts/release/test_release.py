@@ -2,10 +2,13 @@
 """Tests for the release checks. Builds small stand-in packages from the real bundle config, then breaks them one way at
 a time: verify-linux.sh must pass the good set and name the fault in each broken one. Needs no Rust build.
 
-  python3 scripts/release/test_release.py [NAME...]     only tests with NAME in them; also "good", "preflight" and "workflows"
+  python3 scripts/release/test_release.py [NAME...]     only tests with NAME in them; also "good", "preflight",
+  "manifest" and "workflows"
 
 Needs gcc, dpkg-deb, rpmbuild, rpm2cpio, mksquashfs, node, and app/node_modules (for the licence list).
 """
+import base64
+import hashlib
 import json
 import os
 import re
@@ -353,6 +356,7 @@ def workflow_cases(tmp, check):
         ("an action pinned by tag", ("ci.yml", "checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "checkout@v7"), "pin the action"),
         ("a release on push", ("release.yml", "on:\n", "on:\n  push:\n"), "by hand only"),
         ("a promotion on a schedule", ("promote.yml", "on:\n", 'on:\n  schedule:\n    - cron: "1 1 * * 1"\n'), "by hand only"),
+        ("a promotion that skips the small steps", ("promote.yml", '["5", "25", "100"]', '["5", "50", "100"]'), "5, 25, 100"),
         ("a secret in a pull request build", ("ci.yml", "    steps:\n", "    env:\n      K: ${{ secrets.K }}\n    steps:\n"), "need a secret"),
         ("write permission for all jobs", ("ci.yml", "contents: read", "contents: write"), "write permission"),
         ("publishing without an approval", ("release.yml", "    environment: release #", "    #"), "without an environment"),
@@ -362,21 +366,68 @@ def workflow_cases(tmp, check):
 
 
 def manifest_cases(tmp, check):
-    d = tmp / "assets"
+    d, key = tmp / "assets", tmp / "updater.key"  # a key for this run only
     d.mkdir()
-    (tmp / "notes").write_text("notes")
+    pnpm = ["pnpm", "-C", ROOT / "app", "exec", "tauri", "signer"]
+    subprocess.run([*pnpm, "generate", "--ci", "-p", "", "-w", key], check=True, capture_output=True)
+    pub, real = f"{key}.pub", ROOT / "crates/vf-update/update-key.pub"
 
-    def attempt():
-        r = subprocess.run(["node", ROOT / "scripts/release/updater-manifest.mjs", "build", d, "2.0.0", tmp / "notes", "https://example.invalid"],
-                           capture_output=True, text=True)
+    def attempt(*args, out=None):
+        r = subprocess.run(["node", ROOT / "scripts/release/updater-manifest.mjs", *args], capture_output=True, text=True)
+        if out:
+            (tmp / out).write_text(r.stdout)
         return min(r.returncode, 1), r.stdout + r.stderr
 
+    def signed(version, channel_file):
+        attempt("release", d, version, "https://example.invalid", out="release.json")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("TAURI_")}
+        subprocess.run([*pnpm, "sign", "-f", key, "-p", "", tmp / "release.json"], check=True, capture_output=True, env=env)
+        return attempt("list", tmp / "release.json", tmp / "release.json.sig", pub, out=channel_file)
+
+    def offer(new, percent, now=None):
+        return attempt("rollout", tmp / new, str(percent), pub, *([tmp / now] if now else []))
+
     for f in ("a.AppImage", "a.deb", "a.rpm", "a_x64-setup.exe"):
-        (d / f).touch()
-        (d / f"{f}.sig").write_text("sig")
-    check("updater manifest: without the macOS beta", attempt(), 0, "linux-x86_64-deb")
+        (d / f).write_text(f)
+    check("updater manifest: without the macOS beta", attempt("release", d, "2.0.0", "https://example.invalid"), 0,
+          hashlib.sha256(b"a.deb").hexdigest())
+    check("updater manifest: signed, and nobody gets it yet", signed("2.1.0", "v1.json"), 0, '"rollout":{"percent":0}')
+    check("updater manifest: signed with another key", attempt("list", tmp / "release.json", tmp / "release.json.sig", other_key(pub, tmp)), 1, "not from the key")
+    text = (tmp / "release.json").read_text()
+    (tmp / "changed.json").write_text(text.replace("2.1.0", "2.1.1"))
+    check("updater manifest: changed after signing", attempt("list", tmp / "changed.json", tmp / "release.json.sig", pub), 1, "not from the key")
+    if real.read_text().startswith("No key yet."):
+        check("updater manifest: no key in the app", attempt("list", tmp / "release.json", tmp / "release.json.sig", real), 1, "has no key")
+
+    check("updater manifest: a release starts at 5", offer("v1.json", 25), 1, "The next step is 5")
+    check("updater manifest: 5 percent", offer("v1.json", 5), 0, '"percent":5')
+    check("updater manifest: no step is skipped", offer("v1.json", 100), 1, "The next step is 5")
+    shutil.copy(tmp / "v1.json", tmp / "at.json")
+    for percent in (5, 25, 100):
+        (tmp / "at.json").write_text(offer("v1.json", percent, "at.json")[1])
+    check("updater manifest: 5, 25, 100", (0, (tmp / "at.json").read_text()), 0, '"percent":100')
+    check("updater manifest: only these steps", offer("v1.json", 50, "at.json"), 1, "percent is 0, 5, 25, 100")
+    signed("2.2.0", "v2.json")
+    check("updater manifest: the next release starts at 5 too", offer("v2.json", 100, "at.json"), 1, "The next step is 5")
+    signed("2.0.9", "v0.json")
+    check("updater manifest: an older release", offer("v0.json", 5, "at.json"), 1, "already offered 2.1.0")
+    signed("2.1.0-beta.2", "beta.json")
+    check("updater manifest: a test version is older than the finished one", offer("beta.json", 5, "at.json"), 1, "already offered 2.1.0")
+    stop = attempt("rollout", tmp / "at.json", "0", out="stopped.json")
+    check("updater manifest: stopping needs no key", stop, 0, '"percent":0')
+    check("updater manifest: after a stop the fix goes to everyone", offer("v2.json", 100, "stopped.json"), 0, '"percent":100')
     (d / "a.deb").unlink()
-    check("updater manifest: a package is missing", attempt(), 1, "deb")
+    check("updater manifest: a package is missing", attempt("release", d, "2.0.0", "https://example.invalid"), 1, "deb")
+
+
+def other_key(pub, tmp):
+    """The same file with one bit of the key turned."""
+    comment, key = base64.b64decode(Path(pub).read_text()).decode().splitlines()[:2]
+    raw = bytearray(base64.b64decode(key))
+    raw[20] ^= 1
+    to = tmp / "other.pub"
+    to.write_text(base64.b64encode(f"{comment}\n{base64.b64encode(raw).decode()}\n".encode()).decode())
+    return to
 
 
 def main(wanted):
@@ -395,7 +446,7 @@ def main(wanted):
             print("\n".join("     " + l for l in out.splitlines() if not l.startswith("PASS")))
 
     cases = [c for c in CASES if not wanted or any(w in c[0] for w in wanted)]
-    if wanted and not cases and not {"preflight", "good", "workflows"} & set(wanted):
+    if wanted and not cases and not {"preflight", "good", "workflows", "manifest"} & set(wanted):
         sys.exit(f"test_release: no test matches {wanted}")
     if missing := [t for t in ("gcc", "dpkg-deb", "rpmbuild", "rpm2cpio", "mksquashfs", "node", "cargo", "pnpm") if not shutil.which(t)]:
         sys.exit(f"test_release: not installed or not on PATH: {', '.join(missing)}")
@@ -407,7 +458,7 @@ def main(wanted):
             groups.append(pool.submit(preflight_cases, tmp, check))
         if not wanted or "workflows" in wanted:
             groups.append(pool.submit(workflow_cases, tmp, check))
-        if not wanted:
+        if not wanted or "manifest" in wanted:
             groups.append(pool.submit(manifest_cases, tmp, check))
         if cases or "good" in wanted:
             fx = Fixtures(tmp)
