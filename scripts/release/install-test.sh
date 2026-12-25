@@ -18,9 +18,10 @@ case $kind in
     dnf install -y --nogpgcheck --setopt=install_weak_deps=False "$dir"/*.rpm >/dev/null
     ;;
   AppImage)
-    # What an AppImage expects any desktop to have. GTK is not on the list: it has to come from the image.
+    # What an AppImage expects any desktop to have. GTK is not on the list: it has to come from the image. Without the file
+    # types of shared-mime-info GTK can't read a PNG and ends the app.
     pacman -Syu --noconfirm --needed mesa libglvnd wayland libx11 alsa-lib libpipewire fontconfig freetype2 harfbuzz \
-      fribidi libthai p11-kit >/dev/null
+      fribidi libthai p11-kit shared-mime-info >/dev/null
     cp "$dir"/*.AppImage app.AppImage
     chmod +x app.AppImage
     ./app.AppImage --appimage-extract >/dev/null

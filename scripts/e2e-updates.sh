@@ -108,7 +108,7 @@ at() { # at CASE LIST PERCENT: what CASE's copy is offered. Any percentage, not 
 fresh() { # fresh CASE BUCKET [more of state.json]
   C=$1 H=$work/$1 D=$work/$1/data APP=$work/$1/VoiceFlow.AppImage
   mkdir -p "$D/updates"
-  cp "$work/old.AppImage" "$APP"
+  cp "$work/old.AppImage" "$APP"; chmod 775 "$APP" # its rights are kept, whatever the umask here
   echo "{\"bucket\":$2${3:-}}" >"$D/updates/state.json"
   cat >"$H/voiceflow" <<SH
 #!/bin/sh

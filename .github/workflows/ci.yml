@@ -129,6 +129,7 @@ jobs:
         with:
           version: 1.4.309.0
           cache: true
+      - run: bash scripts/release/spirv-headers.sh "$RUNNER_TEMP/spirv" >> "$GITHUB_ENV"
       - run: bash scripts/ci/shipped-features.sh
 
   # Slow or scarce runners start only once Linux is green. macOS jobs that wait 15 minutes for a runner are cancelled by
