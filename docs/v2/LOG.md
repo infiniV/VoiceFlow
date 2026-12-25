@@ -370,3 +370,16 @@ Notes on live words:
 - Numbers and spelled names often show as words and come out as digits in the text. Whispered words are wrong more often, about one in six.
 - The words that the pill shows may lack the last one or two: they are still being checked when the key comes up.
 - Found and not fixed: the U9 row in `LAPTOP-CHECKS.md` says Esc cancels a take, but no key does, only `voiceflow ptt cancel`. `agent-e2e.sh` prints two different checks under the name `isolation`.
+
+| Unit | Commit | Verdict | Evidence |
+|---|---|---|---|
+| A voice and no text | merge: v2n-no-text | VERIFIED headless on the processor with public clips; the take from the laptop, a real microphone, a graphics card and the pill on screen NOT VERIFIED (`LAPTOP-CHECKS.md`, first table) | "A voice and no words" in `evidence/speech.md`, clips from `bench/stt/quiet.py`. Takes of a few words with much quiet that came back empty: 27 of 1,600 before, 1 after. Texts that were there before are the same byte for byte in 2,797 clips, with no extra decode. `scripts/check.sh` exit 0, `scripts/agent-e2e.sh` 237 PASS, `shipped-features.sh` and `cross-check.sh` pass. The merge has the same tree. |
+
+Notes on a voice and no text:
+- The model does it: with much quiet around a few words it answers what it answers when nobody speaks. We can't repair that, so the worker decodes each spoken part alone, and only then.
+- 1 s of silence after the take, which was enough on the laptop, brings back 24% of such takes.
+- The last words of a take over 28 s could go missing in the same way, and nothing said so. Fixed with it.
+- Still lost: a part with less than 300 ms of voice. Words that come back are as often wrong as any single word without its sentence.
+- No line in `CHANGELOG.md`: 2.0 is not out, so no user had this.
+- The first version of the check in `agent-e2e.sh` could pass without a second look, because the model heard its clip at once. It fails now if three takes need none.
+- Found and not fixed: in Auto a very short word sometimes comes out in another language ("The" as "네.").
