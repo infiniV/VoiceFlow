@@ -15,6 +15,29 @@ the upgraded history.
 
 Checks with `scripts/vf-agent` need the test models once: `scripts/ci/fetch-test-models.sh`.
 
+## New on 2026-12-25: live words in the pill
+
+Do these before the rest. Film and pictures of the look: `docs/v2/evidence/live-words/`. Build it into the folder your daily VoiceFlow
+starts from, as in the first U6 row (that row makes the copy, if you have none yet). In the checkout of `v2-next`, with VoiceFlow quit:
+
+```bash
+pnpm -C app install && pnpm -C app build && VOICEFLOW_CHANNEL=release CARGO_TARGET_DIR="$T" cargo build -p voiceflow --features custom-protocol,layer-shell,vulkan
+"$T/debug/voiceflow" &
+LOGS=~/.local/share/VoiceFlow/logs
+```
+
+| Unit | Check | Result |
+|---|---|---|
+| Live words | **They show.** Hold the key and talk for about 10 s, normally. The first words come about 2 s after you start, then more follow all the time, not only when you pause. New ones come up whole at the right, older ones go left into the light and fade. The pill grows once and not again. The terminal keeps the focus: `hyprctl activewindow`. | NOT VERIFIED |
+| Live words | **This graphics card keeps up.** After five takes: `grep -h "looks for the pill" $LOGS/*.log \| tail -5`. Each line says how often it looked and how long the slowest look took. Under 100 ms is good. "too slow to show words" means that take showed the light alone: note the number. Do it once more on the slower built-in graphics, if you use it. | NOT VERIFIED |
+| Live words | **Release to text is not slower.** Ten takes of about 10 s with "Show words while I talk" on (Settings, VoiceFlow), ten with it off, the same sentence. `sqlite3 ~/.local/share/VoiceFlow/voiceflow.db "select group_concat(t, ' ') from (select t_tail_ms + t_rules_ms + t_paste_ms as t from dictations order by id desc limit 20)"` prints the 20 times in ms, newest first. The two halves are alike. | NOT VERIFIED |
+| Live words | **Nothing for silence.** Hold the key for 10 s and say nothing, with the room as it is, then with a fan or music without singing. No words. | NOT VERIFIED |
+| Live words | **They are gone.** Tap, talk until words show, and run `"$T/debug/voiceflow" ptt cancel` in another terminal: the words go with the pill. Talk again: the new take starts without the old words. In a window that holds text, nothing was pasted by the cancelled take. | NOT VERIFIED |
+| Live words | **A long take.** Tap, talk for a minute with some pauses, tap. The words never flicker, change back or say something twice. After 4 s of silence they fade, and "Tap" with your key is there. The text that arrives is whole. | NOT VERIFIED |
+| Live words | **The switch.** Turn "Show words while I talk" off: the next take shows the light alone, as before. | NOT VERIFIED |
+| Live words | **Reduced motion.** `gsettings set org.gnome.desktop.interface enable-animations false`, start VoiceFlow again, talk: words come in one after another and none moves. Then set it back to `true`. | NOT VERIFIED |
+| Live words | **What it costs.** Talk for 30 s with `top` open. Note the CPU of VoiceFlow, its WebKit process and `stt-worker`, with the switch on and off. | NOT VERIFIED |
+
 ## Do these first
 
 About ten checks tell you whether you can use 2.0 every day. The other rows can wait. Each name below is a row in the table.

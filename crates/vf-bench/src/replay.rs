@@ -7,8 +7,11 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::io::Write;
 use std::path::Path;
-use std::time::Instant;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 use vf_core::{ComputePref, EngineInfo, Language, ModelFamily, ModelId, ModelRole, ModelSpec, SessionId, SttOptions};
+use vf_stt::preview::Pace;
 use vf_stt::tc::TcEngine;
 use vf_stt::worker::{Cuts, Decoded, Dictation, Engine, Fault, SPEECH};
 
@@ -23,6 +26,8 @@ struct Counted {
     ms: f64,
     voice_peak: f32,
     voice: usize,
+    /// Microseconds of all decodes in this run, for the clock of the live words.
+    spent: Arc<AtomicU64>,
 }
 
 impl Counted {
@@ -44,12 +49,14 @@ impl Engine for Counted {
         let key = self.key(pcm, opts);
         if let Some((text, ms)) = self.known.get(&key) {
             self.ms += ms;
+            self.spent.fetch_add((ms * 1e3) as u64, Ordering::Relaxed);
             return Ok(Decoded { text: text.clone(), ..Default::default() });
         }
         let t = Instant::now();
         let d = self.engine.decode(pcm, opts, timestamps)?;
         let ms = t.elapsed().as_secs_f64() * 1e3;
         self.ms += ms;
+        self.spent.fetch_add((ms * 1e3) as u64, Ordering::Relaxed);
         if let Some(f) = &mut self.cache {
             let line = json!({"key": key, "text": d.text, "ms": ms});
             writeln!(f, "{line}").map_err(|e| Fault::new(e.to_string()))?;
@@ -75,6 +82,39 @@ impl Engine for Counted {
     fn vad_spans(&mut self, pcm: &[f32]) -> Option<Vec<(usize, usize)>> {
         self.engine.vad_spans(pcm)
     }
+}
+
+/// One take in real time, as far as the live words notice: audio that comes during a decode waits for its end. Returns
+/// what the pill showed and when, and the time each look took.
+fn live(e: &mut Counted, d: Dictation, pcm: &[f32], pace: &mut Pace) -> (Dictation, Vec<(u64, String)>, Vec<u64>) {
+    let mut d = d.with_preview(e, *pace);
+    let (mut shown, mut looks) = (Vec::new(), Vec::new());
+    let (mut waiting, mut free_at) = (Vec::new(), 0.0);
+    for (i, chunk) in pcm.chunks(RATE / 10).enumerate() {
+        waiting.extend_from_slice(chunk);
+        let now = (i + 1) as f64 * 100.0;
+        if now < free_at {
+            continue;
+        }
+        let spent = e.spent.clone();
+        let before = spent.load(Ordering::Relaxed);
+        let clock = move || now + (spent.load(Ordering::Relaxed) - before) as f64 / 1e3;
+        let age = |ms: f64| Duration::from_secs_f64(ms / 1e3);
+        d.push(e, std::mem::take(&mut waiting));
+        free_at = clock();
+        if d.wants_preview(age(free_at)) {
+            let words = d.preview(e, || age(clock()), || false);
+            let end = clock();
+            looks.push((end - free_at) as u64);
+            free_at = end;
+            if !words.is_empty() {
+                shown.push((end as u64, words));
+            }
+        }
+    }
+    d.push(e, waiting);
+    *pace = d.pace().unwrap_or_default();
+    (d, shown, looks)
 }
 
 /// `worker` is what the app ships; `worker,pause=700,min=8000,whole=0` changes the named settings (ms, or 0 and 1).
@@ -122,6 +162,7 @@ pub fn run(clips: &[Clip], policy: &str, a: &Args, gpu: bool, out: &mut impl Wri
         ms: 0.0,
         voice_peak: 0.0,
         voice: 0,
+        spent: Arc::default(),
     };
     let spec = ModelSpec {
         id: ModelId("custom:bench".into()),
@@ -149,14 +190,20 @@ pub fn run(clips: &[Clip], policy: &str, a: &Args, gpu: bool, out: &mut impl Wri
     };
     let started = Instant::now();
     let mut total = 0;
+    let mut pace = Pace::default();
     for (i, c) in clips.iter().enumerate() {
         let pcm = read(&c.audio)?;
         total += ms(pcm.len());
         (e.decodes, e.samples, e.ms, e.voice_peak, e.voice) = (0, 0, 0.0, 0.0, 0);
         e.vad_reset();
         let mut d = Dictation::new(SessionId(i as u64 + 1), opts.clone(), cuts);
-        for chunk in pcm.chunks(RATE / 10) {
-            d.push(&mut e, chunk.to_vec());
+        let (mut shown, mut looks) = Default::default();
+        if a.get("live").is_some() {
+            (d, shown, looks) = live(&mut e, d, &pcm, &mut pace);
+        } else {
+            for chunk in pcm.chunks(RATE / 10) {
+                d.push(&mut e, chunk.to_vec());
+            }
         }
         let held = e.samples;
         let mut row = Row {
@@ -166,6 +213,8 @@ pub fn run(clips: &[Clip], policy: &str, a: &Args, gpu: bool, out: &mut impl Wri
             held_audio_ms: ms(held),
             voice_peak: e.voice_peak,
             voice_ms: ms(e.voice),
+            shown,
+            looks_ms: looks,
             ..Default::default()
         };
         match d.finish(&mut e, Instant::now()) {

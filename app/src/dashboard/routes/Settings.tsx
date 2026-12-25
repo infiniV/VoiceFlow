@@ -225,6 +225,10 @@ function Page({ settings: s, save }: { settings: Settings_Serialize; save: (p: S
           </div>
         ),
       }),
+    live: () =>
+      plain("live", <Switch label={row("live").label} checked={s.ui.live_words} onChange={(live_words) => void save({ ui: { live_words } })} />, {
+        help: s.ui.overlay ? row("live").help : "The pill is off, so there is nowhere to show them.",
+      }),
     recordings: () => toggleRow("recordings", s.history.keep_audio, (keep_audio) => ({ history: { keep_audio } })),
     updates: () => <Updates key="updates" {...row("updates")} on={s.general.updates} offline={s.general.offline} onChange={(updates) => void save({ general: { updates } })} />,
     offline: () => toggleRow("offline", s.general.offline, (offline) => ({ general: { offline } })),

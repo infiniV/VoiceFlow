@@ -78,6 +78,12 @@ fn overlay_wanted(core: &Core) -> bool {
         && core.settings().ui.overlay
 }
 
+/// Whether a take has to look for words while it is recorded: somebody has to see them. A test without a screen reads
+/// them from its events.
+pub fn shows_words(core: &Core, ui: &vf_core::Ui) -> bool {
+    ui.live_words && ui.overlay && (crate::core::headless() || overlay_wanted(core))
+}
+
 /// The desktop promised a pill and then refused it. It is not tried again on every take, and nobody is told it works.
 static NO_OVERLAY: AtomicBool = AtomicBool::new(false);
 

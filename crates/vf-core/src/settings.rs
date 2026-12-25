@@ -175,6 +175,8 @@ pub struct Ui {
     pub theme: Theme,
     pub overlay: bool,
     pub overlay_position: OverlayPosition,
+    /// The pill shows the last words while the user talks.
+    pub live_words: bool,
     pub reduced_motion: bool,
 }
 
@@ -339,7 +341,13 @@ impl Default for Output {
 
 impl Default for Ui {
     fn default() -> Self {
-        Ui { theme: Theme::System, overlay: true, overlay_position: OverlayPosition::Bottom, reduced_motion: false }
+        Ui {
+            theme: Theme::System,
+            overlay: true,
+            overlay_position: OverlayPosition::Bottom,
+            live_words: true,
+            reduced_motion: false,
+        }
     }
 }
 
@@ -603,7 +611,13 @@ mod tests {
                     style: Some(Style::Casual),
                 }],
             },
-            ui: Ui { theme: Theme::Dark, overlay: false, overlay_position: OverlayPosition::Top, reduced_motion: true },
+            ui: Ui {
+                theme: Theme::Dark,
+                overlay: false,
+                overlay_position: OverlayPosition::Top,
+                live_words: false,
+                reduced_motion: true,
+            },
             history: History { retention: Retention::Days30, keep_audio: false },
             meetings: Meetings {
                 mic: Some(DeviceKey("mic".into())),

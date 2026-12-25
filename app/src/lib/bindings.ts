@@ -120,11 +120,11 @@ export const events = {
 	levelEvent: makeEvent<LevelEvent, LevelEvent>("level-event"),
 	meetingEvent: makeEvent<MeetingEvent_Serialize, MeetingEvent_Deserialize>("meeting-event"),
 	modelEvent: makeEvent<ModelEvent, ModelEvent>("model-event"),
-	partialEvent: makeEvent<PartialEvent, PartialEvent>("partial-event"),
 	phaseEvent: makeEvent<PhaseEvent, PhaseEvent>("phase-event"),
 	pillEvent: makeEvent<PillEvent_Serialize, PillEvent_Deserialize>("pill-event"),
 	takeEvent: makeEvent<TakeEvent_Serialize, TakeEvent_Deserialize>("take-event"),
 	updateEvent: makeEvent<UpdateEvent_Serialize, UpdateEvent_Deserialize>("update-event"),
+	wordsEvent: makeEvent<WordsEvent, WordsEvent>("words-event"),
 };
 
 /** Built-in Tauri events */
@@ -873,12 +873,6 @@ export type Page<T> = {
 	total: number,
 };
 
-/**  One per finished VAD segment. */
-export type PartialEvent = {
-	s: SessionId,
-	text: string,
-};
-
 export type PasteChord = "Auto" | "CtrlV" | "CtrlShiftV" | "ShiftInsert" | "CmdV";
 
 export type Paths = {
@@ -1261,6 +1255,8 @@ export type Ui_Deserialize = {
 	theme?: Theme,
 	overlay?: boolean,
 	overlay_position?: OverlayPosition,
+	/**  The pill shows the last words while the user talks. */
+	live_words?: boolean,
 	reduced_motion?: boolean,
 };
 
@@ -1268,6 +1264,8 @@ export type Ui_Serialize = {
 	theme: Theme,
 	overlay: boolean,
 	overlay_position: OverlayPosition,
+	/**  The pill shows the last words while the user talks. */
+	live_words: boolean,
 	reduced_motion: boolean,
 };
 
@@ -1342,6 +1340,14 @@ export type Updates_Serialize = {
 export type V1Import = {
 	dictations: number,
 	meetings: number,
+};
+
+/**
+ *  More words of the take that is being recorded, with the spaces between them. Only the pill shows them, and nothing
+ *  keeps them: the text of the take is found after the key comes up.
+ */
+export type WordsEvent = {
+	text: string,
 };
 
 /* Tauri Specta runtime */

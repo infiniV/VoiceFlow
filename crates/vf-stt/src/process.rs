@@ -228,7 +228,7 @@ impl Book {
     }
 
     /// False when the GPU failed.
-    fn receive(&mut self, r: Response, partials: &broadcast::Sender<(SessionId, String)>) -> bool {
+    fn receive(&mut self, r: Response, words: &broadcast::Sender<(SessionId, String)>) -> bool {
         if self.over.is_some() {
             return true;
         }
@@ -241,9 +241,9 @@ impl Book {
                 self.answer(&Key::Model(info.model.clone()), Answer::Loaded(info));
                 self.gpu = self.models.values().any(on_gpu) || (self.gpu && self.routes.values().any(loading));
             }
-            Response::Partial { s, text } => {
-                self.progress();
-                let _ = partials.send((s, text));
+            Response::Going => self.progress(),
+            Response::Words { s, text } => {
+                let _ = words.send((s, text));
             }
             Response::Piece { job, piece } => {
                 self.progress();
@@ -319,7 +319,7 @@ impl Process {
         rt: &Handle,
         limits: Limits,
         main: Option<ModelId>,
-        partials: broadcast::Sender<(SessionId, String)>,
+        words: broadcast::Sender<(SessionId, String)>,
     ) -> Result<Process> {
         let _in = rt.enter();
         let mut child = Command::new(exe)
@@ -350,7 +350,7 @@ impl Process {
         let (is_gone, gone) = watch::channel(false);
         // On a task of its own: a stopped worker leaves its pipe full, and no caller may wait for that.
         let writer = rt.spawn(write(stdin, frames));
-        let reader = rt.spawn(read(stdout, shared.clone(), partials));
+        let reader = rt.spawn(read(stdout, shared.clone(), words));
         let watched = shared.clone();
         rt.spawn(async move {
             watch(child, reader, &watched, limits).await;
@@ -445,9 +445,9 @@ impl Process {
         }
     }
 
-    pub fn begin(&self, s: SessionId, model: &ModelId, opts: SttOptions) -> Result<(), End> {
+    pub fn begin(&self, s: SessionId, model: &ModelId, opts: SttOptions, words: bool) -> Result<(), End> {
         let mut book = self.shared.book();
-        book.send(&Request::Begin { s, model: model.clone(), opts })?;
+        book.send(&Request::Begin { s, model: model.clone(), opts, words })?;
         book.holds = Some((s, 0));
         Ok(())
     }
@@ -461,6 +461,13 @@ impl Process {
             _ => return Err(anyhow!("no take {}", s.0)),
         }
         Ok(())
+    }
+
+    pub fn hush(&self, s: SessionId) {
+        let book = self.shared.book();
+        if book.holds.is_some_and(|(held, _)| held == s) {
+            let _ = book.send(&Request::Hush { s });
+        }
     }
 
     pub fn finish(&self, s: SessionId) -> Result<Answers> {
@@ -559,7 +566,7 @@ async fn write(mut stdin: ChildStdin, mut frames: mpsc::UnboundedReceiver<Vec<u8
 }
 
 /// Ends when the worker closes its output, or sends what nobody can read.
-async fn read(mut stdout: ChildStdout, shared: Arc<Shared>, partials: broadcast::Sender<(SessionId, String)>) {
+async fn read(mut stdout: ChildStdout, shared: Arc<Shared>, words: broadcast::Sender<(SessionId, String)>) {
     loop {
         let r = match protocol::read_frame_async(&mut stdout).await {
             Ok(Some(body)) => protocol::decode::<Response>(&body),
@@ -568,7 +575,7 @@ async fn read(mut stdout: ChildStdout, shared: Arc<Shared>, partials: broadcast:
         };
         match r {
             Ok(r) => {
-                let ok = shared.book().receive(r, &partials);
+                let ok = shared.book().receive(r, &words);
                 if !ok {
                     shared.end(End::Fault);
                 }

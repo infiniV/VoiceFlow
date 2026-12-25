@@ -53,7 +53,7 @@ const OLD: Settings_Deserialize = {
   stt: { model: "parakeet-v3-q8", language: { Code: "de" }, compute: "Gpu", alt_language: { Code: "fr" }, unload_after: "Hour1" },
   text: { fillers: false, spoken_punctuation: true, scratch_that: true, file_names: false, cleanup: { enabled: true, provider: "openai", model: "llama", style: "Code", instruction: "Rewrite as an email" } },
   output: { mode: "ClipboardOnly", chord: "CtrlShiftV", restore_clipboard: false, prepend_space: true, append_space: true, per_app: [{ app: "foot", chord: "ShiftInsert", cleanup: false, style: "Casual" }] },
-  ui: { theme: "Dark", overlay: false, overlay_position: "Top", reduced_motion: true },
+  ui: { theme: "Dark", overlay: false, overlay_position: "Top", live_words: false, reduced_motion: true },
   history: { retention: "Days30", keep_audio: false },
   meetings: { mic: "mic", loopback: "monitor", auto_transcribe: false, auto_summarize: true, auto_title: false, summary_provider: "anthropic", summary_model: "claude", summary_prompt: "Bullet points" },
 };
@@ -77,9 +77,9 @@ describe("the table of fields", () => {
 });
 
 describe("the page", () => {
-  it("shows 15 rows, and the rest under Rarely needed", async () => {
+  it("shows 16 rows, and the rest under Rarely needed", async () => {
     const { visible } = await open();
-    expect(visible()).toHaveLength(15);
+    expect(visible()).toHaveLength(16);
     expect(visible()).toEqual(rows.filter((r) => r.group !== "rare").map((r) => r.id));
     fireEvent.click(screen.getByText("Rarely needed"));
     await waitFor(() => expect(visible()).toEqual(rows.filter((r) => r.id !== "older" && r.id !== "v1").map((r) => r.id)));
@@ -115,7 +115,7 @@ describe("the page", () => {
     fireEvent.change(search, { target: { value: query } });
     expect(visible()).toEqual(found);
     fireEvent.change(search, { target: { value: "" } });
-    expect(visible()).toHaveLength(15);
+    expect(visible()).toHaveLength(16);
   });
 
   it("says so when nothing matches", async () => {
@@ -139,7 +139,7 @@ describe("the page", () => {
     await user.keyboard("{Control>}f{/Control}");
     expect(search).toHaveFocus();
     await user.keyboard("{Escape}");
-    expect(visible()).toHaveLength(15);
+    expect(visible()).toHaveLength(16);
   });
 });
 
@@ -177,6 +177,15 @@ describe("saving", () => {
     await waitFor(() => expect(stored().ui.overlay).toBe(false));
     fireEvent.change(list, { target: { value: "Top" } });
     await waitFor(() => expect(stored().ui).toMatchObject({ overlay: true, overlay_position: "Top" }));
+  });
+
+  it("turns the words in the pill off, and says so when there is no pill to show them", async () => {
+    const { row, stored } = await open();
+    expect(row("live").getByRole("switch")).toBeChecked();
+    fireEvent.click(row("live").getByRole("switch"));
+    await waitFor(() => expect(stored().ui.live_words).toBe(false));
+    fireEvent.change(row("pill").getByRole("combobox", { hidden: true }), { target: { value: "Never" } });
+    await waitFor(() => expect(row("live").getByText("The pill is off, so there is nowhere to show them.")).toBeTruthy());
   });
 
   it("asks before a shorter time deletes dictations", async () => {

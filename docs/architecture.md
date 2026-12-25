@@ -52,6 +52,9 @@ which is generated from the commands and types.
    word is there.
 3. While you talk, sound goes to the file and to the worker. A take longer than 28 seconds is cut at its pauses and decoded while
    you still talk. A shorter one is decoded whole when you stop.
+   Beside that the worker looks at the last seconds about twice a second, for the words in the pill (`vf-stt/src/preview.rs`).
+   A look comes after all other work, takes a quarter of the time at most, and is stopped when the key comes up. Its words go to
+   the pill and nowhere else. The text never depends on them.
 4. The key comes up. 80 ms more are recorded, then the worker finishes.
 5. `vf-text` applies rules and learned words, `vf-context` writes file names, and `vf-llm` rewrites if that is on. If the rewrite
    fails, the text from before it is used.

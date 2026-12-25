@@ -39,7 +39,7 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 
 ## Features
 
-- [Dictation](./dictation.md) covers hold-to-talk from a file into the sink, partials, the dictation row and its timings, cancel.
+- [Dictation](./dictation.md) covers hold-to-talk from a file into the sink, the words in the pill, the dictation row and its timings, cancel.
 - [Learning loop](./learning-loop.md) covers a history edit that teaches a rule and the next dictation that applies it.
 - [Meeting Mode](./meeting-mode.md) covers recording mic + loopback from files, pause/resume, stereo WAV, transcription with Me/Them, export.
 - [File transcription CLI](./transcribe-cli.md) covers `voiceflow transcribe <file>` in every format, without an instance.

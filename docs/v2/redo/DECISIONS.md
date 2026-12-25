@@ -43,7 +43,7 @@ Earlier: redo v2 on `v2-next` with Opus 5.6 at medium effort; keep `v2` and PR #
 
 ## Design: waiting on the operator (22:32); the plan uses these defaults until they answer
 - Black/white buttons instead of green; body font Atkinson Hyperlegible Next
-  instead of Inter; no live text in the pill.
+  instead of Inter; no live text in the pill (changed on 2026-12-25, see the end).
 - 22:29: deb installs on clean Debian 12 and Ubuntu 24.04, rpm on Fedora, all libraries resolve. The app was not started.
 
 ## Decided by the operator (22:40)
@@ -52,7 +52,7 @@ Earlier: redo v2 on `v2-next` with Opus 5.6 at medium effort; keep `v2` and PR #
 - Sounds: **Orbit**, `/data/voiceflow-v2/redo/sounds/deep-orbit/` (stereo; made by `surround.py`).
 - 22:41 "go on all of the rest": every default above is approved (recordings kept a day even when failed or cancelled, uinput rule
   in deb/rpm, Linux and Windows first with Mac as beta, SignPath, 15 min model unload, crash text to history, black/white
-  buttons, no live text in the pill). Money still needs a separate yes. Font: Jost everywhere, as in Sky (the logo font the
+  buttons, no live text in the pill, which changed on 2026-12-25, see the end). Money still needs a separate yes. Font: Jost everywhere, as in Sky (the logo font the
   operator asked for earlier); not Atkinson.
 - Done 22:43: autostart and menu entry -> `target/vulkan/debug/voiceflow` (old files in `redo/login-backup/`); 16 merged target
   folders deleted. `du` said about 300 GB, but they were btrfs reflink copies: `df` gained 35 GB. Measure with
@@ -77,3 +77,15 @@ Earlier: redo v2 on `v2-next` with Opus 5.6 at medium effort; keep `v2` and PR #
 - The final speech-model report is in (`answers/models.md`). Keep Nano Q8, language Auto, style verbatim. The comparison with other
   models was cut short, so nothing may claim it beat them. Never drop a take because of the speech gate. Learning asks first and
   never learns an everyday word.
+
+## Decided by the operator (2026-12-25): live words in the pill
+- The pill shows the last few words while they talk. This replaces "no live text in the pill" above and in `answers/design.md`.
+  In their words: "I really liked the previous version of V2 where I could actually see the results getting transcribed live. Even
+  if I see just a few words in the aurora being transcribed, or moving further behind or something, that would be good. It's an
+  interactive bit where I get to see that whatever I'm saying is getting converted into some kind of words and it's working."
+- It is a sign that VoiceFlow hears them, not a place to read the text. New words come in clearly, older ones go back into the
+  light and fade. A word that was shown never changes.
+- The words cost the text nothing: it is the same byte for byte, and comes as soon after the release. They are never pasted, stored,
+  copied or logged. A computer that is too slow shows the light alone.
+- One switch in Settings, "Show words while I talk", on by default. It is for people who share their screen.
+- The faults that `answers/design.md` found in the old live text stay away: the end is never cut off and nothing is said twice.

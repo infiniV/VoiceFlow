@@ -5,7 +5,7 @@ The user holds the hotkey (or runs `voiceflow ptt start` from a compositor bind)
 ## Sub-features
 
 - `dict-hold` start and stop a session from the CLI path a compositor bind uses.
-- `dict-partials` live partial text per finished VAD segment.
+- `dict-words` the last words in the pill while the user talks, which change nothing about the text.
 - `dict-deliver` the final text reaches the window that was in front at release, once, with the configured spacing, or the row and the pill say that it did not.
 - `dict-row` one `dictations` row with `audio_ms`, `t_stt_ms`, `t_tail_ms`, `t_rules_ms`, `t_paste_ms` and a truthful `delivery`.
 - `dict-cancel` cancelling mid-hold delivers nothing; the row and its audio stay for a day.
@@ -25,7 +25,7 @@ Preconditions:
 - `EV=/tmp/voiceflow-verify/$(date +%Y%m%d-%H%M%S)-dictation; mkdir -p $EV`.
 
 - **Start the hold.** Take a mark and start from the clip. Run `M=$(scripts/vf-agent mark); scripts/vf-agent ptt start --audio-file $VF_AGENT_JFK`. Exit 0; `scripts/vf-agent wait PhaseEvent --contains Recording --since $M --timeout 10` prints a `{"Recording":{"mode":"Toggle",…}}` line.
-- **Speak.** Let the clip play to its end. Run `scripts/vf-agent wait AudioFileEnd --contains Dictation --since $M --timeout 30`. Before it returns, `PartialEvent` lines grow to the full sentence (`grep PartialEvent $VF_AGENT_DATA/e2e/events.jsonl`).
+- **Speak.** Let the clip play to its end. Run `scripts/vf-agent wait AudioFileEnd --contains Dictation --since $M --timeout 30`. Before it returns, `WordsEvent` lines bring the sentence bit by bit, the first within about 2 s (`grep WordsEvent $VF_AGENT_DATA/e2e/events.jsonl`). None comes with `ui.live_words` or `ui.overlay` off, or on a computer where two looks in a row took over 300 ms: `grep "looks for the pill" $VF_AGENT_DATA/logs/speech.log`. `scripts/speech-latency.py <label> 10 words` compares the release to text with and without them.
 - **Release.** Run `scripts/vf-agent ptt stop` then `scripts/vf-agent wait PhaseEvent --contains '"Idle"' --since $M --timeout 60`. Between them the log shows `Transcribing`, `Delivering`, `DeliveredEvent` with `{"Pasted":{"method":"FileSink"}}`.
 - **Delivered text.** Run `cat $VF_AGENT_DATA/e2e/delivered.txt | tee $EV/delivered.txt`. Normalised, it equals the expected JFK sentence, exactly once.
 - **History row.** Run `scripts/vf-agent call history_list '{"query":{"search":null,"offset":0,"limit":0}}' | tee $EV/history.json`. `total` is 1; the item has `stt_model` `cohere-2-nano-q4`, `audio_ms` a little over 11000 (the clip, then silence until the stop), `outcome` `"Delivered"`, `has_audio` true, integer `t_tail_ms` (0 is valid), integer `t_paste_ms`, `delivery` `{"Pasted":{"method":"FileSink"}}`, `raw` = `pasted`.
@@ -42,7 +42,7 @@ Preconditions:
 - **Crash.** Start a take, wait 8 s, `kill -9` the `app=` PID in `$VF_AGENT_DATA/e2e/pids`, then `scripts/vf-agent stop` and `scripts/vf-agent start $VF_AGENT_DATA`. `scripts/vf-agent wait TakeEvent --contains Restart --since <mark before the start> --timeout 90` prints a line, and the row has the text of those 8 s.
 - **Proof.** Run `scripts/vf-agent collect $EV`. The directory holds the events, the sink, the history JSON and `app.log` with `dictation 1 saved: audio_ms=… t_paste_ms=…`.
 
-- **Pill.** `call pill_state` during a take answers `{"Recording":{"elapsed_ms":…}}`. After it, `grep PillEvent $VF_AGENT_DATA/e2e/events.jsonl` shows `Recording`, `Writing`, `Sent`, `Hidden`. Its pictures: `scripts/pill-check.mjs --shots <dir>`.
+- **Pill.** `call pill_state` during a take answers `{"Recording":{"elapsed_ms":…}}`. After it, `grep PillEvent $VF_AGENT_DATA/e2e/events.jsonl` shows `Recording`, `Writing`, `Sent`, `Hidden`. Its pictures: `scripts/pill-check.mjs --shots <dir>`. A film of the live words: `scripts/pill-film.mjs <dir>`.
 
 ## Gotchas
 

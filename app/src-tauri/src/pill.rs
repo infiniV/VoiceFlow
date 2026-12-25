@@ -2,7 +2,7 @@
 //! timers for an outcome. It asks `pill_state` when it loads, so a page that starts in the middle of a take is right.
 
 use crate::core::{Core, lock};
-use crate::events::PillEvent;
+use crate::events::{PillEvent, WordsEvent};
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -141,6 +141,10 @@ impl State {
         }
     }
 
+    fn listens_to(&self, s: SessionId) -> bool {
+        matches!(&self.doing, Doing::Recording(c) if c.s == s)
+    }
+
     /// `None`: this ending has nothing to show.
     fn end(&mut self, s: SessionId, card: Option<Pill>) {
         let another = matches!(&self.doing, Doing::Recording(c) if c.s != s);
@@ -252,6 +256,13 @@ pub fn now(core: &Core) -> PillEvent {
 pub fn on_phase(core: &Core, phase: &Phase) {
     let keys = core.settings().hotkeys;
     update(core, |state| state.phase(phase, &keys, Instant::now()));
+}
+
+/// Shows more words of a take, as long as it is recorded. Under the lock, so none come after the pill has moved on.
+pub fn words(core: &Core, s: SessionId, text: String) {
+    if lock(&STATE).listens_to(s) {
+        WordsEvent { text }.emit(&core.app).ok();
+    }
 }
 
 /// Call it for every chunk of a take's audio: only the audio's own clock notices a long silence.

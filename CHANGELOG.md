@@ -13,6 +13,8 @@ VoiceFlow is written anew. It looks different, needs neither Python nor Qt, and 
 - **Nothing you said is lost.** Each dictation is written to the disk while you talk. After a crash, a pulled microphone or
   a paste that did not work, the text is on the Dictation page. The sound is kept for a day, so you can listen again or try
   again.
+- **You see that it hears you.** The last few words appear in the pill while you talk. "Show words while I talk" in Settings
+  turns them off, for when you share your screen.
 - **It learns, and asks first.** Fix a word and VoiceFlow asks if it should always write it so. Everyday words are never
   touched.
 - **New speech models.** The first one is a 528 MB download and knows 14 languages. Whisper is still there for 100
@@ -51,7 +53,7 @@ VoiceFlow is written anew. It looks different, needs neither Python nor Qt, and 
 
 - A build from a checkout is now "VoiceFlow Dev", with an empty history of its own. [CONTRIBUTING.md](CONTRIBUTING.md) says
   how that works.
-- Editing text by voice, typing instead of pasting, live text in the pill, pausing music, the list of saved prompts and
+- Editing text by voice, typing instead of pasting, pausing music, the list of saved prompts and
   rules that match loosely are gone. The prompt you had picked stays as your one instruction.
 - Keeping recordings for a day is turned on once, and the speech model gives its memory back after 15 idle minutes. You can
   turn the recordings off again.

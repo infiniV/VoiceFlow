@@ -5,7 +5,7 @@
 #   scripts/e2e-privacy.sh --self-test        only proves that the two ways to watch the network work; needs no app
 # 1. A dictation in a process that the kernel gives no internet socket. The nearest thing to a computer without a network
 #    that needs no rights; the run in an empty network namespace is in docs/v2/LAPTOP-CHECKS.md.
-# 2. With "Stay offline" on, strace sees no internet address and a local server no connection, whatever is pressed. With it
+# 2. The words that the pill shows while somebody talks are kept nowhere. With "Stay offline" on, strace sees no internet address and a local server no connection, whatever is pressed. With it
 #    off, both see one, so they do count.
 # Prints PASS/FAIL lines; exits 0 only when all pass.
 set -uo pipefail
@@ -191,6 +191,23 @@ moving switched_on_while_rewriting slow False rewriting "$SAID|{\"Service\": \"F
 moving switched_off_while_recording good True recording "$SAID!|{\"Service\": \"Fake\"}|\"Delivered\"|1"
 moving offline_never_waits_for_a_service slow True never "$SAID|\"Nobody\"|\"Delivered\"|1"
 offline False
+
+# The words the pill shows while somebody talks. This take is cancelled, so nothing may be left of it but the test's own
+# list of events, and nothing may show after it. "country" is said in this take only.
+python3 -I -c "
+import sys,wave; r=wave.open(sys.argv[1]); w=wave.open(sys.argv[2],'wb'); w.setparams(r.getparams())
+r.readframes(int(r.getframerate()*5)); w.writeframes(r.readframes(r.getnframes())); w.close()" "$JFK" "$work/late.wav"
+m=$("$A" mark)
+"$A" ptt start --audio-file "$work/late.wav" >/dev/null
+"$A" wait WordsEvent --contains country --since "$m" --timeout 20 >/dev/null
+"$A" ptt cancel >/dev/null; "$A" wait TakeEvent --since "$m" --timeout 60 >/dev/null; sleep 1.5
+shown=$(tail -n +$((m + 1)) "$D/e2e/events.jsonl" | python3 -I -c '
+import json, sys
+seen = [(e["event"], json.dumps(e["payload"])) for e in map(json.loads, sys.stdin)]
+end = next(i for i, (_, p) in enumerate(seen) if "Hidden" in p)
+print(sum(e == "WordsEvent" and "country" in p for e, p in seen[:end]) > 0, sum(e == "WordsEvent" for e, _ in seen[end:]))')
+is a_cancelled_take_showed_its_words "$shown" "True 0" "words before the end, after it"
+is words_of_a_cancelled_take_are_nowhere "$(grep -rlaiE "country|ask not" "$D" --exclude=events.jsonl --exclude-dir=models | head -3)" ""
 
 # 3. One word in every place that a log, a crash file or a report could take it from.
 service bad
