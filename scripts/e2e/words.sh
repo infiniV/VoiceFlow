@@ -17,7 +17,9 @@ print("OK" if ok else "BAD", len(it), " ".join(f"{k}={x.get(k)}" for k in keys),
 
 # The pill shows words while somebody talks: soon, all along the take, and none once the key is up. The text of the take
 # is the same without them, byte for byte. A computer that is too slow shows none, and its log says so.
-words() { # words <mark>: "ok|bad <what the take with that mark showed>"
+# A look may take 300 ms for a user. The e2e build also goes on where it takes longer, so there the words may come later and
+# in fewer steps, but they still have to come while somebody talks.
+words() { # words <mark> <ms the slowest look took>: "ok|bad <what the take with that mark showed>"
   python3 -I -c '
 import json, sys
 lines = [json.loads(l) for l in open(sys.argv[1]).read().split("\n")[int(sys.argv[2]):-1]]
@@ -27,12 +29,14 @@ words = [(e["t_ms"], e["payload"]["text"]) for e in lines if e["event"] == "Word
 if not words or None in (began, ended): sys.exit(print("none"))
 times = [t for t, _ in words]
 gap = max(b - a for a, b in zip(times, times[1:] + [ended]))
-ok = times[0] - began <= 3500 and len(words) >= 5 and gap <= 4000 and times[-1] <= ended
-print("ok" if ok else "bad", f"first after {times[0] - began} ms, {len(words)} times, longest wait {gap} ms:", "".join(t for _, t in words))' "$VF_AGENT_DATA/e2e/events.jsonl" "$1"
+first, steps, wait = (3500, 5, 4000) if int(sys.argv[3] or 0) <= 300 else (5000, 3, 6000)
+ok = times[0] - began <= first and len(words) >= steps and gap <= wait and times[-1] <= ended
+print("ok" if ok else "bad", f"first after {times[0] - began} ms, {len(words)} times, longest wait {gap} ms:", "".join(t for _, t in words))' "$VF_AGENT_DATA/e2e/events.jsonl" "$1" "${2:-}"
 }
 # One busy second is enough for the app to stop showing words, until a long clip was decoded fast: so look again.
 for _ in 1 2 3 4; do
-  got=$(words "$pm"); looks=$(grep -h "looks for the pill" "$VF_AGENT_DATA"/logs/*.log | tail -1 | grep -o "[0-9]* looks.*")
+  looks=$(grep -h "looks for the pill" "$VF_AGENT_DATA"/logs/*.log | tail -1 | grep -o "[0-9]* looks.*")
+  got=$(words "$pm" "$(grep -o "took [0-9]*" <<<"$looks" | grep -o "[0-9]*")")
   [[ $looks = *"too slow"* ]] || break
   say "INFO words.while_talking looks again: $looks"
   pm=$("$A" mark); dictate again >/dev/null
