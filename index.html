@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VoiceFlow: dictate long prompts to your coding agent</title>
+<meta name="description" content="Hold a key and talk. Let go, and your words are written where your cursor is. Speech becomes text on your own computer. Free and open source.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#e3e6f6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0a0a22" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="/VoiceFlow/favicon.ico" sizes="48x48">
+<link rel="icon" href="/VoiceFlow/favicon-96x96.png" type="image/png" sizes="96x96">
+<link rel="apple-touch-icon" href="/VoiceFlow/apple-touch-icon.png">
+<link rel="preload" href="/VoiceFlow/assets/jost-latin-500-normal-41lBe9I9.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="canonical" href="https://infiniv.github.io/VoiceFlow/">
+<link rel="manifest" href="/VoiceFlow/site.webmanifest">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="VoiceFlow">
+<meta property="og:title" content="VoiceFlow: dictate long prompts to your coding agent">
+<meta property="og:description" content="Hold a key and talk. Let go, and your words are written where your cursor is. Speech becomes text on your own computer. Free and open source.">
+<meta property="og:url" content="https://infiniv.github.io/VoiceFlow/">
+<meta property="og:image" content="https://infiniv.github.io/VoiceFlow/share.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Say the whole prompt out loud. A ribbon of green, blue and violet light.">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"VoiceFlow","description":"Hold a key and talk. Let go, and your words are written where your cursor is. Speech becomes text on your own computer. Free and open source.","url":"https://infiniv.github.io/VoiceFlow/","applicationCategory":"UtilitiesApplication","operatingSystem":"Linux, Windows, macOS (experimental)","softwareVersion":"2.0","downloadUrl":"https://github.com/infiniV/VoiceFlow/releases/tag/v2.0.0","license":"https://github.com/infiniV/VoiceFlow/blob/main/LICENSE","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
+<script>{const u=navigator.userAgent;document.documentElement.dataset.system=/Windows/.test(u)?"windows":/Mac OS X/.test(u)&&!/Mobile/.test(u)?"macos":"linux"}</script>
+  <script type="module" crossorigin src="/VoiceFlow/assets/index-hTTtdtLv.js"></script>
+  <link rel="stylesheet" crossorigin href="/VoiceFlow/assets/style-B7DRFX-2.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the page</a>
+<header class="wrap top">
+  <a class="logo" href="/VoiceFlow/"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="/VoiceFlow/assets/logo-dark-C-GBElQo.webp">
+  <img src="/VoiceFlow/assets/logo-light-Oi9z8KcE.webp" width="892" height="156" alt="VoiceFlow">
+</picture></a>
+  <nav aria-label="Page"><a href="#privacy">Privacy</a><a href="#systems">Systems</a><a href="https://github.com/infiniV/VoiceFlow" data-count="github" data-place="top">GitHub</a></nav>
+</header>
+<main id="main">
+  <section class="hero">
+    <div class="wrap">
+      <h1>Say the whole prompt out loud.</h1>
+      <p class="lead">VoiceFlow is dictation for people who talk to coding agents. Hold a key and talk. Let go, and your words are written where your cursor is.</p>
+      <div class="buttons">
+  <a class="button" href="#install" data-system="linux">Download 2.0 for Linux</a>
+  <a class="button" href="https://github.com/infiniV/VoiceFlow/releases/download/v2.0.0/VoiceFlow_2.0.0_x64-setup.exe" data-count="download" data-system="windows" data-version="2.0">Download 2.0 for Windows</a>
+  <a class="button" href="#install" data-system="macos">Download 2.0 for macOS (experimental)</a>
+</div>
+      <p class="small">Free and open source, with no account. It works on Windows and Linux, and some desktops are tested less than others. <a href="#systems">See which</a>.</p>
+    </div>
+    <div class="stage">
+      <canvas data-seed="1.1" aria-hidden="true"></canvas>
+      <figure class="wrap">
+        <picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="/VoiceFlow/assets/dictation-small-dark-xORxT1lS.webp" width="713" height="760">
+  <source media="(max-width: 600px)" srcset="/VoiceFlow/assets/dictation-small-light-BqKpGhZP.webp" width="713" height="760">
+  <source media="(prefers-color-scheme: dark)" srcset="/VoiceFlow/assets/dictation-dark-BIDZ-0zR.webp">
+  <img class="window" src="/VoiceFlow/assets/dictation-light-Bqo-hDbF.webp" width="974" height="661" alt="VoiceFlow showing the last dictation in full: a prompt of 140 words about a bug, with the time beside each paragraph." fetchpriority="high" decoding="async">
+</picture>
+        <figcaption class="small">The Dictation page. The text is made up.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="wrap pills">
+    <div>
+      <h2>Hold a key, or tap it</h2>
+      <p>Hold <span class="keys"><kbd>Ctrl</kbd> <kbd>Super</kbd></span> and talk, then let go. That is <span class="keys"><kbd>Ctrl</kbd> <kbd>Win</kbd></span> on Windows, and <span class="keys"><kbd>Ctrl</kbd> <kbd>Cmd</kbd></span> on a Mac. Or tap it, talk with your hands free, and tap again. You can pick another key.</p>
+      <p class="small">The pill sits at the edge of your screen while you talk. GNOME and X11 don't show it.</p>
+    </div>
+    <ul>
+      <li><img src="/VoiceFlow/assets/pill-recording-DdA-ui3Q.webp" width="176" height="40" alt="" loading="lazy" decoding="async"><p>It hears you. The light follows your voice.</p></li>
+      <li><img src="/VoiceFlow/assets/pill-recording-tapped-DQo8FMSz.webp" width="302" height="40" alt="" loading="lazy" decoding="async"><p>You tapped, so your hands are free. It says how to finish.</p></li>
+      <li><img src="/VoiceFlow/assets/pill-sent-CPbTAu_t.webp" width="176" height="40" alt="" loading="lazy" decoding="async"><p>The text is where your cursor was.</p></li>
+      <li><img src="/VoiceFlow/assets/pill-not-pasted-terminal-D1RY_CDR.webp" width="270" height="64" alt="" loading="lazy" decoding="async"><p>If a window takes no paste, the text is on the clipboard.</p></li>
+    </ul>
+  </section>
+
+  <section class="wrap prompts">
+    <h2>Made for long prompts</h2>
+    <p>You can talk for up to 30 minutes in one go.</p>
+    <article class="shown">
+      <div>
+        <h3>A crash does not cost you the prompt</h3>
+        <p>Each dictation is saved to the disk while you talk. After a crash, a lost microphone or a paste that failed, it is on the Dictation page. The recording is kept for a day, so you can try again.</p>
+      </div>
+      <picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="/VoiceFlow/assets/failed-small-dark-B-AYwlYW.webp" width="560" height="290">
+  <source media="(max-width: 600px)" srcset="/VoiceFlow/assets/failed-small-light-Bgxd1bB2.webp" width="560" height="290">
+  <source media="(prefers-color-scheme: dark)" srcset="/VoiceFlow/assets/failed-dark-B7IP_qj5.webp">
+  <img class="window" src="/VoiceFlow/assets/failed-light-CQjB2csn.webp" width="796" height="292" alt="A dictation that failed. VoiceFlow says: No text came back. Your recording is safe. There is a button to try again." loading="lazy" decoding="async">
+</picture>
+    </article>
+    <article class="shown other">
+      <div>
+        <h3>It asks before it learns a word</h3>
+        <p>Fix a word, and VoiceFlow asks if it should always write it that way. It changes nothing without your yes.</p>
+      </div>
+      <picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="/VoiceFlow/assets/words-small-dark-BVSscJTN.webp" width="713" height="224">
+  <source media="(max-width: 600px)" srcset="/VoiceFlow/assets/words-small-light-C_8iZVMG.webp" width="713" height="224">
+  <source media="(prefers-color-scheme: dark)" srcset="/VoiceFlow/assets/words-dark-CT2hkVrW.webp">
+  <img class="window" src="/VoiceFlow/assets/words-light-OzNfiPmF.webp" width="796" height="224" alt="The Words page asks: Is this right? You changed para keet to Parakeet. The answers are Yes, use it, and No." loading="lazy" decoding="async">
+</picture>
+    </article>
+    <div class="pair">
+      <article>
+        <h3>File names are spelled as in your project</h3>
+        <p>Say the name of a file to a terminal, and VoiceFlow writes it the way your project spells it. This works on Hyprland and X11.</p>
+      </article>
+      <article>
+        <h3>Your clipboard comes back</h3>
+        <p>After a paste, the clipboard has its old content again. A long text goes into a terminal in parts.</p>
+      </article>
+    </div>
+  </section>
+
+  <section class="wrap meetings">
+    <picture>
+  
+  <source media="(prefers-color-scheme: dark)" srcset="/VoiceFlow/assets/meeting-dark-B6ZKiO8l.webp">
+  <img class="window" src="/VoiceFlow/assets/meeting-light-Dyb1evUN.webp" width="820" height="540" alt="Recording a meeting. One strip of light is your microphone, the other is everyone else, from the computer." loading="lazy" decoding="async">
+</picture>
+    <div>
+      <h2>It writes down meetings too</h2>
+      <p>VoiceFlow also records a meeting and writes it down on your computer. Your microphone and the sound of the call are kept apart, so the transcript says who was you.</p>
+    </div>
+  </section>
+
+  <section class="wrap privacy" id="privacy">
+    <h2 class="big">Your voice stays on your computer.</h2>
+    <p>VoiceFlow turns speech into text on your computer. It never sends a recording anywhere, and it has no telemetry and no account. It goes online for these things only:</p>
+    <dl class="rows"><div><dt>You download a speech model</dt><dd>From huggingface.co, or hf-mirror.com if that fails. Nothing about you or your text is sent.</dd></div><div><dt>You turned on “Rewrite with AI”</dt><dd>The text goes to the AI service you picked, with the name of the app you talk to, your learned words and your instruction. This is off at first.</dd></div><div><dt>You press “Summarize” on a meeting</dt><dd>The transcript goes to the AI service you picked.</dd></div><div><dt>It looks for a new version</dt><dd>It asks GitHub once a day. The request says only which version you have, and like every site, GitHub sees your internet address. You can turn this off in Settings.</dd></div></dl>
+    <p>“Stay offline” in Settings stops all of it, and dictation works as before.</p>
+  </section>
+
+  <section class="wrap side" id="systems">
+    <h2>Does it run on my system?</h2>
+    <div>
+      <p>VoiceFlow is for Linux and Windows. The macOS version is experimental. This is how far each has been tried:</p>
+      <dl class="rows"><div><dt>Works</dt><dd>64-bit Windows 10 and 11, and Linux with Hyprland.</dd></div><div><dt>Experimental</dt><dd>macOS 14.6 or newer. The key, the paste and the pill passed tests on macOS 15 and 26, but nobody uses it daily yet.</dd></div><div><dt>Automatic tests only</dt><dd>Linux with Sway, niri, GNOME, KDE, or X11. Some of them need a line in your settings, or a key like F9.</dd></div><div><dt>Not supported</dt><dd>Linux on ARM, Windows on ARM, Flatpak.</dd></div></dl>
+      <p>“This computer” in Settings shows what works on yours, and what to do about the rest.</p>
+    </div>
+  </section>
+
+  <section class="wrap side" id="install">
+    <h2>Install 2.0</h2>
+    <div>
+      <dl class="rows files"><div><dt>Debian 12 or newer, Ubuntu 24.04 or newer</dt><dd><code>sudo apt install ./voiceflow_*.deb</code></dd><dd><a class="button" href="https://github.com/infiniV/VoiceFlow/releases/download/v2.0.0/voiceflow_2.0.0_amd64.deb" data-count="download" data-system="linux" data-version="2.0" aria-label="Download the .deb for Debian 12 or newer, Ubuntu 24.04 or newer">Download .deb</a></dd></div><div><dt>Fedora</dt><dd><code>sudo dnf install ./voiceflow-*.rpm</code></dd><dd><a class="button" href="https://github.com/infiniV/VoiceFlow/releases/download/v2.0.0/voiceflow-2.0.0-1.x86_64.rpm" data-count="download" data-system="linux" data-version="2.0" aria-label="Download the .rpm for Fedora">Download .rpm</a></dd></div><div><dt>Other Linux</dt><dd><code>chmod +x voiceflow_*.AppImage</code> Then start it.</dd><dd><a class="button" href="https://github.com/infiniV/VoiceFlow/releases/download/v2.0.0/voiceflow_2.0.0_amd64.AppImage" data-count="download" data-system="linux" data-version="2.0" aria-label="Download the .AppImage for Other Linux">Download .AppImage</a></dd></div><div><dt>Windows 10 and 11, 64-bit</dt><dd>Start it. It needs no administrator. If Windows warns about it, choose More info, then Run anyway.</dd><dd><a class="button" href="https://github.com/infiniV/VoiceFlow/releases/download/v2.0.0/VoiceFlow_2.0.0_x64-setup.exe" data-count="download" data-system="windows" data-version="2.0" aria-label="Download the .exe for Windows 10 and 11, 64-bit">Download .exe</a></dd></div><div><dt>macOS 14.6 or newer, Apple silicon (experimental)</dt><dd>Drag VoiceFlow to Applications and open it. macOS blocks it the first time: in System Settings, Privacy &amp; Security, press Open Anyway.</dd><dd><a class="button" href="https://github.com/infiniV/VoiceFlow/releases/download/v2.0.0/VoiceFlow_2.0.0_experimental_aarch64.dmg" data-count="download" data-system="macos" data-version="2.0" aria-label="Download the .dmg for macOS 14.6 or newer, Apple silicon (experimental)">Download .dmg</a></dd></div><div><dt>macOS 14.6 or newer, Intel (experimental)</dt><dd>Drag VoiceFlow to Applications and open it. macOS blocks it the first time: in System Settings, Privacy &amp; Security, press Open Anyway.</dd><dd><a class="button" href="https://github.com/infiniV/VoiceFlow/releases/download/v2.0.0/VoiceFlow_2.0.0_experimental_x86_64.dmg" data-count="download" data-system="macos" data-version="2.0" aria-label="Download the .dmg for macOS 14.6 or newer, Intel (experimental)">Download .dmg</a></dd></div></dl>
+      <p>The first start has three short steps. You see your microphone move and dictate a sentence while the speech model downloads, which is 528 MB.</p>
+      <p>What is new, and the checksums, are on the <a href="https://github.com/infiniV/VoiceFlow/releases/tag/v2.0.0" data-count="github" data-place="notes">page of this release</a>.</p>
+    </div>
+  </section>
+
+  <section class="wrap side">
+    <h2>Questions</h2>
+    <div><details><summary>Does it work with my coding agent?</summary><p>VoiceFlow writes into the window you are in, such as a terminal, an editor or a browser. The agent needs no plug-in for it.</p></details><details><summary>I use version 1. What happens to my dictations?</summary><p>They stay where they are. 2.0 offers to copy your dictations, meetings, settings and saved keys. It uses other speech models, so you download one again. Quit version 1 first, because both listen for the same key.</p></details><details><summary>What does the Linux package change on my system?</summary><p>The deb and the rpm install a rule that lets programs you run send key presses to any window, because GNOME and KDE allow no other way to paste. The README says how to refuse it.</p></details><details><summary>What does it cost?</summary><p>Nothing. VoiceFlow is open source under the MIT licence, and there is no account. If you connect an AI service for summaries, that service may charge you.</p></details><details><summary>Which languages does it know?</summary><p>The first model is a 528 MB download and knows 14 languages. Another one knows 100.</p></details><details><summary>Do I need a graphics card?</summary><p>No. Speech runs on the processor, or on the graphics card through Vulkan or Metal.</p></details></div>
+  </section>
+
+  <section class="end">
+    <div class="wrap">
+      <h2 class="big">Try it on your next prompt.</h2>
+      <div class="buttons">
+  <a class="button" href="#install" data-system="linux">Download 2.0 for Linux</a>
+  <a class="button" href="https://github.com/infiniV/VoiceFlow/releases/download/v2.0.0/VoiceFlow_2.0.0_x64-setup.exe" data-count="download" data-system="windows" data-version="2.0">Download 2.0 for Windows</a>
+  <a class="button" href="#install" data-system="macos">Download 2.0 for macOS (experimental)</a>
+</div>
+      <p>The code is on <a href="https://github.com/infiniV/VoiceFlow" data-count="github" data-place="end">GitHub</a>. If something does not work, <a href="https://github.com/infiniV/VoiceFlow/issues" data-count="github" data-place="issues">open an issue</a>. Older versions are on the <a href="https://github.com/infiniV/VoiceFlow/releases" data-count="github" data-place="releases">releases page</a>.</p>
+    </div>
+    <canvas data-seed="4.2" aria-hidden="true"></canvas>
+  </section>
+</main>
+<footer class="wrap small">
+  <p>This page counts visits, and clicks on the download and GitHub links, with PostHog. It sets no cookies and stores nothing in your browser. The app has no telemetry.</p>
+  <p>VoiceFlow has the <a href="https://github.com/infiniV/VoiceFlow/blob/main/LICENSE" data-count="github" data-place="licence">MIT licence</a>. The font is Jost, under the <a href="/VoiceFlow/licenses/Jost-OFL.txt">Open Font License</a>.</p>
+</footer>
+</body>
+</html>

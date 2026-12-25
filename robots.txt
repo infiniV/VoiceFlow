@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://infiniv.github.io/VoiceFlow/sitemap.xml
