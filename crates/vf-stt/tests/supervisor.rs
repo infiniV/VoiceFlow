@@ -530,8 +530,8 @@ async fn a_meeting_waits_as_long_as_the_user_talks() {
     let p = job.first_piece().await;
     let s = SessionId(1);
     w.sup.begin(s, plain(), false).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(1_800)).await;
-    while job.pieces.try_recv().is_ok() {}
+    // Only the chunk that was running may still end, however long the machine takes for it.
+    let _ = tokio::time::timeout(Duration::from_secs(6), job.pieces.recv()).await;
     tokio::time::sleep(Duration::from_millis(1_800)).await;
     assert!(job.pieces.try_recv().is_err(), "the meeting stands still");
     w.sup.cancel(s);
