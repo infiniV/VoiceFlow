@@ -341,3 +341,21 @@ Notes on U21:
 - `voiceflow transcribe` in a terminal does not hold an update back.
 
 After U21, clippy ran again for Windows (msvc) and macOS (arm64) over the whole workspace with tests, and the app with and without `e2e` and the updater: no warnings. One fix: the tests in `vf-update/src/install.rs` left unused imports on Windows, which would have failed CI there. `scripts/ci/cross-check.sh` repeats the run on Linux. Linking, C and C++ code, `vulkan`, release builds and Intel Macs are still not covered. `scripts/check.sh` exit 0.
+
+| Unit | Commit | Verdict | Evidence |
+|---|---|---|---|
+| U23 docs and cleanup | merge: v2n-u23-docs | VERIFIED on Ubuntu 24.04, headless; other systems and a real desktop NOT VERIFIED (`LAPTOP-CHECKS.md`) | README, CONTRIBUTING, CHANGELOG and architecture are rewritten; CONTRACTS, PLAN and KICKOFF are gone. `lint-docs.mjs` found 51 problems on the old pages and 0 now. In a clean clone the install, `check.sh` and `tauri dev` work. `scripts/check.sh` exit 0, `scripts/agent-e2e.sh` 230 PASS, `cross-check.sh` exit 0. The merge has the same tree. |
+| Last fixes | merge: v2n-last-fixes | VERIFIED headless; niri and every GitHub workflow NOT VERIFIED | Below. On the merged tree: `scripts/check.sh` exit 0, `scripts/agent-e2e.sh` 231 PASS, `shipped-features.sh`, `cross-check.sh`, `test_release.py`, `lint-workflows.sh` and `setup-shots.mjs` all pass. |
+
+Notes on U23:
+- The test scripts look for the speech model in `~/.cache/voiceflow-test-models`, so a new machine runs `scripts/ci/fetch-test-models.sh` once.
+- The clean clone was at `39bfd46`. The list of system packages for each distribution was not tried.
+- Four unused dependencies, two examples and one UI component are gone.
+- Open: long setup pages in the small dark window show a seam in the background, maybe only in the picture. Hyprland's lines in the box are cut off at the right with no hint; Copy takes all of them.
+
+Notes on the last fixes:
+- niri was offered a line for Ctrl+Super that it can't use. It now says to pick a key like F9. The two tests fail without the change.
+- Setup told people to go to Settings for another key, while the button for it is on the same page.
+- The Linux job in CI lacked `strace`, `squashfs-tools`, `fuse3` and `tmux`, which `agent-e2e.sh` needs. `lint-workflows.sh` now checks it.
+- `check-isolation.sh` still erased everything the way it was called before U18, so that step failed, and it hid the message. "Erase everything" itself was fine. Only CI ran the script; `agent-e2e.sh` runs it now.
+- `LAPTOP-CHECKS.md` starts with the ten checks to do first.
