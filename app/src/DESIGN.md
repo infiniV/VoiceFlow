@@ -59,7 +59,8 @@ ids. The pill uses it too.
   `routes/meetings/Strip.tsx` draws both. Its shape is who talks when, from the transcript. Never bars or a waveform.
 - A bright scene never lies behind text. Words and Settings use a dim one, which does.
 - Changes take `--fast` or `--move`. Nothing moves unless something is happening.
-- The light moves only while VoiceFlow hears the microphone, and comes to rest after it. Behind text it never moves.
+- The light moves only while VoiceFlow hears the microphone, and comes to rest after it. Behind text it never moves, but
+  for the words in the pill: there it is dim, and the words keep 4.5:1 over the loudest voice.
 - Loudness makes the ribbon wider and brighter, smoothed. Never bars, rays or a waveform.
 - With reduced motion, from the system or from Settings, nothing moves at all.
 
@@ -75,5 +76,11 @@ Short, plain sentences. Say what happened and what to do next. Name things as th
 
 - Every state is a different picture without its colour. `scripts/pill-check.mjs` compares them in greyscale, and also
   checks words, size, contrast and stillness.
-- No live text. Words only when there is something to do or to know.
+- The last few words show while the user talks, as a sign that they are heard and not as a text to read. New ones come up
+  whole behind the others, in the room kept at the end of the line. Then the line moves back into the light, where the
+  oldest fade. The words move in the frames of the light and in no others.
+- The pill grows once, when the first words come, and keeps that width. Words take the place of "Tap F9 to finish", which
+  is back when no new ones came for 4 seconds.
+- With reduced motion no word moves: they fill the line, and a full line starts again.
+- Other words only when there is something to do or to know.
 - See one with `VITE_MOCK=1 pnpm dev` and `overlay.html?pill=<name>`. The names are in `src/mock/pill.ts`.

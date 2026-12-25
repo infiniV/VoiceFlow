@@ -47,6 +47,7 @@ export async function launch() {
     let id = 0;
     const waiting = new Map();
     const errors = [];
+    const heard = new Map();
     ws.addEventListener("message", ({ data }) => {
       const m = JSON.parse(data);
       if (m.id) {
@@ -54,7 +55,8 @@ export async function launch() {
         waiting.delete(m.id);
         if (m.error) bad(new Error(m.error.message));
         else ok(m.result);
-      } else if (m.method === "Runtime.exceptionThrown") errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
+      } else if (heard.has(m.method)) heard.get(m.method)(m.params);
+      else if (m.method === "Runtime.exceptionThrown") errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
     });
     const send = (method, params = {}) =>
       new Promise((ok, bad) => {
@@ -71,6 +73,8 @@ export async function launch() {
     };
     return {
       send,
+      /** Calls `f` for every event of that name. */
+      on: (method, f) => heard.set(method, f),
       errors,
       run,
       /** `media`: { "prefers-reduced-motion": "reduce", ... } */
