@@ -210,6 +210,8 @@ mod tests {
     fn macos_counts_in_points_whatever_the_scales() {
         let at = |cursor| spot(Unit::Points, cursor, 2.0, &mac(), PILL).unwrap();
         assert_eq!(at((1000.0, 1000.0)), (556.0, 708.0));
+        // At 1000 points, on the laptop. Read as 2000 it would be on the second screen.
+        assert_eq!(at((2000.0, 1000.0)), (556.0, 708.0));
         // The cursor is at 1600 points, on the second screen, and arrives as 3200.
         assert_eq!(at((3200.0, 800.0)), (2272.0, 876.0));
     }
