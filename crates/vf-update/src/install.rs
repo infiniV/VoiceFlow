@@ -181,12 +181,11 @@ fn swap_app(archive: &Path, app: &Path) -> Result<(), Fail> {
     if done.is_err() && !unpacked.exists() && aside.exists() && app.exists() { Ok(()) } else { done }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::collections::HashMap;
 
-    #[cfg(unix)]
     #[test]
     fn only_the_appimage_we_run_from_is_ours() {
         let tmp = tempfile::tempdir().unwrap();
@@ -230,7 +229,6 @@ mod tests {
     }
 
     /// The macOS way, which needs only `tar`. What macOS thinks of the result is not tested here.
-    #[cfg(unix)]
     #[test]
     fn an_app_folder_is_swapped_whole_or_not_at_all() {
         let tmp = tempfile::tempdir().unwrap();
