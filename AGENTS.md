@@ -50,10 +50,11 @@ Each gate exists because an agent made the mistake once.
 | package rules | a deb, rpm or AppImage with an undeclared library, a missing licence, a stray file, or too big; versions that disagree | `scripts/release/verify-linux.sh`, `preflight.sh`; `scripts/release/test_release.py` breaks stand-ins to prove both |
 | workflow rules | actions not pinned by hash, a release that starts by itself, a pull request build that needs a secret | `scripts/ci/lint-workflows.sh` |
 | shipped features | `vulkan` or `layer-shell` code that no longer compiles | `scripts/ci/shipped-features.sh` |
+| cross check (Linux, by hand) | Rust code or a warning that only a Windows or macOS build would show; it does not link or run anything | `scripts/ci/cross-check.sh` |
 | hotkey protocol tests | one press reported twice, a chord bound by halves, a restarted compositor never asked again, a take ended by a key check that can't see the key | `crates/vf-input/src/{wl_hotkey/tests,desktop,watchdog}.rs` |
 | scripted speech worker | a take lost or delivered twice when the worker dies or hangs, a take that waits behind a file, a second model that is never freed | `crates/vf-stt/tests/supervisor.rs` |
 | settings round trip | a new `Settings` field left at its default in `every_field_changed()` | `crates/vf-core/src/settings.rs` |
 
-Local runs only see Linux `cfg` branches. Code under `#[cfg(target_os = "windows" | "macos")]` or `cfg_attr(not(target_os = "linux"), ...)` is first compiled by CI; keep those branches tiny, use every binding on every OS, and give their `allow`s a reason.
+Local runs only see Linux `cfg` branches. Code under `#[cfg(target_os = "windows" | "macos")]` or `cfg_attr(not(target_os = "linux"), ...)` is first compiled by CI, or here by `scripts/ci/cross-check.sh`; keep those branches tiny, use every binding on every OS, and give their `allow`s a reason.
 
 **Every new mistake gets a check** here (a lint, a repo rule, a test) or in `.claude/skills/verify-voiceflow/SKILL.md`, in the same change.

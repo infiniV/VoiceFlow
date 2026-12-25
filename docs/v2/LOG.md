@@ -339,3 +339,5 @@ Notes on U21:
 - A copy that already downloaded a release drops it up to 6 hours after the release is stopped. If the user quits before that, it installs.
 - Someone who never quits, or only shuts the computer down, may get an update only through "Install and restart".
 - `voiceflow transcribe` in a terminal does not hold an update back.
+
+After U21, clippy ran again for Windows (msvc) and macOS (arm64) over the whole workspace with tests, and the app with and without `e2e` and the updater: no warnings. One fix: the tests in `vf-update/src/install.rs` left unused imports on Windows, which would have failed CI there. `scripts/ci/cross-check.sh` repeats the run on Linux. Linking, C and C++ code, `vulkan`, release builds and Intel Macs are still not covered. `scripts/check.sh` exit 0.
