@@ -132,13 +132,17 @@ jobs:
         with:
           toolchain: stable
           components: clippy
+      # Every test file is a program of its own; Rust's linker puts them together faster than Microsoft's.
+      - if: runner.os == 'Windows' && matrix.lane == 'test'
+        run: echo CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: ${{ matrix.lane }}
           save-if: ${{ needs.changes.outputs.save == 'true' }}
       - run: bash scripts/check.sh ${{ matrix.lane }}
 
-  # The headless app on Linux, in parts that run beside each other. scripts/ci/lint-workflows.sh compares `parts` with
+  # The headless app on Linux, in parts, each job one after the other: the speech model needs the whole runner, and beside
+  # another part the app rightly gives up on live words or on a worker that answers late. scripts/ci/lint-workflows.sh compares `parts` with
   # scripts/agent-e2e.sh --list, so none is forgotten.
   e2e:
     name: end to end (${{ matrix.name }})
@@ -148,10 +152,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: 1, parts: words delivery takes data }
-          - { name: 2, parts: privacy keys long meeting setup }
-          - { name: 3, parts: updates mic worker desktops, app: true }
-          - { name: 4, parts: isolation }
+          - { name: 1, parts: words delivery data }
+          - { name: 2, parts: privacy keys }
+          - { name: 3, parts: updates worker, app: true }
+          - { name: 4, parts: takes mic }
+          - { name: 5, parts: long desktops }
+          - { name: 6, parts: meeting setup isolation }
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -197,7 +203,6 @@ jobs:
           VF_AGENT_VAD_MODEL: /home/runner/vf-models/silero-vad-v6.2-F32.gguf
           VF_AGENT_JFK: /home/runner/vf-models/jfk.wav
           VF_AGENT_RESULTS: ${{ runner.temp }}/e2e
-          VF_AGENT_JOBS: 3
           XDG_RUNTIME_DIR: ${{ runner.temp }}
         run: bash scripts/agent-e2e.sh ${{ matrix.parts }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
