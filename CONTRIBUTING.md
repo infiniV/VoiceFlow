@@ -5,7 +5,7 @@ VoiceFlow 2.0 is a [Tauri](https://tauri.app) app: Rust in `crates/` and `app/sr
 down.
 
 **A build from a checkout never touches your real history.** It is "VoiceFlow Dev", with a folder, keys and an orange tray icon
-of its own, and it never starts at login. Only `VOICEFLOW_CHANNEL=release` makes a build that opens the folder of an installed
+of its own, and it never starts at login. On Linux it adds a "VoiceFlow Dev" entry to your launcher. Only `VOICEFLOW_CHANNEL=release` makes a build that opens the folder of an installed
 VoiceFlow.
 
 ## What you need
