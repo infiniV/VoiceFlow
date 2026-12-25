@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use vf_core::{
     CapabilityReport, Delivery, DictationId, DictionaryEntry, JobKind, JobState, ModelId, ModelStatus, Outcome, Phase,
-    RecordingId, RecordingState, SessionId,
+    RecordingId, RecordingState,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type, tauri_specta::Event)]
@@ -20,10 +20,10 @@ pub struct PillEvent {
     pub still: bool,
 }
 
-/// One per finished VAD segment.
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type, tauri_specta::Event)]
-pub struct PartialEvent {
-    pub s: SessionId,
+/// More words of the take that is being recorded, with the spaces between them. Only the pill shows them, and nothing
+/// keeps them: the text of the take is found after the key comes up.
+#[derive(Clone, Serialize, Deserialize, specta::Type, tauri_specta::Event)]
+pub struct WordsEvent {
     pub text: String,
 }
 

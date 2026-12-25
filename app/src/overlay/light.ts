@@ -24,8 +24,8 @@ export type Light = {
   running: () => boolean;
 };
 
-/** The aurora inside the pill: the user's voice, entering on the left. */
-export function createLight(canvas: HTMLCanvasElement): Light {
+/** The aurora inside the pill: the user's voice, entering on the left. `each` moves what else moves, in the same frames. */
+export function createLight(canvas: HTMLCanvasElement, each: (dt: number) => void): Light {
   const ribbon = createRibbon(LOOK, "dark", LIGHT.width, LIGHT.height, SCALE);
   canvas.width = ribbon.width;
   canvas.height = ribbon.height;
@@ -43,6 +43,7 @@ export function createLight(canvas: HTMLCanvasElement): Light {
     if (performance.now() - heardAt > LOST_MS) level = 0;
     voice.step(dt, level);
     paint();
+    each(dt);
     return true;
   });
   let on = false;

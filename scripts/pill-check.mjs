@@ -3,7 +3,9 @@
 //   1. every state is a different picture in greyscale (and a state is NOT different from itself in other colours);
 //   2. its words are the ones in docs/v2/redo/answers/design.md Q5, readable (4.5:1) and inside the overlay window;
 //   3. a page loaded in the middle of a take shows the take, with its time;
-//   4. nothing runs while the pill is hidden, and reduced motion is one still picture.
+//   4. nothing runs while the pill is hidden, and reduced motion is one still picture;
+//   5. the words of a take come in whole, stay readable over the brightest light, are gone with the take, and change the
+//      width of the pill once; with reduced motion a word never changes its place.
 // Usage: scripts/pill-check.mjs [--shots <dir>]    needs app/node_modules and a Chromium (VF_CHROMIUM, or one on PATH)
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -25,6 +27,7 @@ const WORDS = {
   "recording-tapped": /^1:2\d Tap F9 to finish$/,
   "recording-quiet": /^2:1\d Still listening$/,
   "recording-wide": /^(19:59|20:0\d) Tap Ctrl Super to finish$/,
+  "recording-live": /^So the tomatoes need more/,
   writing: "",
   sent: "",
   "not-pasted": "Couldn't paste here It's copied. Press Ctrl V",
@@ -48,6 +51,8 @@ const WORDS = {
 const SHARE = 0.01;
 const STEP = 40;
 const TABS = 6;
+/** The words of a take are at full strength from here to the end of their line: the mask of `.said` in overlay.css. */
+const FADE = 96;
 
 let failed = 0;
 const check = (ok, name, detail = "") => {
@@ -83,7 +88,10 @@ const share = (a, b) => a.reduce((n, v, i) => n + (Math.abs(v - b[i]) > STEP), 0
 async function contrast(page) {
   const [ink, areas] = await page.run(`(() => { const pill = document.querySelector(".pill"), out = [];
     const w = document.createTreeWalker(pill, NodeFilter.SHOW_TEXT);
-    for (let n; (n = w.nextNode()); ) { const r = document.createRange(); r.selectNodeContents(n); for (const b of r.getClientRects()) out.push([b.x, b.y, b.width, b.height]); }
+    // The words of a take fade where they go back into the light; all others have to be readable.
+    const said = pill.querySelector(".said")?.getBoundingClientRect(), from = said ? said.x + ${FADE} : 0, to = said ? said.right : innerWidth;
+    for (let n; (n = w.nextNode()); ) { const r = document.createRange(), mine = n.parentElement.closest(".said"); r.selectNodeContents(n);
+      for (const b of r.getClientRects()) { const x = mine ? Math.max(b.x, from) : b.x, end = mine ? Math.min(b.right, to) : b.right; if (end > x) out.push([x, b.y, end - x, b.height]); } }
     const ink = getComputedStyle(pill).color;
     document.head.append(Object.assign(document.createElement("style"), { textContent: ".pill, .pill * { color: transparent !important; border-color: transparent !important }" })); return [ink, out]; })()`);
   return pixels(page, await page.shot(), `
@@ -163,6 +171,47 @@ async function motion(page) {
   check(idle === 0, "motion.none_while_hidden", `${idle}`);
 }
 
+/** The words of a take, through ten seconds of shouting. */
+async function live(page) {
+  await page.open(`${base}?pill=recording-live&backdrop=dark&loud`);
+  await page.until("document.querySelector('.said')?.textContent");
+  // One look a frame: the width of the pill, and how much of the newest words is outside the line.
+  const seen = await page.run(`new Promise((done) => { const t0 = performance.now(), out = []; let last = "", since = 0;
+    const look = () => { const now = performance.now(), said = document.querySelector(".said"), run = said.firstChild;
+      if (run.textContent !== last) (last = run.textContent), (since = now);
+      out.push([now - t0, document.querySelector(".pill").getBoundingClientRect().width, now - since, run.getBoundingClientRect().right - said.getBoundingClientRect().right]);
+      now - t0 < 6000 ? requestAnimationFrame(look) : done(out); }; look(); })`);
+  const widths = new Set(seen.filter(([t]) => t > 400).map(([, w]) => w.toFixed(1)));
+  check(widths.size === 1, "words.the_pill_grows_once", [...widths].join(" "));
+  const cut = Math.max(...seen.filter(([, , age]) => age > 250).map(([, , , out]) => out));
+  check(cut <= 0, "words.never_cut_off", `${cut.toFixed(0)} px past the end of the line, 250 ms after they came`);
+  const drawn = await page.run(`(async () => { const n = document.getAnimations().length; return n; })()`);
+  check(drawn === 0, "words.move_with_the_light", `${drawn} animations of their own`);
+  const gone = await page.run(`(async () => { const all = () => document.body.textContent; const had = /[a-z]{3}/.test(all());
+    await window.pillEvent("writing"); await new Promise((r) => setTimeout(r, 1500)); return [had, all().trim()]; })()`);
+  check(gone[0] && gone[1] === "", "words.gone_with_the_take", JSON.stringify(gone));
+}
+
+/** The lightest pixel behind the words moves with the light, so it is looked for in several pictures. */
+async function liveContrast(page, nth) {
+  await page.open(`${base}?pill=recording-live&backdrop=dark&loud`);
+  await page.until("document.querySelector('.said')?.textContent");
+  await sleep(1500 + nth * 1700);
+  const worst = await contrast(page);
+  check(worst >= 4.5, `contrast.words_over_a_shout_${nth}`, `${worst.toFixed(1)}:1`);
+}
+
+async function liveStill(page) {
+  await page.media({ "prefers-reduced-motion": "reduce" });
+  await page.open(`${base}?pill=recording-live&backdrop=dark`);
+  await page.until("document.querySelector('.said')?.textContent");
+  const seen = await page.run(`new Promise((done) => { const at = new Set(), said = new Set(), t0 = performance.now();
+    const look = setInterval(() => { const run = document.querySelector(".said > span"); at.add(run.getBoundingClientRect().x); said.add(run.textContent);
+      if (performance.now() - t0 > 5000) clearInterval(look), done([at.size, said.size, document.getAnimations().length]); }, 30); })`);
+  check(seen[0] === 1 && seen[1] > 5 && seen[2] === 0, "reduced_motion.words_change_and_do_not_move", `${seen[1]} texts in ${seen[0]} place, ${seen[2]} animations`);
+  keep("pill-recording-live-still", await page.shot());
+}
+
 async function still(page, state) {
   await page.media({ "prefers-reduced-motion": "reduce" });
   await show(page, state);
@@ -176,6 +225,9 @@ const jobs = [
   ...Object.keys(WORDS).map((state) => (page) => look(page, state)),
   midRecording,
   motion,
+  live,
+  liveStill,
+  ...[0, 1, 2, 3, 4].map((nth) => (page) => liveContrast(page, nth)),
   ...["recording", "writing", "sent"].map((state) => (page) => still(page, state)),
 ];
 try {

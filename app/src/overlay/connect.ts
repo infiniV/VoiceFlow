@@ -18,6 +18,7 @@ export async function connect(overlay: Overlay): Promise<void> {
       overlay.show(e.payload);
     }),
     events.levelEvent.listen((e) => overlay.level(e.payload.rms)),
+    events.wordsEvent.listen((e) => overlay.words(e.payload.text)),
   ]);
   await ask();
   // A page the system had put to sleep may have missed events too.

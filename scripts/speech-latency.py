@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """How long a dictation takes, idle and beside the transcript of a long file, and what memory the app then has.
 
-    scripts/speech-latency.py <label> [takes]
+    scripts/speech-latency.py <label> [takes] [words]
 
 Starts its own headless instance with scripts/vf-agent (build it first), so nothing shows or sounds. A take is the first
 3.3 s of the JFK clip. Its time is t_tail_ms + t_rules_ms + t_paste_ms of its row: from the release to the text. Memory is
 the PSS of the app and its workers, read in the middle of each take. Idle and busy takes come in rounds of five in turn,
-so other work on the computer hits both, and the load average is part of the result. VF_AGENT_JFK and vf-agent's
-variables apply. Runs on builds with one speech worker and on older ones with two. Prints one JSON object; exits 1 if a
+so other work on the computer hits both, and the load average is part of the result. With `words` there is no file: the
+rounds are with and without the words that the pill shows while somebody talks. VF_AGENT_JFK and vf-agent's variables
+apply. Runs on builds with one speech worker and on older ones with two. Prints one JSON object; exits 1 if a
 transcript ended during its round.
 """
 import json
@@ -108,6 +109,20 @@ def main():
                 time.sleep(0.3)
 
         take(clip, app)
+
+        def times(runs):
+            ms = sorted(t for t, _ in runs)
+            return {"p50": round(statistics.median(ms)), "worst": ms[-1], "all": ms}
+
+        if sys.argv[3:] == ["words"]:
+            runs, settings = {True: [], False: []}, call("get_settings")
+            for nth in range(2 * -(-takes // ROUND)):
+                settings["ui"]["live_words"] = nth % 2 == 0
+                call("set_settings", {"settings": settings})
+                runs[nth % 2 == 0] += [take(clip, app) for _ in range(ROUND)]
+            shown = sum(json.loads(line)["event"] == "WordsEvent" for line in (data / "e2e" / "events.jsonl").open())
+            print(json.dumps({"label": label, "with_words_ms": times(runs[True]), "without_ms": times(runs[False]), "times_words_came": shown}))
+            return 0
         idle, busy, load, still = [], [], [], True
         while len(busy) < takes:
             load.append(round(os.getloadavg()[0], 1))
@@ -119,10 +134,6 @@ def main():
             call("recording_cancel_job", {"id": recording})
             until(lambda: running() is None, "the end of the transcript")
             time.sleep(4)  # Its last chunk ends.
-
-        def times(runs):
-            ms = sorted(t for t, _ in runs)
-            return {"p50": round(statistics.median(ms)), "worst": ms[-1], "all": ms}
 
         most, own = (max((m[i] for _, m in busy), key=sum) for i in (0, 1))
         report = {

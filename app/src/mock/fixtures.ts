@@ -48,7 +48,7 @@ export function settingsFixture(): Settings_Serialize {
       },
     },
     output: { mode: "Paste", chord: "Auto", restore_clipboard: true, prepend_space: false, append_space: false, per_app: [] },
-    ui: { theme: "System", overlay: true, overlay_position: "Bottom", reduced_motion: false },
+    ui: { theme: "System", overlay: true, overlay_position: "Bottom", live_words: true, reduced_motion: false },
     history: { retention: "Days90", keep_audio: true },
     meetings: {
       mic: null,

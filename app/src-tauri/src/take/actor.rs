@@ -314,13 +314,15 @@ impl Actor {
         let (to_stt, from_mic) = mpsc::unbounded_channel();
         take.recording = Some(record(core.clone(), s, mic, wav, rx, to_stt));
         let (model, compute) = (take.row.stt_model.clone(), take.settings.stt.compute);
-        take.live = Some(decode::live(core, s, model, compute, take.opts.clone(), from_mic));
+        let words = crate::windows::shows_words(&core, &take.settings.ui);
+        take.live = Some(decode::live(core, s, model, compute, take.opts.clone(), words, from_mic));
         if mic.is_none_or(|m| m.live) {
             self.queue.push_back(Event::MicOpened(s));
         }
     }
 
     fn seal(&mut self, s: SessionId) {
+        self.core.stt.hush(s);
         let Some(take) = self.takes.get_mut(&s) else { return };
         take.released = Instant::now();
         take.target = self.core.output.focused();

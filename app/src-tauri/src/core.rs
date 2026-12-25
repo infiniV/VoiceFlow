@@ -308,7 +308,7 @@ pub fn start(app: &AppHandle) -> anyhow::Result<Arc<Core>> {
     take::recover::recover(&core, lost);
     take::recover::sweep(&core);
     spawn_job_updates(core.clone(), job_rx);
-    spawn_partials(core.clone());
+    spawn_words(core.clone());
 
     {
         let core = core.clone();
@@ -589,14 +589,12 @@ fn take_event(edge: vf_input::KeyEdge) -> Option<vf_core::Event> {
     }
 }
 
-fn spawn_partials(core: Arc<Core>) {
-    let mut rx = core.stt.partials();
+fn spawn_words(core: Arc<Core>) {
+    let mut rx = core.stt.words();
     tauri::async_runtime::spawn(async move {
         loop {
             match rx.recv().await {
-                Ok((s, text)) => {
-                    crate::events::PartialEvent { s, text }.emit(&core.app).ok();
-                }
+                Ok((s, text)) => crate::pill::words(&core, s, text),
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
                 Err(_) => return,
             }

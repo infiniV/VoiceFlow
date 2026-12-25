@@ -38,6 +38,7 @@ const defs = [
   { id: "sounds", group: "voiceflow", label: "Sounds", help: "One when it starts, a different one when it stops.", words: "audio beep click volume mute" },
   { id: "login", group: "voiceflow", label: "Start when I log in", words: "autostart startup boot" },
   { id: "look", group: "voiceflow", label: "Look", words: "appearance colour color dark light mode" },
+  { id: "live", group: "voiceflow", label: "Show words while I talk", help: "The pill shows the last few. Turn it off if you share your screen.", words: "live preview text partial privacy transcript" },
   { id: "retention", group: "voiceflow", label: "Keep dictations for", help: "Older ones are deleted. Starred ones stay.", words: "delete privacy storage days" },
   { id: "recordings", group: "voiceflow", label: "Keep recordings for a day", help: "So you can play one back or try again. They stay on this computer. If no text came out, the recording is kept for a day either way.", words: "audio history privacy sound play save" },
   { id: "updates", group: "voiceflow", label: "Updates", help: "Looks once a day and gets a new version while you do nothing else. The request says only which version you have, and GitHub, where the files are, sees your internet address. A new version goes to a few people first. When it is your turn is decided on this computer and never sent. “Check now” gets it at once.", words: "upgrade new version release check download install" },
@@ -117,6 +118,7 @@ export const fields: readonly Field[] = [
   { path: "ui.theme", was: "Theme", as: "shown", row: "look" },
   { path: "ui.overlay", was: "Show the recording pill", as: "shown", row: "pill" },
   { path: "ui.overlay_position", was: "Pill position", as: "shown", row: "pill" },
+  { path: "ui.live_words", was: "Live words in the pill", as: "shown", row: "live" },
   { path: "ui.reduced_motion", was: "Reduce motion", as: "automatic", decidedBy: "The system's own setting.", kept: { says: "no motion, whatever the system says", auto: false } },
 
   { path: "history.retention", was: "Keep history for", as: "shown", row: "retention" },

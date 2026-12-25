@@ -37,7 +37,8 @@ body,
   transform: translateY(4px) scale(0.96);
   transition:
     opacity var(--move) var(--out),
-    transform var(--move) var(--out);
+    transform var(--move) var(--out),
+    min-width var(--move) var(--out);
 }
 .pill[data-shown="true"] {
   opacity: 1;
@@ -99,6 +100,62 @@ body,
   padding: 0 14px 0 132px;
 }
 .pill[data-state="recording"][data-words="false"] .body {
+  display: none;
+}
+
+/* While words come: the light lies under the whole pill, bright where the voice comes in and dim under the newest words.
+   Those stand clear at the far end, and each new one pushes the others back into the light, where they fade. */
+.pill[data-live="true"] {
+  min-width: min(348px, calc(100vw - 36px));
+}
+.pill[data-state="recording"][data-live="true"] .light {
+  width: 100%;
+  mask-image: linear-gradient(90deg, #000 60px, #0003 150px);
+}
+.pill[data-state="recording"][data-live="true"] .body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0;
+  padding: 0 16px 0 40px;
+}
+.said,
+.hint {
+  grid-area: 1 / 1;
+}
+.said {
+  position: relative;
+  align-self: stretch;
+  overflow: hidden;
+  line-height: 40px;
+  white-space: pre;
+  mask-image: linear-gradient(90deg, transparent 8px, #000 96px, #000 calc(100% - 8px), transparent);
+}
+/* The room at the end is for the next word, so it is never cut off. */
+.said > span {
+  position: absolute;
+  right: 54px;
+}
+.said[data-still="true"] {
+  margin-left: 92px;
+  mask-image: none;
+}
+.said[data-still="true"] > span {
+  right: auto;
+}
+.said[data-still="true"][data-long="true"] > span {
+  right: 0;
+}
+.said[data-leaving="true"] {
+  opacity: 0;
+  transition: opacity var(--move) var(--out);
+}
+.pill[data-live="true"] .hint {
+  justify-self: end;
+}
+.pill[data-live="true"] .num:not(:empty) {
+  margin-left: 10px;
+}
+.hint[hidden] {
   display: none;
 }
 

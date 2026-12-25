@@ -108,6 +108,61 @@ describe("what the pill says", () => {
   });
 });
 
+describe("the words while the user talks", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+  const line = () => pill().querySelector<HTMLElement>(".said");
+
+  it("come one after another, and are not read aloud", () => {
+    const o = createOverlay(root);
+    o.show(ev({ Recording: take }));
+    expect(line()).toBeNull();
+    o.words(" Water the");
+    o.words(" beans.");
+    expect(said()).toBe("Water the beans.");
+    expect(line()!.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("are gone with the take, however it ends, and none comes after it", () => {
+    for (const [name, end] of Object.entries(PILLS)) {
+      if (typeof end === "object" && "Recording" in end) continue;
+      const o = createOverlay(root);
+      o.show(ev({ Recording: take }));
+      o.words(" Water the beans.");
+      o.show(ev(end));
+      expect(pill().textContent, name).not.toContain("beans");
+      o.words(" beans");
+      expect(pill().textContent, name).not.toContain("beans");
+      o.show(ev({ Recording: take }));
+      expect(said(), name).toBe("");
+    }
+  });
+
+  it("take the place of the key to press, which is back when they stop", () => {
+    const o = createOverlay(root);
+    o.show(ev({ Recording: take }));
+    o.words(" Water the beans.");
+    o.show(ev({ Recording: { ...take, latched: true } }));
+    const hint = () => pill().querySelector<HTMLElement>(".hint")!;
+    expect(said()).toContain("Water the beans.");
+    expect(hint().hidden).toBe(true);
+    vi.advanceTimersByTime(5_000);
+    expect([hint().hidden, line()!.dataset.leaving]).toEqual([false, "true"]);
+    vi.advanceTimersByTime(1_000);
+    expect(line()!.textContent).toBe("");
+    o.words(" And the peas.");
+    expect([hint().hidden, line()!.textContent]).toEqual([true, "And the peas."]);
+  });
+
+  it("keeps no more of them than the line can show", () => {
+    const o = createOverlay(root);
+    o.show(ev({ Recording: take }));
+    for (let i = 0; i < 200; i++) o.words(` word${i}`);
+    expect(line()!.textContent!.length).toBeLessThan(120);
+    expect(line()!.textContent!.endsWith(" word199")).toBe(true);
+  });
+});
+
 describe("a page that loads late", () => {
   it("shows the take that is already running", async () => {
     mockCommands({ pillState: () => ev(PILLS["recording-long"]) });

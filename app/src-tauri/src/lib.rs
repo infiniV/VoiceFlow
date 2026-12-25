@@ -102,7 +102,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             PhaseEvent,
             LevelEvent,
             PillEvent,
-            PartialEvent,
+            WordsEvent,
             DeliveredEvent,
             TakeEvent,
             ModelEvent,

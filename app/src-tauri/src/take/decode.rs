@@ -33,6 +33,7 @@ pub fn live(
     model: ModelId,
     compute: ComputePref,
     opts: SttOptions,
+    words: bool,
     mut audio: mpsc::UnboundedReceiver<Vec<f32>>,
 ) -> Live {
     let cancelled = Arc::new(AtomicBool::new(false));
@@ -48,7 +49,7 @@ pub fn live(
         if !core.load_model(&model, compute).await? {
             return Err(Retry::ModelMissing(model).into());
         }
-        core.stt.begin(s, opts).await?;
+        core.stt.begin(s, opts, words).await?;
         while let Some(pcm) = audio.recv().await {
             if stopped() {
                 break;

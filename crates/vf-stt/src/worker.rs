@@ -164,7 +164,9 @@ impl Dictation {
 
     /// The key came up: nobody looks at the pill for words any more.
     pub fn hush(&mut self) {
-        self.preview = None;
+        if let Some(p) = self.preview.take() {
+            log::info!("stt-worker: {}", p.report());
+        }
     }
 
     pub fn pace(&self) -> Option<Pace> {

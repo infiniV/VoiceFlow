@@ -185,6 +185,32 @@ ok=len(it)==1 and isinstance(x.get("t_tail_ms"),int) and isinstance(x.get("t_pas
 print("OK" if ok else "BAD", len(it), " ".join(f"{k}={x.get(k)}" for k in keys), "release_to_paste_ms=%s" % ((x.get("t_tail_ms") or 0)+(x.get("t_rules_ms") or 0)+(x.get("t_paste_ms") or 0)), "delivery=%s" % json.dumps(x.get("delivery")))')
 [ "${row%% *}" = OK ] && pred PASS step2.dictation_row "${row#* }" || pred FAIL step2.dictation_row "${row#* }"
 
+# The pill shows words while somebody talks: soon, all along the take, and none once the key is up. The text of the take
+# is the same without them, byte for byte. A computer that is too slow shows none, and its log says so.
+words() { # words <mark>: "ok|bad <what the take with that mark showed>"
+  python3 -I -c '
+import json, sys
+lines = [json.loads(l) for l in open(sys.argv[1]).read().split("\n")[int(sys.argv[2]):-1]]
+at = lambda name, has="": next((e["t_ms"] for e in lines if e["event"] == name and has in json.dumps(e["payload"])), None)
+began, ended = at("PhaseEvent", "Recording"), at("PhaseEvent", "Transcribing")
+words = [(e["t_ms"], e["payload"]["text"]) for e in lines if e["event"] == "WordsEvent"]
+if not words or None in (began, ended): sys.exit(print("none"))
+times = [t for t, _ in words]
+gap = max(b - a for a, b in zip(times, times[1:] + [ended]))
+ok = times[0] - began <= 3500 and len(words) >= 5 and gap <= 4000 and times[-1] <= ended
+print("ok" if ok else "bad", f"first after {times[0] - began} ms, {len(words)} times, longest wait {gap} ms:", "".join(t for _, t in words))' "$VF_AGENT_DATA/e2e/events.jsonl" "$1"
+}
+got=$(words "$pm"); looks=$(grep -h "looks for the pill" "$VF_AGENT_DATA"/logs/*.log | tail -1 | grep -o "[0-9]* looks.*")
+if [[ $got = ok* && $got = *"country can do for you"* ]]; then pred PASS words.while_talking "$got ($looks)"
+elif [[ $looks = *"too slow"* ]]; then say "INFO words.while_talking not checked, this computer is too slow for it: $looks"
+else pred FAIL words.while_talking "$got ($looks)"; fi
+live_words() { call set_settings "$(call get_settings | jq_py "s=d['ok']; s['ui']['live_words']=$1; print(json.dumps({'settings': s}))")" >/dev/null; }
+live_words False
+m=$("$A" mark); got=$(dictate without_words)
+[ "$got" = "$text1" ] && [ "$(words "$m")" = none ] && pred PASS words.change_nothing "the same ${#got} characters without them" ||
+  pred FAIL words.change_nothing "without: \"$got\", with: \"$text1\"; shown: $(words "$m")"
+live_words True
+
 edit_row() { # edit_row <said> <fixed>
   local e
   e=$(echo "$hist" | jq_py '

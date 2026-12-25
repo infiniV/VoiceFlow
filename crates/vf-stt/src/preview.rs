@@ -24,16 +24,18 @@ const LONG: usize = 5 * RATE;
 const REST: Duration = Duration::from_millis(450);
 /// After a decode there is rest for this many times as long as it took: a quarter of the time at most.
 const SHARE: u32 = 3;
-/// With slower decodes the words would come in lumps.
-const SLOW: Duration = Duration::from_millis(600);
+/// A slower decode could keep a release waiting, since an engine can't always stop at once. After two in a row this
+/// computer shows no words: one is only a busy moment.
+const SLOW: Duration = Duration::from_millis(300);
+const TOO_SLOW: u8 = 2;
 
 /// How fast this computer is, kept from one take to the next.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Pace {
     /// The last decode.
     took: Duration,
-    /// Shows no words. One long window in each take is still timed, in case the computer was only busy.
-    slow: bool,
+    /// Slow decodes in a row. At TOO_SLOW a take shows no words until one long window was decoded fast enough.
+    slow: u8,
 }
 
 /// What to decode now.
@@ -62,6 +64,11 @@ pub struct Preview {
     ended: u8,
     not_before: Duration,
     over: bool,
+    looks: u32,
+    slowest: Duration,
+    /// The full stop after the last word given out. A decode ends with one wherever the voice pauses, so it waits for the
+    /// next word to show whether a sentence ended.
+    stop: String,
 }
 
 impl Preview {
@@ -78,6 +85,9 @@ impl Preview {
             ended: 0,
             not_before: pace.took * SHARE,
             over: false,
+            looks: 0,
+            slowest: Duration::ZERO,
+            stop: String::new(),
         }
     }
 
@@ -116,7 +126,7 @@ impl Preview {
         // New words, or silence after old ones that nobody confirmed yet.
         let news = last > self.to || (self.ended < 2 && after(&self.shown, &self.heard).0 < self.heard.len());
         let long = len - self.from;
-        if self.pace.slow {
+        if self.pace.slow >= TOO_SLOW {
             return (news && long >= LONG).then_some(Look { audio: self.from..self.from + LONG, last: false });
         }
         if news && long >= LONG {
@@ -135,16 +145,19 @@ impl Preview {
     /// The answer to `look`, which came when the take was `now` old. Returns the words to add, with the spaces between
     /// them, or nothing.
     pub fn answer(&mut self, look: Look, text: &str, took: Duration, now: Duration) -> String {
-        let was_slow = std::mem::replace(&mut self.pace, Pace { took, slow: took > SLOW }).slow;
+        self.pace = Pace { took, slow: if took > SLOW { TOO_SLOW.min(self.pace.slow + 1) } else { 0 } };
         self.not_before = now + REST.max(took * SHARE);
-        self.over = was_slow || self.pace.slow;
+        self.looks += 1;
+        self.slowest = self.slowest.max(took);
+        self.over = self.pace.slow >= TOO_SLOW;
         if self.over {
             return String::new();
         }
         let mut words = split(text);
         self.to = look.audio.end;
         if look.last {
-            return self.turn(look.audio.end, words);
+            let new = self.turn(look.audio.end, words);
+            return self.give(new);
         }
         let silence = self.voice.last().map_or(0, |v| look.audio.end.saturating_sub(*v));
         if silence >= PAUSE {
@@ -159,7 +172,18 @@ impl Preview {
         let new = words[at..at + agreed].to_vec();
         self.heard = std::mem::take(&mut words);
         self.shown.extend(new.iter().cloned());
-        new.concat()
+        self.give(new)
+    }
+
+    fn give(&mut self, new: Vec<String>) -> String {
+        let mut text = new.concat();
+        let Some(first) = text.chars().find(|c| c.is_alphanumeric()) else { return String::new() };
+        let stop = std::mem::take(&mut self.stop);
+        if !first.is_lowercase() {
+            text.insert_str(0, &stop);
+        }
+        self.stop = text.split_off(text.trim_end_matches(['.', '!', '?', '…', '。', '؟', '۔', '।']).len());
+        text
     }
 
     /// The decode did not run to its end.
@@ -172,8 +196,14 @@ impl Preview {
         self.over = true;
     }
 
+    /// For the log: how this computer kept up, and no words.
+    pub fn report(&self) -> String {
+        let slow = if self.pace.slow >= TOO_SLOW { ", too slow to show words" } else { "" };
+        format!("{} looks for the pill, the slowest took {} ms{slow}", self.looks, self.slowest.as_millis())
+    }
+
     /// Ends the window at `cut`, where `words` is all that was said before it.
-    fn turn(&mut self, cut: usize, words: Vec<String>) -> String {
+    fn turn(&mut self, cut: usize, words: Vec<String>) -> Vec<String> {
         let (at, unlike) = after(&self.shown, &words);
         let (past, tail_unlike) = after(&words, &self.shown);
         let next = after(&words, &self.heard).0;
@@ -189,7 +219,7 @@ impl Preview {
         self.from = cut;
         self.voice.retain(|v| *v > cut);
         (self.pause, self.ended) = (None, 0);
-        new.concat()
+        new
     }
 }
 
@@ -198,7 +228,8 @@ fn unspaced(c: char) -> bool {
     matches!(c, '\u{0E00}'..='\u{0EFF}' | '\u{1000}'..='\u{109F}' | '\u{1780}'..='\u{17FF}' | '\u{3040}'..='\u{30FF}' | '\u{3400}'..='\u{9FFF}' | '\u{20000}'..='\u{3FFFF}')
 }
 
-/// The words of `text`, each with the space that goes before it.
+/// The words of `text`, each with the space or the sign that goes before it: "e-mail" is " e" and "-mail", so it can go
+/// on after an " e" that was given out.
 fn split(text: &str) -> Vec<String> {
     let mut words: Vec<String> = Vec::new();
     let mut before = ' ';
@@ -207,6 +238,15 @@ fn split(text: &str) -> Vec<String> {
     for c in space.into_iter().chain(text.chars()) {
         let starts = c.is_whitespace() != before.is_whitespace() && c.is_whitespace()
             || c.is_alphanumeric() && (unspaced(c) || unspaced(before));
+        if c.is_alphanumeric()
+            && let Some(w) = words.last_mut()
+            && let Some(at) = w.rfind(char::is_alphanumeric).map(|at| at + w[at..].chars().next().map_or(0, char::len_utf8))
+            && at < w.len()
+            && !w[at..].contains(['\'', '’', ' '])
+        {
+            let sign = w.split_off(at);
+            words.push(sign);
+        }
         match words.last_mut() {
             Some(w) if !starts || w.trim().is_empty() => w.push(c),
             _ => words.push(c.into()),
@@ -411,7 +451,7 @@ mod tests {
 
     #[test]
     fn a_quarter_of_the_time_at_most() {
-        for took in [50, 200, 500] {
+        for took in [50, 200, 300] {
             let mut t = Talk::new(took);
             t.say(&numbers(0, 150));
             let spent = t.took * t.looks.len() as u32;
@@ -423,20 +463,54 @@ mod tests {
     fn a_slow_computer_shows_no_words_until_it_is_fast_again() {
         let mut t = Talk::new(900);
         t.say(&numbers(0, 40));
-        assert_eq!((t.shown(), t.looks.len()), (String::new(), 1));
-        // The next take only times one look, and shows nothing.
-        let mut pace = t.preview.pace();
-        for (took, looks) in [(900, 1), (100, 1)] {
-            let mut t = Talk::new(took);
-            t.preview = Preview::new(pace, FRAME);
-            t.say(&numbers(0, 40));
-            assert_eq!((t.shown(), t.looks.len()), (String::new(), looks));
-            pace = t.preview.pace();
-        }
+        assert_eq!((t.shown(), t.looks.len()), (String::new(), 2));
+        // The next takes only time one look, and go on if it was fast.
+        let mut slow = Talk::new(900);
+        slow.preview = Preview::new(t.preview.pace(), FRAME);
+        slow.say(&numbers(0, 40));
+        assert_eq!((slow.shown(), slow.looks.len()), (String::new(), 1));
+        let mut fast = Talk::new(100);
+        fast.preview = Preview::new(slow.preview.pace(), FRAME);
+        fast.say(&numbers(0, 40)).pause(2_000);
+        assert_eq!(fast.shown(), numbers(0, 40));
+        assert!(fast.out[0].0 > Duration::from_secs(5), "{:?}", fast.out[0]);
+    }
+
+    #[test]
+    fn one_slow_look_does_not_end_the_words() {
         let mut t = Talk::new(100);
-        t.preview = Preview::new(pace, FRAME);
-        t.say(&numbers(0, 40)).pause(2_000);
+        t.say(&numbers(0, 10));
+        t.took = Duration::from_millis(900);
+        t.say(&numbers(10, 12));
+        t.took = Duration::from_millis(100);
+        t.say(&numbers(12, 40)).pause(2_000);
         assert_eq!(t.shown(), numbers(0, 40));
+    }
+
+    #[test]
+    fn a_full_stop_is_shown_only_where_a_sentence_ends() {
+        let mut t = Talk::new(60);
+        // As the model does: whatever it hears ends with one.
+        t.ear = |_, mut w| {
+            if let Some(last) = w.last_mut()
+                && !last.ends_with('.')
+            {
+                last.push('.');
+            }
+            w
+        };
+        t.say("the search got better").pause(500).say("and the rest did not").pause(500).say("Now go on,").pause(500);
+        t.say("he said").pause(2_000);
+        assert_eq!(t.shown(), "the search got better and the rest did not. Now go on, he said");
+    }
+
+    #[test]
+    fn a_word_that_grows_a_second_half_is_not_said_twice() {
+        let mut t = Talk::new(60);
+        t.say("send it to my").pause(100);
+        t.ear = |_, w| w.join(" ").replace("personal mail", "personal-mail.example.org").split(' ').map(String::from).collect();
+        t.say("personal mail and to the office as well").pause(2_000);
+        assert_eq!(t.shown(), "send it to my personal-mail.example.org and to the office as well");
     }
 
     #[test]
@@ -446,6 +520,7 @@ mod tests {
             (" well - no ... ", vec![" well -", " no ..."]),
             ("把Git合并。", vec!["把", "Git", "合", "并。"]),
             ("これは test です", vec!["こ", "れ", "は", " test", " で", "す"]),
+            ("My e-mail isn't a.b@c.org, is it?", vec![" My", " e", "-mail", " isn't", " a", ".b", "@c", ".org,", " is", " it?"]),
             ("", vec![]),
         ] {
             assert_eq!(split(text), want);
