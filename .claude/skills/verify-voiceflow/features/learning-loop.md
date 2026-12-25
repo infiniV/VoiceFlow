@@ -14,7 +14,7 @@ When the user corrects a dictation on the Dictation page (or with Fix last), Voi
 
 ## How to get to it (user POV)
 
-- Dictation page → Correct on a row → edit → Save. (Not reachable headless; same command: `history_edit`.)
+- Dictation page → Fix on a row → edit → Save and copy. (Not reachable headless; same command: `history_edit`.)
 - The fix-last hotkey or tray "Fix last dictation" → edit → apply. (Window not reachable headless; same command: `fix_last_apply`.)
 - Answer in the toast after the edit, or later in Words, under Is this right?. (Same command: `suggestion_answer`.)
 
