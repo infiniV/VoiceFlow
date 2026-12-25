@@ -35,17 +35,22 @@ fn child_path() -> Option<PathBuf> {
     std::env::var_os(CHILD).map(PathBuf::from)
 }
 
-/// Sends 100 ms of a steady tone every 100 ms until it is told to stop.
-fn feed(feed: Feed, stop: Arc<AtomicBool>) -> std::thread::JoinHandle<()> {
+/// Sends 100 ms of a steady tone every 100 ms until it is told to stop. Returns by how much its pauses were too long: a
+/// busy machine lets this thread wait, and the recorder rightly has silence there.
+fn feed(feed: Feed, stop: Arc<AtomicBool>) -> std::thread::JoinHandle<Duration> {
     std::thread::spawn(move || {
         let start = Instant::now();
+        let (mut last, mut late) = (start, Duration::ZERO);
         for i in 1u64.. {
             std::thread::sleep(Duration::from_millis(i * 100).saturating_sub(start.elapsed()));
             if stop.load(Ordering::Relaxed) {
-                return;
+                return late;
             }
+            late += last.elapsed().saturating_sub(Duration::from_millis(100));
+            last = Instant::now();
             feed.send(i * 100, vec![0.25; 1600]);
         }
+        late
     })
 }
 
@@ -67,12 +72,14 @@ fn record(path: &Path, during: impl FnOnce()) -> (Duration, RecordingState, u64)
     assert_eq!(rec.elapsed_ms(), elapsed, "the time stands still");
     assert_eq!(rec.levels(), (0.0, 0.0));
     stop.store(true, Ordering::Relaxed);
-    feeding.join().unwrap();
+    let late = feeding.join().unwrap();
     let fin = rec.stop().unwrap();
     assert!(fin.duration_ms.abs_diff(elapsed) <= 250, "said {elapsed} ms, kept {} ms", fin.duration_ms);
     let (channels, samples) = read_pcm16(path);
     assert_eq!((channels, samples.len() as u64 / 16), (1, fin.duration_ms));
-    assert!(samples.iter().filter(|&&s| s != 0).count() * 10 > samples.len() * 8, "it holds the sound");
+    let silent = Duration::from_millis(samples.iter().filter(|&&s| s == 0).count() as u64 / 16);
+    let some = Duration::from_millis(fin.duration_ms / 5);
+    assert!(silent < some + late, "it holds the sound: {silent:?} silent, the source was {late:?} late");
     (took, fin.state, fin.duration_ms)
 }
 
