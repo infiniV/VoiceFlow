@@ -85,7 +85,8 @@ test_steps() {
     step "cargo test" cargo test --workspace # includes export_bindings
     if [ "$(uname -s)" = Linux ]; then
       # Re-runs export_bindings with e2e on, so the feature can't add commands to bindings.ts unnoticed.
-      # Only voiceflow and vf-output change with e2e; vf-llm and vf-platform are here so the libraries are reused, as above.
+      # voiceflow and vf-output change with e2e, and one time limit in vf-stt, whose tests are the same without it; vf-llm and
+      # vf-platform are here so the libraries are reused, as above.
       step "e2e test" cargo test -p voiceflow -p vf-output -p vf-llm -p vf-platform --features voiceflow/e2e
     fi
   fi
