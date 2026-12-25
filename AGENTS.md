@@ -49,7 +49,7 @@ Each gate exists because an agent made the mistake once.
 | contrast test | text under 4.5:1 or a control edge under 3:1, light or dark, also over the aurora | `app/src/styles/contrast.test.ts` |
 | bindings drift | hand-edited or stale `bindings.ts`, including commands the `e2e` feature would add | `scripts/check.sh` |
 | package rules | a deb, rpm or AppImage with an undeclared library, a missing licence, a stray file, or too big; versions that disagree | `scripts/release/verify-linux.sh`, `preflight.sh`; `scripts/release/test_release.py` breaks stand-ins to prove both |
-| workflow rules | actions not pinned by hash, a release that starts by itself, a pull request build that needs a secret, an end-to-end part that no job runs, a job that `result` does not wait for | `scripts/ci/lint-workflows.sh` |
+| workflow rules | actions not pinned by hash, a runner that costs money, build files kept longer than a week, a release that starts by itself, a pull request build that needs a secret, an end-to-end part that no job runs, a job that `result` does not wait for | `scripts/ci/lint-workflows.sh` |
 | shipped features | `vulkan` or `layer-shell` code that no longer compiles | `scripts/ci/shipped-features.sh` |
 | cross check (Linux, by hand) | Rust code or a warning that only a Windows or macOS build would show; it does not link or run anything | `scripts/ci/cross-check.sh` |
 | hotkey protocol tests | one press reported twice, a chord bound by halves, a restarted compositor never asked again, a take ended by a key check that can't see the key | `crates/vf-input/src/{wl_hotkey/tests,desktop,watchdog}.rs` |

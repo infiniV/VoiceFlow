@@ -205,6 +205,7 @@ jobs:
         with:
           name: e2e-logs-${{ matrix.name }}
           path: ${{ runner.temp }}/e2e
+          retention-days: 7
           if-no-files-found: ignore
 
   # What users run is built with more features than scripts/check.sh turns on. Compile those too, where they are built.

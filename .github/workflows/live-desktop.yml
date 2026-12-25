@@ -44,6 +44,7 @@ jobs:
         with:
           name: live-${{ matrix.os }}
           path: live-out
+          retention-days: 7
           if-no-files-found: ignore
 
   windows:
@@ -68,4 +69,5 @@ jobs:
         with:
           name: live-windows
           path: live-out
+          retention-days: 7
           if-no-files-found: ignore

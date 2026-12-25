@@ -25,6 +25,25 @@ VF_E2E_PARTS=$(scripts/agent-e2e.sh --list) python3 -I - "$dir"/*.yml <<'P'
 import os, re, sys, yaml
 from pathlib import Path
 
+# GitHub's standard runners, free for a public repository. Larger ones (more cores, a GPU) and those of other companies
+# cost money also here. "-latest" moves by itself, so it is not in the list.
+FREE = {"ubuntu-24.04", "windows-2025", "macos-15", "macos-26", "macos-15-intel"}
+
+
+def runners(job):
+    """Every value `runs-on` can have; a value that can't be read from the file stays as it is written."""
+    on = job.get("runs-on")
+    values = on if isinstance(on, list) else [on]
+    if len(values) == 1 and (m := re.fullmatch(r"\$\{\{\s*matrix\.([\w-]+)\s*\}\}", str(on))):
+        matrix = (job.get("strategy") or {}).get("matrix")
+        if isinstance(matrix, dict):
+            include = matrix.get("include") or []
+            axis = matrix.get(m[1]) or []
+            if isinstance(axis, list) and isinstance(include, list):
+                return axis + [one[m[1]] for one in include if m[1] in one] or values
+    return values
+
+
 bad = []
 for path in map(Path, sys.argv[1:]):
     text = path.read_text()
@@ -55,6 +74,11 @@ for path in map(Path, sys.argv[1:]):
     for name, job in flow["jobs"].items():
         if "timeout-minutes" not in job:
             fail(f"job {name} has no timeout-minutes")
+        if paid := [str(one) for one in runners(job) if not isinstance(one, str) or one not in FREE]:
+            fail(f"job {name} runs on {', '.join(paid)}, which is not in the list of free runners")
+        for step in job.get("steps", []):
+            if "actions/upload-artifact@" in step.get("uses", "") and path.stem != "release" and not 1 <= int((step.get("with") or {}).get("retention-days", 90)) <= 7:
+                fail(f"job {name} keeps its files longer than a week; give upload-artifact a retention-days of 7 or less")
         # A runner lacks some tools the end-to-end scripts call, and a build only finds out after half an hour.
         steps = [step.get("run", "") for step in job.get("steps", [])]
         runs = "\n".join(steps)

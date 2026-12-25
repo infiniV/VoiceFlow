@@ -30,8 +30,10 @@ trap '' XFSZ
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 A=$ROOT/scripts/vf-agent
 JFK=${VF_AGENT_JFK:-$HOME/.cache/voiceflow-test-models/jfk.wav}
-# isolation is last: it builds the program again, so nothing else may be running it.
-ALL=(data privacy updates words keys delivery takes mic long meeting worker setup desktops isolation)
+ALL=(privacy words data updates keys delivery takes mic long meeting worker setup desktops isolation)
+# These run with nothing beside them. privacy and words look at the live words, which the app leaves out on a computer that
+# is too busy for them; isolation builds the program again, so nothing may be running it, and is last.
+ALONE=" privacy words isolation "
 [ "${1:-}" = --list ] && { printf '%s\n' "${ALL[@]}"; exit; }
 for part in "$@"; do
   [[ " ${ALL[*]} " == *" $part "* ]] || { echo "agent-e2e: no part \"$part\", see --list" >&2; exit 2; }
@@ -72,12 +74,15 @@ reap() { # waits for one part and prints its lines, so they stay together
   cat "$RUN/${part_of[$pid]}.out"
   unset "part_of[$pid]"
 }
+drain() { while [ ${#part_of[@]} -gt 0 ]; do reap; done; }
 for part in "${PARTS[@]}"; do
-  while [ ${#part_of[@]} -ge "$JOBS" ] || { [ "$part" = isolation ] && [ ${#part_of[@]} -gt 0 ]; }; do reap; done
+  while [ ${#part_of[@]} -ge "$JOBS" ]; do reap; done
+  [[ $ALONE != *" $part "* ]] || drain
   (run_part "$part") >"$RUN/$part.out" 2>&1 &
   part_of[$!]=$part
+  [[ $ALONE != *" $part "* ]] || drain
 done
-while [ ${#part_of[@]} -gt 0 ]; do reap; done
+drain
 for part in "${PARTS[@]}"; do cat "$RUN/$part/summary.txt"; done >"$RUN/summary.txt"
 if [ ${#bad[@]} = 0 ]; then verdict="AGENT E2E PASS"; else verdict="AGENT E2E FAIL (${bad[*]})"; fi
 echo "$verdict" | tee -a "$RUN/summary.txt"
