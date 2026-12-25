@@ -1,7 +1,7 @@
 # Changelog
 
 One section per version, newest first, written for people who use VoiceFlow. The release workflow copies the section for
-the tag into the GitHub release and the updater prompt.
+the tag into the GitHub release, which is also where the app sends people who install by hand.
 
 ## 2.0.0
 

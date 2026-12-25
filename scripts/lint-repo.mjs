@@ -144,6 +144,16 @@ for (const word of csp.split(/[\s;]+/)) {
   if (!own && (/^(https?|wss?):/.test(word) || word.includes("*"))) fail("pages-stay-local", `tauri.conf.json: the content security policy lets pages reach ${word}`);
 }
 
+// 11. The key that signs updates never gets into the repo, not even one made for a test. `tauri signer generate` writes
+//     a text that starts with this, in base64.
+const secret = Buffer.from("rsign encrypted secret key");
+for (const f of files) {
+  if (f === "scripts/lint-repo.mjs") continue;
+  const text = read(f);
+  const inside = [text, ...(text.match(/[A-Za-z0-9+/=]{100,}/g) ?? []).map((s) => Buffer.from(s, "base64").toString("latin1"))];
+  if (inside.some((s) => s.includes(secret))) fail("no-signing-key", `${f}: the private half of an update key. Take it out, and make a new key if this was ever pushed`);
+}
+
 if (errors.length) {
   console.error(errors.join("\n"));
   console.error(`\nlint-repo: ${errors.length} problem(s)`);

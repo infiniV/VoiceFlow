@@ -31,6 +31,10 @@ Each gate exists because an agent made the mistake once.
 | two builds side by side (Linux) | a dev build that shares a file, id, key or autostart entry with a release build | `scripts/ci/check-isolation.sh` |
 | one network client | a request that does not go through `vf-net`, so that "Stay offline" would miss it; a page that loads or sends something itself, a CSP that allows another host | `scripts/lint-repo.mjs` |
 | privacy (Linux, needs strace) | a connection while "Stay offline" is on, dictated words in a log, crash file or report, a file or key that "Erase everything" leaves, a linked file outside that it deletes | `scripts/e2e-privacy.sh`, run by `agent-e2e.sh` |
+| updates (Linux x86_64, needs FUSE) | a release that reaches more than its percentage or that a stop does not reach, a wrong signature, an old list, a cut-off download or a full disk that changes the program, a check, download or installation while somebody talks, a restart nobody asked for, a migration without its copy, a test build that looks for updates | `scripts/e2e-updates.sh`, run by `agent-e2e.sh`; `crates/vf-update/tests/` |
+| no updater for package managers | `--no-default-features` that does not compile or still has `vf-update` in it | `scripts/ci/shipped-features.sh` |
+| update key | the private half of a signing key in the repo | `scripts/lint-repo.mjs` |
+| Promote | a release older than the one before, a skipped step, a list the app would refuse | `scripts/release/updater-manifest.mjs`, `test_release.py manifest` |
 | damaged data (Linux) | a bad settings value or row, a newer or damaged database, a failed or killed migration, a read-only folder that stops the start or loses the rest | `scripts/e2e-data.sh`, run by `agent-e2e.sh` |
 | release profile | a package or installer built without `VOICEFLOW_CHANNEL=release` | `scripts/release/is-release.sh` |
 | pill check (Linux, needs a Chromium) | two pill states that look alike in greyscale, wrong or cut-off words, text under 4.5:1, a page loaded during a take that misses it, motion while hidden or with reduced motion, more than 30 frames a second | `scripts/pill-check.mjs` |

@@ -50,6 +50,7 @@ repo/                                  git worktree, branch v2 (from main)
     vf-llm/        TextGenerator impls (OpenAI-compatible, Anthropic), cleanup + validator,
                    summary + title, keyring secrets, latency probe, live model list
     vf-net/        the one HTTP client, and the offline switch it obeys
+    vf-update/     who gets a release and when, signed lists, download, and putting it in place of the program
     vf-store/      SQLite schema + migrations, settings doc, dictations, dictionary, rules,
                    corrections, providers, recordings, segments, v1 importer
     vf-meetings/   recorder (clock, pause/resume, stereo interleave), recovery, job queue,
@@ -66,7 +67,7 @@ repo/                                  git worktree, branch v2 (from main)
   .github/workflows/ci.yml
 ```
 
-Dependency rule: every `vf-*` crate depends on `vf-core` and on no other `vf-*` crate, except that `vf-llm` and `vf-stt` use `vf-net` for every request. Only `app/src-tauri` depends on several. This lets ten W1 workers build in parallel without waiting on each other.
+Dependency rule: every `vf-*` crate depends on `vf-core` and on no other `vf-*` crate, except that `vf-llm`, `vf-stt` and `vf-update` use `vf-net` for every request. Only `app/src-tauri` depends on several. This lets ten W1 workers build in parallel without waiting on each other.
 
 Places and names come from `vf_core::Profile::current()`; nothing else spells them out (`scripts/lint-repo.mjs`).
 
@@ -77,11 +78,16 @@ Places and names come from `vf_core::Profile::current()`; nothing else spells th
 | Data directory | `dirs::data_local_dir()/VoiceFlow` | `dirs::data_local_dir()/VoiceFlow-dev` | the folder given |
 | Keys | keyring service `VoiceFlow` | keyring service `VoiceFlow-dev` | `secrets.json` in the folder |
 | Start at login | yes, when asked | never | never |
+| Looks for updates | yes, once `crates/vf-update/update-key.pub` has a key | never | never, except in an `e2e` build with a server on `127.0.0.1` in `VOICEFLOW_UPDATES` |
 | v1 import offered | when `~/.VoiceFlow` has a database | only with `VOICEFLOW_V1_DB` | only with `VOICEFLOW_V1_DB` |
 
 A dev or test build whose folder is, holds or lies in the release folder or `~/.VoiceFlow` stops with one sentence (exit 2).
 
-`dirs::data_local_dir()` is `~/.local/share` on Linux, `~/Library/Application Support` on macOS, `%LOCALAPPDATA%` on Windows. Children of the data directory: `voiceflow.db`, `models/`, `recordings/`, `audio/`, `exports/`, `logs/`, `backups/` (the database before a migration, the newest two). Files are deleted only through `vf_core::remove_inside`, which refuses anything outside the data directory, `..` and links, and `vf_core::clear_inside`, which empties one of our folders and takes a link away without what it leads to. `logs/` holds `voiceflow.log` (1 MB, two older), `speech.log` of the speech worker (1 MB, one older) and `crash.json`; none of them has dictated text, dictionary words, window titles, device names, keys or the home path.
+`dirs::data_local_dir()` is `~/.local/share` on Linux, `~/Library/Application Support` on macOS, `%LOCALAPPDATA%` on Windows. Children of the data directory: `voiceflow.db`, `models/`, `recordings/`, `audio/`, `exports/`, `logs/`, `backups/` (the database before a migration, the newest two), `updates/` (below). Files are deleted only through `vf_core::remove_inside`, which refuses anything outside the data directory, `..` and links, and `vf_core::clear_inside`, which empties one of our folders and takes a link away without what it leads to. `logs/` holds `voiceflow.log` (1 MB, two older), `speech.log` of the speech worker (1 MB, one older) and `crash.json`; none of them has dictated text, dictionary words, window titles, device names, keys or the home path.
+
+`updates/` holds a downloaded release and `state.json`: `bucket` (0 to 99, drawn once, never sent, not in the log or the problem report), `seen` (the newest release this copy was told of), `last_check`, `ready`, `offered`.
+
+The list of releases is `https://infiniv.github.io/VoiceFlow/stable.json`, or `beta.json` for a version with a `-` in it: `{"release": "<text>", "signature": "<of that text>", "rollout": {"percent": 5}}`. The text is `{"version", "files": {"linux-x86_64-appimage": {"url", "sha256", "size"}, ...}}`, signed by `tauri signer`. A copy takes the release when `bucket < percent`, or on "Check now" unless it is 0. The percentage is not signed on purpose: whoever holds the server can choose how many get a real release and nothing more. A list that names an older release than before is refused. The request has the version in its `User-Agent` and nothing else about the user; the server sees the internet address, as every server does. Without the cargo feature `updater` (on by default) none of it is in the program.
 
 Opening the database (`vf_store::open_for_app`) never stops the start. Newer, not migrated or closed to us: the file stays as it is, the app works in `voiceflow-side.db`, and that is merged when the file opens again. Damaged: kept as `voiceflow-damaged-<time>.db`, and what can be read goes into a new one. Read-only folder: in memory. The user gets one sentence each time (`app/src-tauri/src/notices.rs`).
 
@@ -110,7 +116,8 @@ pub struct Settings {
     pub general: General, pub hotkeys: Hotkeys, pub audio: Audio, pub stt: Stt,
     pub text: Text, pub output: Output, pub ui: Ui, pub history: History, pub meetings: Meetings,
 }
-pub struct General  { pub onboarding_done: bool, pub launch_at_login: bool, pub learning: bool /* default true */ }
+pub struct General  { pub onboarding_done: bool, pub launch_at_login: bool, pub learning: bool /* default true */,
+                      pub offline: bool, pub updates: bool /* default true */ }
 pub struct Hotkeys  { pub hold: Option<Chord>, pub toggle: Option<Chord>, pub fix_last: Option<Chord>,
                       pub paste_last: Option<Chord>, pub method: MethodPref<HotkeyMethod> }
 pub enum   MethodPref<T> { Auto, Force(T) }
@@ -377,6 +384,7 @@ The shapes named here but not in §3 (`Paths`, `ModelRow`, `HistoryQuery`, `Page
 | dictionary | `dictionary_list`, `dictionary_upsert(DictionaryEntry)`, `dictionary_set_status(id, EntryStatus)`, `dictionary_delete(id)`, `suggestions_list -> Vec<Suggestion>`, `suggestion_answer(id, yes) -> DictionaryEntry` |
 | providers | `providers_list`, `provider_upsert(Provider, api_key: Option<String>)`, `provider_delete(id)`, `provider_test(id) -> u64 /* ms */`, `provider_models(id) -> Vec<String>` |
 | meetings | `meeting_sources -> Vec<DeviceInfo>`, `meeting_start(mic, loopback)`, `meeting_pause`, `meeting_resume`, `meeting_stop -> Recording`, `recordings_list`, `recording_get(id) -> RecordingDetail`, `recording_update(id, title, notes)`, `recording_delete(id)`, `recording_transcribe(id, model: Option<ModelId>)`, `recording_summarize(id)`, `recording_cancel_job(id)`, `recording_export(id, ExportFormat) -> PathBuf`, `recording_import(path)` |
+| updates | `updates -> Updates` (`vf-core/src/api.rs`), `update_check` ("Check now"; what comes of it is an `UpdateEvent`), `update_install` (installs and starts the new version; `busy` during a take, a meeting or work on a file) |
 | app | `open_dashboard(route: String)`, `quit` |
 
 Events (typed `tauri_specta::Event`):
@@ -393,6 +401,7 @@ Events (typed `tauri_specta::Event`):
 | `MeetingEvent` | `{ id, state, elapsed_ms, level_l, level_r, call_quiet }` | ≤ 10 Hz. A level is null for a side that is not recorded. `OutOfSpace` and `WriteFailed` come twice: at once, and when the row is saved. |
 | `JobEvent` | `{ id: RecordingId, kind: JobKind, state: JobState }` | ≤ 2 Hz |
 | `CapabilitiesEvent` | `CapabilityReport` | on re-probe |
+| `UpdateEvent` | `Updates` | on change, a download ≤ 4 Hz |
 | `LearnedEvent` | `DictionaryEntry` | per accepted suggestion |
 
 Audio playback in the UI uses Tauri's asset protocol (`convertFileSrc`) scoped at start to `audio/` and `recordings/` of the profile's data dir.
