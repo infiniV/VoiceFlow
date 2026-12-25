@@ -75,6 +75,8 @@ The full loop, as one command (build, start, four steps, teardown, PASS/FAIL lin
 
 ```bash
 scripts/agent-e2e.sh                      # VF_AGENT_SKIP_BUILD=1 to reuse the binary, VF_AGENT_KEEP=1 to keep DATA
+scripts/agent-e2e.sh takes worker         # only these parts: scripts/e2e/<part>.sh, each with an instance of its own; --list names them
+VF_AGENT_JOBS=3 scripts/agent-e2e.sh      # three parts at a time
 ```
 
 Feature recipes: [`features/README.md`](features/README.md).
@@ -135,7 +137,7 @@ Each row is a mistake this project already made, with the check that catches it.
 | **`t_tail_ms = 0` is valid** (VAD already decoded the last segment during the hold); a `> 0` predicate failed good runs. | Predicates check `t_tail_ms` is an integer; so is `t_paste_ms`; only `audio_ms` must be > 0. |
 | **transcribe-cpp's VAD file must sit beside the model.** Without it `select_model` silently starts a network download instead of loading. | `ls $VF_AGENT_DATA/models` shows both `cohere-transcribe-2.0-nano-Q4_K_M.gguf` and `silero-vad-v6.2-F32.gguf` before `select_model`; the reply must arrive with `stt model loaded:` in `app.log`. |
 | **Two runs at once took the same broadway display** and the second died at launch. The socket is abstract, so testing for a file always said "free". | `vf-agent start` goes on only when its own `broadwayd` holds the listening socket (`owns_display`), and tries the next display otherwise. Two starts at once must print different `display` values in `doctor`. |
-| **A take read as unfinished** (`outcome=null`): the take before it announced its end late, and `wait TakeEvent --since` took that event for its own. | Set the mark right before `ptt stop`, not before `ptt start` (`take` in `scripts/agent-e2e.sh`). |
+| **A take read as unfinished** (`outcome=null`): the take before it announced its end late, and `wait TakeEvent --since` took that event for its own. | Set the mark right before `ptt stop`, not before `ptt start` (`take` in `scripts/e2e/lib.sh`). |
 | **Idle RSS counts the model mmap**: a 704 MB VmRSS was 157 MB anon + 335 MB model file pages. | Split: `grep -E 'RssAnon|RssFile|VmHWM' /proc/<pid>/status` for the app and the `stt_worker` PID; judge RssAnon. |
 | **Windows CI unused-variable from cfg-gated code** (`ac0f7dd`): Linux clippy never sees non-Linux cfgs. | Any value used only under `#[cfg(target_os = …)]` gets `let _ = x;` or `cfg_attr(..., allow(...))`. The e2e socket is `#[cfg(unix)]` with a non-unix stub. CI on all three OSes is the real check. |
 | **A struct field that only the Linux backend reads** is dead code on Windows and macOS, and `-D warnings` fails there. A test that uses it hides nothing: clippy also builds the crate without tests. | `grep -rn 'target_os = "linux"' crates/*/src/lib.rs` lists the Linux-only modules. A shared item used by nothing else gets `cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "…"))`. |

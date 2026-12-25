@@ -21,8 +21,8 @@ tar xzf "$tarball" -C "$tool" actionlint
 "$tool/actionlint" "$dir"/*.yml
 echo "actionlint $VERSION: ok"
 
-python3 -I - "$dir"/*.yml <<'P'
-import re, sys, yaml
+VF_E2E_PARTS=$(scripts/agent-e2e.sh --list) python3 -I - "$dir"/*.yml <<'P'
+import os, re, sys, yaml
 from pathlib import Path
 
 bad = []
@@ -56,11 +56,22 @@ for path in map(Path, sys.argv[1:]):
         if "timeout-minutes" not in job:
             fail(f"job {name} has no timeout-minutes")
         # A runner lacks some tools the end-to-end scripts call, and a build only finds out after half an hour.
-        runs = "\n".join(step.get("run", "") for step in job.get("steps", []))
+        steps = [step.get("run", "") for step in job.get("steps", [])]
+        runs = "\n".join(steps)
         if "scripts/agent-e2e.sh" in runs:
+            if "scripts/ci/linux-packages.sh install" in runs:
+                runs += Path("scripts/ci/linux-packages.sh").read_text()
             words = set(runs.split())
             if missing := {"strace", "squashfs-tools", "fuse3", "tmux", "dbus", "python3-numpy"} - words:
                 fail(f"job {name} runs agent-e2e.sh and does not install {', '.join(sorted(missing))}")
+            # Split over a matrix, the parts have to add up to the whole.
+            if any("scripts/agent-e2e.sh ${{ matrix.parts }}" in run for run in steps):
+                parts = sorted(part for one in job["strategy"]["matrix"]["include"] for part in one["parts"].split())
+                if parts != sorted(os.environ["VF_E2E_PARTS"].split()):
+                    fail(f"job {name} does not run every part of scripts/agent-e2e.sh --list once, it runs {' '.join(parts)}")
+        # One job to look at: it has to know all the others, or a red one stays unseen.
+        if name == "result" and set(job["needs"]) != set(flow["jobs"]) - {name}:
+            fail(f"job result does not wait for {', '.join(sorted(set(flow['jobs']) - {name} - set(job['needs'])))}")
         writes = [k for k, v in (job.get("permissions") or {}).items() if v == "write"]
         if writes and not job.get("environment"):
             fail(f"job {name} can write {writes} without an environment a person approves")
