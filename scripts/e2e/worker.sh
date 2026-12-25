@@ -36,9 +36,17 @@ worker_fails() {
     [ "$(worker 'w["restarts"]')" = $((before + 1)) ] && pred PASS "$1" "$got" || pred FAIL "$1" "$got; $r"
 }
 worker_fails worker.killed_during_a_take -9
+# A worker that ends twice at the same place of a transcript ends the transcript, and rightly so. These are to be two
+# places: on a slow computer the second failure came before the transcript had moved.
+progress() { python3 -I -c '
+import json, sys
+jobs = [e["payload"] for e in map(json.loads, open(sys.argv[1]).read().split("\n")[:-1]) if e["event"] == "JobEvent"]
+print(max([j["state"]["Running"]["progress"] for j in jobs if j["kind"] == "Transcribe" and "Running" in j["state"]], default=0))' "$VF_AGENT_DATA/e2e/events.jsonl"; }
+was=$(progress)
+for _ in $(seq 240); do { [ "$(progress)" = "$was" ] && job_runs; } || break; sleep 0.25; done
 job_runs || say "INFO the transcript was over before the worker was stopped"
 worker_fails worker.stopped_during_a_take -STOP
-"$A" wait JobEvent --contains Transcribe --contains '"Done"' --contains "\"id\":$full," --since "$m" --timeout 400 >/dev/null
+for _ in $(seq 800); do job_runs || break; sleep 0.5; done
 got=$(call recording_get "{\"id\":$full}" | jq_py '
 r, s = d["ok"]["recording"], d["ok"]["segments"]
 n = sum(x["text"].count("fellow") for x in s)
