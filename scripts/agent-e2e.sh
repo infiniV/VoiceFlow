@@ -21,7 +21,7 @@
 #   isolation   a dev build beside a release build (scripts/ci/check-isolation.sh), unless the build is skipped
 #
 # Env: VF_AGENT_SKIP_BUILD=1 reuse the binary; VF_AGENT_KEEP=1 keep the data dirs; VF_AGENT_JOBS=N parts at the same time
-# (default 1; each waits for real time more than it computes); VF_AGENT_RESULTS results root (default
+# (default 1; on 4 cores or less more of them fail for lack of time); VF_AGENT_RESULTS results root (default
 # /tmp/vf-agent-results); plus scripts/vf-agent's (CARGO_TARGET_DIR, VF_AGENT_PROFILE, models).
 # Prints PASS/FAIL lines, writes $RES/summary.txt, stops only the PIDs it started, exits 0 only when all pass.
 set -uo pipefail

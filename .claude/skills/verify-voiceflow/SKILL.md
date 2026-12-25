@@ -76,7 +76,7 @@ The full loop, as one command (build, start, four steps, teardown, PASS/FAIL lin
 ```bash
 scripts/agent-e2e.sh                      # VF_AGENT_SKIP_BUILD=1 to reuse the binary, VF_AGENT_KEEP=1 to keep DATA
 scripts/agent-e2e.sh takes worker         # only these parts: scripts/e2e/<part>.sh, each with an instance of its own; --list names them
-VF_AGENT_JOBS=3 scripts/agent-e2e.sh      # three parts at a time
+VF_AGENT_JOBS=3 scripts/agent-e2e.sh      # three parts at a time; not on 4 cores or less, there it fails for lack of time
 ```
 
 Feature recipes: [`features/README.md`](features/README.md).

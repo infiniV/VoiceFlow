@@ -141,9 +141,9 @@ jobs:
           save-if: ${{ needs.changes.outputs.save == 'true' }}
       - run: bash scripts/check.sh ${{ matrix.lane }}
 
-  # The headless app on Linux, in parts, each job one after the other: the speech model needs the whole runner, and beside
-  # another part the app rightly gives up on live words or on a worker that answers late. scripts/ci/lint-workflows.sh compares `parts` with
-  # scripts/agent-e2e.sh --list, so none is forgotten.
+  # The headless app on Linux. A job runs its parts one after the other: the speech model needs the whole runner, and beside
+  # another part the app rightly gives up on live words, or on a speech worker that answers late.
+  # scripts/ci/lint-workflows.sh compares `parts` with scripts/agent-e2e.sh --list, so none is forgotten.
   e2e:
     name: end to end (${{ matrix.name }})
     needs: changes
