@@ -360,6 +360,7 @@ def workflow_cases(tmp, check):
         ("a secret in a pull request build", ("ci.yml", "    steps:\n", "    env:\n      K: ${{ secrets.K }}\n    steps:\n"), "need a secret"),
         ("write permission for all jobs", ("ci.yml", "contents: read", "contents: write"), "write permission"),
         ("publishing without an approval", ("release.yml", "    environment: release #", "    #"), "without an environment"),
+        ("a release that misses a build", ("release.yml", "!contains(needs.*.result, 'cancelled') && ", ""), "could miss files"),
         ("a shell that ignores failures", ("ci.yml", "shell: bash", "shell: sh"), "shell: bash"),
     ]:
         check(f"workflows: {name}", attempt(edit), 1, want)

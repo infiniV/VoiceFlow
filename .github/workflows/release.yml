@@ -297,8 +297,9 @@ jobs:
   # The updater key is used here only, after every compiler and third-party build script has finished.
   sign:
     needs: [preflight, macos, windows, install-linux]
-    # A skipped macOS job must not skip this one; a failed job must.
-    if: ${{ !cancelled() && !failure() && needs.preflight.outputs.publish == 'true' }}
+    # A skipped macOS job must not skip this one; a failed job must, and so must one that GitHub cancelled because no
+    # machine came free. failure() does not count that one, and 2.0.0 was once signed without its Intel build.
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.preflight.outputs.publish == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: signing
