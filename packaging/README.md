@@ -38,7 +38,8 @@ Pull request builds need none of this. Nothing is released until all of it exist
 2. **Updater key.** `pnpm -C app exec tauri signer generate -w voiceflow.key`. Keep two offline copies: losing it strands every
    installed copy. In `signing`: `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Put the whole text of
    `voiceflow.key.pub` into `crates/vf-update/update-key.pub` and commit it; never the other file. Until then the app has no
-   updates and says so, and the Release workflow refuses to publish.
+   updates and says so, and the Release workflow refuses to publish. In the same commit add the update check to the privacy table
+   in `README.md`; `scripts/lint-docs.mjs` asks for it.
 3. **rpm key.** A GPG signing key without a passphrase. In `signing`: `RPM_GPG_KEY`.
 4. **Windows.** Apply at signpath.org (free for open source). Project `voiceflow`, policy `release-signing`, artifact
    configurations `binaries` and `installer`. Repository variable `SIGNPATH_ORGANIZATION_ID`; in `signing`: `SIGNPATH_API_TOKEN`.
@@ -49,8 +50,9 @@ Pull request builds need none of this. Nothing is released until all of it exist
 
 ## Releasing
 
-1. Set the version in `Cargo.toml`, `app/package.json` and `app/src-tauri/tauri.conf.json`, refresh `Cargo.lock`, and add the
-   section to `CHANGELOG.md`. `scripts/release/preflight.sh vX.Y.Z` must pass.
+1. Set the version in `Cargo.toml`, `app/package.json` and `app/src-tauri/tauri.conf.json`, and refresh `Cargo.lock`. Take
+   "(not released)" out of the heading in `CHANGELOG.md`, or add the section. In `README.md` rewrite the note at the top and the
+   start of Install. `scripts/release/preflight.sh vX.Y.Z` must pass.
 2. Push the tag `vX.Y.Z`. Nothing starts by itself.
 3. Actions, Release, Run workflow: choose the tag, tick `publish`. Approve the `release` step after looking at the files.
 4. Actions, Promote: offer it to 5, 25, then 100 percent. `stop` makes it 0: nobody gets it any more, also not with "Check

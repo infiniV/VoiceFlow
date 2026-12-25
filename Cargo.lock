@@ -6059,7 +6059,6 @@ dependencies = [
  "handy-keys",
  "log",
  "rustix",
- "serde",
  "tempfile",
  "tokio",
  "vf-core",
@@ -6079,7 +6078,6 @@ dependencies = [
  "async-trait",
  "keyring",
  "log",
- "serde",
  "serde_json",
  "tempfile",
  "tokio",
@@ -6107,7 +6105,6 @@ dependencies = [
  "bytes",
  "reqwest",
  "serde",
- "serde_json",
  "tokio",
 ]
 
@@ -6262,7 +6259,6 @@ dependencies = [
  "vf-stt",
  "vf-text",
  "vf-update",
- "zbus 6.8.0",
 ]
 
 [[package]]

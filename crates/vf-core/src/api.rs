@@ -1,4 +1,4 @@
-//! Shapes the UI bridge (CONTRACTS §5) names but §3 does not define.
+//! Shapes only the commands of the app use.
 
 use crate::{MeetingSegment, ModelSpec, ModelStatus, Recording};
 use serde::{Deserialize, Serialize};
@@ -18,7 +18,7 @@ pub struct Paths {
 }
 
 impl Paths {
-    /// The children CONTRACTS §2 lists, under `data_dir`.
+    /// The folders inside `data_dir`.
     pub fn under(data_dir: PathBuf) -> Paths {
         Paths {
             db: data_dir.join("voiceflow.db"),

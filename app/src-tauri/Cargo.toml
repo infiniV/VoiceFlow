@@ -61,9 +61,5 @@ uuid = { version = "1.30", features = ["v7"] }
 hound = "3.5.1"
 tempfile = "3"
 
-# Pause media while dictating (MPRIS); same zbus as ashpd already pulls.
-[target.'cfg(target_os = "linux")'.dependencies]
-zbus = { version = "6.8.0", default-features = false, features = ["tokio"] }
-
 [lints]
 workspace = true

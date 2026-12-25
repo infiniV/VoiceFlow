@@ -224,7 +224,7 @@ impl<P: SecretStore, F: SecretStore> SecretStore for FallbackStore<P, F> {
     }
 }
 
-/// `secrets.json` in the profile's data folder (CONTRACTS §2).
+/// `secrets.json` in the profile's data folder.
 pub fn fallback_path() -> PathBuf {
     Profile::current().data_dir.join(FALLBACK_FILE)
 }

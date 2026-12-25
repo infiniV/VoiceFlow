@@ -70,7 +70,6 @@ fn channels_follow_the_layout() {
 fn srt_matches_the_golden_file() {
     let got = export(&recording(), &golden_segments(), ExportFormat::Srt);
     let want = include_str!("golden/meeting.srt");
-    std::fs::write("/data/voiceflow-v2/evidence/meetings/meeting.srt", &got).ok();
     assert_eq!(got, want);
 }
 

@@ -22,7 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 AGENT = str(ROOT / "scripts" / "vf-agent")
-JFK = os.environ.get("VF_AGENT_JFK", "/data/voiceflow-v2/spikes/models/jfk.wav")
+JFK = os.environ.get("VF_AGENT_JFK") or str(Path.home() / ".cache/voiceflow-test-models/jfk.wav")
 MODEL = "cohere-2-nano-q4"
 CLIP_SECONDS = 3.3
 ROUND = 5

@@ -11,7 +11,7 @@ set -uo pipefail
 trap '' XFSZ
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 A=$ROOT/scripts/vf-agent
-JFK=${VF_AGENT_JFK:-/data/voiceflow-v2/spikes/models/jfk.wav}
+JFK=${VF_AGENT_JFK:-$HOME/.cache/voiceflow-test-models/jfk.wav}
 case ${VF_AGENT_PROFILE:-dev} in dev) sub=debug ;; *) sub=$VF_AGENT_PROFILE ;; esac
 REAL=$(realpath "${VF_AGENT_BIN:-${CARGO_TARGET_DIR:-$ROOT/target}/$sub/voiceflow}")
 res=${1:-$(mktemp -d /tmp/vf-e2e-updates-results.XXXXXX)}

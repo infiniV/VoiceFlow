@@ -133,19 +133,19 @@ function longTake(id: number, minutesAgo: number): Take {
     word += text.split(" ").length;
     return p;
   }).slice(1);
-  return record(id, minutesAgo, LONG.map(([, text]) => text).join(" "), { app: "Claude Code", audio_ms: 108_000, pauses });
+  return record(id, minutesAgo, LONG.map(([, text]) => text).join(" "), { app: "kitty", audio_ms: 108_000, pauses });
 }
 
 const failed = (id: number, minutesAgo: number) =>
-  record(id, minutesAgo, "", { app: "Claude Code", audio_ms: 41_000, outcome: { Failed: { error: "the speech worker stopped" } } });
+  record(id, minutesAgo, "", { app: "kitty", audio_ms: 41_000, outcome: { Failed: { error: "the speech worker stopped" } } });
 
 /** Histories for the browser mock (`?history=long`) and the tests. */
 export const histories = {
   long: () => [
     longTake(24, 1),
-    record(23, 12, "Look at the failing build first. It says the migration ran twice on the staging database, which should not be possible, because we take a lock before we start. Check whether the lock is released when the first run times out. If that's it, I want the smallest fix you can find, and a note in the changelog. If it's something else, stop and tell me what you found before you touch any code.", { app: "Claude Code", audio_ms: 47_000 }),
-    record(22, 46, "", { app: "Codex", audio_ms: 9_000, outcome: { Empty: { why: "DeadMic" } } }),
-    record(21, 47, "Rename pendingUploads to queuedUploads everywhere, including the tests, and run them.", { app: "Codex", audio_ms: 9_000 }),
+    record(23, 12, "Look at the failing build first. It says the migration ran twice on the staging database, which should not be possible, because we take a lock before we start. Check whether the lock is released when the first run times out. If that's it, I want the smallest fix you can find, and a note in the changelog. If it's something else, stop and tell me what you found before you touch any code.", { app: "kitty", audio_ms: 47_000 }),
+    record(22, 46, "", { app: "foot", audio_ms: 9_000, outcome: { Empty: { why: "DeadMic" } } }),
+    record(21, 47, "Rename pendingUploads to queuedUploads everywhere, including the tests, and run them.", { app: "foot", audio_ms: 9_000 }),
     record(20, 90, "Can we move the review to Thursday? I'd rather show you something that works.", { app: "slack", audio_ms: 8_000 }),
     ...historyFixture().slice(3),
   ],

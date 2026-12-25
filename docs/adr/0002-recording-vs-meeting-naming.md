@@ -1,5 +1,7 @@
 # "Recording" in code, "Meeting" in the UI
 
+> **In 2.0** this still holds: `Recording` in the code and the database, Meetings on the page. The commands are `recording_*`; `CONTEXT.md` is gone.
+
 The meeting-notes entity is named **Recording** everywhere machine-facing —
 DB table (`recordings`), RPC methods (`recordings_*`), services, the audio
 folder, log domains — while the UI labels the same thing "Meeting" (nav item,

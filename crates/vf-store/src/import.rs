@@ -456,7 +456,7 @@ fn validated(mut s: Settings) -> Settings {
 }
 
 impl Store {
-    /// Imports `~/.VoiceFlow/VoiceFlow.db` once (CONTRACTS §6). Opens it read-only and never writes to it.
+    /// Imports `~/.VoiceFlow/VoiceFlow.db` once. Opens it read-only and never writes to it.
     ///
     /// Copies the audio into our folder, then adds the rows in one transaction and records `meta.migrated_from_v1`; a
     /// second call returns an empty report. A failed import leaves nothing behind. The mapped settings are saved only when the store

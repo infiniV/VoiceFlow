@@ -28,7 +28,7 @@ Preconditions:
 - Explicit transcription only: `scripts/vf-agent call get_settings`, set `meetings.auto_transcribe` to `false`, send it back with `scripts/vf-agent call set_settings '{"settings":<edited>}'`.
 - `EV=/tmp/voiceflow-verify/$(date +%Y%m%d-%H%M%S)-meeting; mkdir -p $EV`.
 
-- **Start.** Pick the silent mic and JFK as system audio. Run `M=$(scripts/vf-agent mark); scripts/vf-agent call meeting_start "{\"mic\":\"file:$VF_AGENT_DATA/silence.wav\",\"loopback\":\"file:/data/voiceflow-v2/spikes/models/jfk.wav\"}"`. Reply `{"ok":<id>}`; `MeetingEvent` lines start at 10 Hz with `"state":"Recording"`.
+- **Start.** Pick the silent mic and JFK as system audio. Run `M=$(scripts/vf-agent mark); scripts/vf-agent call meeting_start "{\"mic\":\"file:$VF_AGENT_DATA/silence.wav\",\"loopback\":\"file:$VF_AGENT_JFK\"}"`. Reply `{"ok":<id>}`; `MeetingEvent` lines start at 10 Hz with `"state":"Recording"`.
 - **Pause and resume (optional).** Run `scripts/vf-agent call meeting_pause`, then `scripts/vf-agent call meeting_resume`. `MeetingEvent` shows `"Paused"` then `"Recording"`, and `elapsed_ms` does not advance while paused.
 - **Let the call play.** Run `scripts/vf-agent wait AudioFileEnd --contains Loopback --since $M --timeout 30`, then `sleep 0.5` (the recorder commits 200 ms behind its clock).
 - **Stop.** Run `scripts/vf-agent call meeting_stop | tee $EV/stop.json`. `channels` 2, `sources` `["Mic","Loopback"]`, `state` `Finished`, `duration_ms` ≈ 11800. Check the file: `python3 -I -c "import wave,sys; w=wave.open(sys.argv[1]); print(w.getnchannels(), w.getframerate(), w.getnframes()*1000//w.getframerate())" <audio_path>` prints `2 16000 <ms>`.

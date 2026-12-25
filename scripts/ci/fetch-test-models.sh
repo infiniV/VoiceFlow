@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Puts the end-to-end test's speech model, VAD model and clip into DIR. URLs and hashes come from the app's own catalog.
+# Puts the end-to-end test's speech model, VAD model and clip (340 MB) into DIR, by default where scripts/vf-agent looks
+# for them. URLs and hashes come from the app's own catalog.
 set -euo pipefail
-dir=${1:?usage: fetch-test-models.sh DIR}
+dir=${1:-$HOME/.cache/voiceflow-test-models}
 cd "$(dirname "$0")/../.."
 mkdir -p "$dir"
 fetch() { # fetch FILE URL SHA256

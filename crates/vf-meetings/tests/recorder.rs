@@ -187,7 +187,6 @@ fn two_hour_recording_with_pauses_keeps_duration_and_alignment() {
         found[1].len(),
     );
     print!("{report}");
-    let _ = std::fs::write("/data/voiceflow-v2/evidence/meetings/two-hour-recording.txt", &report);
     assert!(lr_ms <= 50.0, "channels misaligned by {lr_ms} ms");
     assert!(err_l <= 50.0 && err_r <= 50.0, "marker error L {err_l} R {err_r}");
     assert!(paired > 7000);

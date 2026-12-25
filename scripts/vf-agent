@@ -13,20 +13,21 @@
 #
 # DATA comes from the argument, else $VF_AGENT_DATA. Every call talks to $DATA/e2e/control.sock, so two instances on
 # two data dirs never cross. Isolation: a private broadway display (no window can reach the compositor), a private
-# D-Bus session (no tray, portal, MPRIS or single-instance collision), WAYLAND_DISPLAY/DISPLAY unset, and the app's
-# own --headless (no tray, windows, hotkeys, mic, cues, media pause, v1 import; output to $DATA/e2e/delivered.txt).
+# D-Bus session (no tray, portal or single-instance collision), WAYLAND_DISPLAY/DISPLAY unset, and the app's
+# own --headless (no tray, windows, hotkeys, mic, cues, v1 import; output to $DATA/e2e/delivered.txt).
 #
-# Env: VF_AGENT_BIN (binary), CARGO_TARGET_DIR, VF_AGENT_PROFILE, VF_AGENT_FEATURES (more for `build`), VF_AGENT_SPEECH_MODEL / VF_AGENT_VAD_MODEL (linked
-# into DATA/models at start; VF_AGENT_MODELS=0 skips), VOICEFLOW_LOG (debug for more).
+# Env: VF_AGENT_BIN (binary), CARGO_TARGET_DIR, VF_AGENT_PROFILE, VF_AGENT_FEATURES (more for `build`), VF_AGENT_SPEECH_MODEL /
+# VF_AGENT_VAD_MODEL (linked into DATA/models at start; VF_AGENT_MODELS=0 skips), VOICEFLOW_LOG (debug for more).
+# scripts/ci/fetch-test-models.sh downloads both models and the test clip to where this script looks for them.
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 PROFILE=${VF_AGENT_PROFILE:-dev}
 TARGET=${CARGO_TARGET_DIR:-$ROOT/target}
 case $PROFILE in dev) BIN_DEFAULT=$TARGET/debug/voiceflow ;; *) BIN_DEFAULT=$TARGET/$PROFILE/voiceflow ;; esac
 BIN=${VF_AGENT_BIN:-$BIN_DEFAULT}
-SPEECH_MODEL=${VF_AGENT_SPEECH_MODEL:-/data/voiceflow-v2/spikes/models/cohere-nano-Q4_K_M.gguf}
+SPEECH_MODEL=${VF_AGENT_SPEECH_MODEL:-$HOME/.cache/voiceflow-test-models/cohere-transcribe-2.0-nano-Q4_K_M.gguf}
 SPEECH_FILE=cohere-transcribe-2.0-nano-Q4_K_M.gguf # catalog id cohere-2-nano-q4
-VAD_MODEL=${VF_AGENT_VAD_MODEL:-/data/voiceflow-v2/evidence/stt/models/silero-vad-v6.2-F32.gguf}
+VAD_MODEL=${VF_AGENT_VAD_MODEL:-$HOME/.cache/voiceflow-test-models/silero-vad-v6.2-F32.gguf}
 VAD_FILE=silero-vad-v6.2-F32.gguf
 
 die() { echo "vf-agent: $*" >&2; exit 2; }
@@ -61,6 +62,10 @@ cmd_start() {
   [ -x "$BIN" ] || die "no binary at $BIN (run: scripts/vf-agent build)"
   command -v broadwayd >/dev/null || die "broadwayd missing (gtk3 ships it); it gives GTK a display that is not the screen"
   command -v dbus-run-session >/dev/null || die "dbus-run-session missing"
+  # A link to nothing would make the app download the model.
+  [ "${VF_AGENT_MODELS:-1}" = 0 ] || for f in "$SPEECH_MODEL" "$VAD_MODEL"; do
+    [ -f "$f" ] || die "no model at $f (run: scripts/ci/fetch-test-models.sh, or set VF_AGENT_SPEECH_MODEL and VF_AGENT_VAD_MODEL)"
+  done
   if [ -n "${1:-}" ]; then D=$1; mkdir -p "$D"; else D=$(mktemp -d /tmp/vf-agent.XXXXXX); fi
   D=$(realpath "$D")
   guard_default_dir

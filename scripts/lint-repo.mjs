@@ -4,6 +4,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { basename, extname } from "node:path";
+import { removedNames } from "./removed.mjs";
 
 const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
 process.chdir(root);
@@ -79,14 +80,12 @@ for (const f of files.filter((f) => /^(crates|app\/src-tauri\/src|app\/src)\/.*\
 
 // 7. Features 2.0 removed stay removed. Old settings and rows still load through the serde aliases in vf-core.
 // settingsFields.ts and its test name them on purpose: they record what became of every old field.
-const removed =
-  /\b(edit_selection|read_selection|CleanupPrompt|PromptsEditor|prompts_(im|ex)port|pause_media|mpris|OutputMode::Type|type_text|platform_typer|Fuzzy|XxHotkey|summarize_chunked|e2e-linux|perf-(matrix|soak))\b|stt\.incremental|hotkeys\.command/;
-for (const f of files.filter((f) => /^(crates|app\/src-tauri|app\/src|scripts|\.github)\//.test(f) && f !== "scripts/lint-repo.mjs")) {
+for (const f of files.filter((f) => /^(crates|app\/src-tauri|app\/src|scripts|\.github)\//.test(f) && !["scripts/removed.mjs", "scripts/lint-docs.mjs"].includes(f))) {
   if (f === bindings || !/\.(rs|ts|tsx|mjs|sh|py|yml|toml)$/.test(f) || /^crates\/(vf-core\/src\/(settings|caps|learning)|vf-store\/tests\/repos)\.rs$|^app\/src\/dashboard\/routes\/(settingsFields|Settings\.test)\.tsx?$/.test(f)) continue;
   read(f)
     .split("\n")
     .forEach((line, i) => {
-      if (removed.test(line)) fail("removed-in-2.0", `${f}:${i + 1}: ${line.trim()}`);
+      if (removedNames.test(line)) fail("removed-in-2.0", `${f}:${i + 1}: ${line.trim()}`);
     });
 }
 
