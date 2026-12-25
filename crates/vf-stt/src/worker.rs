@@ -3,6 +3,7 @@
 use crate::preview::{Pace, Preview};
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 use vf_core::{
     Channel, ComputePref, EngineInfo, ModelSpec, Piece, SessionId, SttOptions, SttResult, SttTimings, TimedText,
@@ -46,7 +47,7 @@ pub trait Engine: Send {
     /// Feeds the VAD stream; returns speech probabilities of the frames it completed.
     fn vad_feed(&mut self, pcm: &[f32]) -> Vec<f32>;
     fn vad_reset(&mut self);
-    /// Speech spans `(start, end)` in samples over a whole clip, or `None` without VAD.
+    /// Speech spans `(start, end)` in samples over a whole clip, each with `SPAN_PAD` at both ends. `None` without VAD.
     fn vad_spans(&mut self, pcm: &[f32]) -> Option<Vec<(usize, usize)>>;
     /// An engine that only has the VAD, for a file beside the take that uses this one. `None` when there is no VAD.
     fn listener(&self) -> Result<Option<Box<dyn Engine>>, Fault> {
@@ -87,10 +88,15 @@ impl Engine for Pair<'_> {
     fn vad_spans(&mut self, pcm: &[f32]) -> Option<Vec<(usize, usize)>> {
         self.ear.as_mut()?.vad_spans(pcm)
     }
+    fn stopper(&self) -> Option<Stopper> {
+        self.model.stopper()
+    }
 }
 
 /// Speech probability from which a VAD frame counts as a voice.
 pub const SPEECH: f32 = 0.5;
+/// What [`Engine::vad_spans`] adds to both ends of a voice.
+pub const SPAN_PAD: usize = RATE / 10;
 /// Audio kept after the last speech frame of a cut segment.
 const CUT_PAD: usize = 150 * RATE / 1000;
 /// Audio is looked at in steps this long.
@@ -102,6 +108,18 @@ const MIN_DECODE: usize = RATE / 10;
 /// see whether the model still hears words. Measured on 1,287 empty taps: docs/v2/evidence/speech.md.
 const CHECK_SILENCE: usize = 3 * RATE;
 const CHECK_TOTAL: usize = 6 * RATE;
+
+/// The model has an answer for "nobody speaks", and gives it for a few words with much quiet around them too. So where the
+/// VAD heard a voice and the model no words, each part of it is decoded alone, without that quiet. Noise that passes for
+/// a voice makes the model invent words then. It is short, and what is invented is gone with `PART_SILENCE` after it.
+/// Measured on 142 lost takes and 2,237 clips without a word: docs/v2/evidence/speech.md.
+const PART_VOICE: usize = 300 * RATE / 1000;
+const PART_SILENCE: usize = RATE / 2;
+/// Quiet that ends a part, and what is kept of it on both sides.
+const PART_PAUSE: usize = RATE / 2;
+const PART_PAD: usize = RATE / 5;
+/// The longest second look. A take that needs more says that it was not understood.
+const LOOK_LIMIT: Duration = Duration::from_secs(3);
 
 /// When a take is cut into segments, in samples. The VAD only finds the pauses: it never decides what is decoded.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -120,6 +138,35 @@ impl Default for Cuts {
     }
 }
 
+/// Where somebody speaks: its first and last sample, and how much between them the VAD calls a voice.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Voice {
+    start: usize,
+    end: usize,
+    voiced: usize,
+}
+
+/// Adds a voice that comes after the others.
+fn hear(voices: &mut Vec<Voice>, start: usize, end: usize) {
+    match voices.last_mut() {
+        Some(v) if start.saturating_sub(v.end) < PART_PAUSE => (v.end, v.voiced) = (end, v.voiced + end - start),
+        _ => voices.push(Voice { start, end, voiced: end - start }),
+    }
+}
+
+/// What to decode alone of `start..end`, relative to it.
+fn parts(voices: &[Voice], start: usize, end: usize) -> Vec<(usize, usize)> {
+    let inside = voices.iter().filter(|v| v.voiced >= PART_VOICE && v.start < end && v.end > start);
+    inside.map(|v| (v.start.saturating_sub(PART_PAD).max(start) - start, (v.end + PART_PAD).min(end) - start)).collect()
+}
+
+/// A segment in which a voice was heard and no words were found, with its parts.
+struct Missed {
+    start: usize,
+    end: usize,
+    parts: Vec<(usize, usize)>,
+}
+
 /// One take while it is recorded: audio goes in, finished segments are decoded, `finish` decodes the rest.
 pub struct Dictation {
     s: SessionId,
@@ -130,6 +177,9 @@ pub struct Dictation {
     frames_scored: usize,
     /// End of the last voice in the open segment. `None`: the VAD heard none, which it also says of a whisper.
     last_speech_end: Option<usize>,
+    /// The voices since the start of the open segment.
+    voices: Vec<Voice>,
+    missed: Vec<Missed>,
     pieces: Vec<TimedText>,
     language: Option<String>,
     decode_ms: u64,
@@ -147,6 +197,8 @@ impl Dictation {
             seg_start: 0,
             frames_scored: 0,
             last_speech_end: None,
+            voices: Vec::new(),
+            missed: Vec::new(),
             pieces: Vec::new(),
             language: None,
             decode_ms: 0,
@@ -215,20 +267,53 @@ impl Dictation {
     fn decode_to(&mut self, engine: &mut dyn Engine, end: usize) {
         let start = std::mem::replace(&mut self.seg_start, end);
         let voice = self.last_speech_end.take().is_some() || engine.vad_frame().is_none();
+        let parts = parts(&self.voices, start, end);
+        self.voices.retain(|v| v.end > end);
         if end <= start || self.fault.is_some() {
             return;
         }
         let t = Instant::now();
         match decode_checked(engine, &self.pcm[start..end], &self.opts, false, voice) {
             Ok(d) => {
-                if self.language.is_none() {
-                    self.language = d.language;
-                }
-                let text = d.text.trim().to_string();
-                if !text.is_empty() {
-                    self.pieces.push(TimedText { start_ms: ms(start), end_ms: ms(end), text });
+                if d.text.trim().is_empty() && !parts.is_empty() {
+                    self.missed.push(Missed { start, end, parts });
+                } else {
+                    self.add(start, end, d);
                 }
             }
+            Err(f) => self.fault = Some(f),
+        }
+        self.decode_ms += t.elapsed().as_millis() as u64;
+    }
+
+    fn add(&mut self, start: usize, end: usize, d: Decoded) {
+        if self.language.is_none() {
+            self.language = d.language;
+        }
+        let text = d.text.trim().to_string();
+        if !text.is_empty() {
+            let at = self.pieces.partition_point(|p| p.start_ms < ms(start));
+            self.pieces.insert(at, TimedText { start_ms: ms(start), end_ms: ms(end), text });
+        }
+    }
+
+    /// True while there is something for [`Dictation::look_again`].
+    pub fn missed(&self) -> bool {
+        self.fault.is_none() && !self.missed.is_empty()
+    }
+
+    /// Looks once more for the words of one segment that has a voice and no words. `stopped` is asked right after, as in
+    /// [`Pages::step`]: if it says yes the look counts for nothing and is still to do.
+    pub fn look_again(&mut self, engine: &mut dyn Engine, stopped: impl FnOnce() -> bool) {
+        let Some(m) = self.missed.first() else { return };
+        let t = Instant::now();
+        let found = second_look(engine, &self.pcm[m.start..m.end], &self.opts, false, &m.parts, LOOK_LIMIT);
+        if stopped() {
+            return;
+        }
+        let m = self.missed.remove(0);
+        match found {
+            Ok(d) => self.add(m.start, m.end, d),
             Err(f) => self.fault = Some(f),
         }
         self.decode_ms += t.elapsed().as_millis() as u64;
@@ -246,6 +331,7 @@ impl Dictation {
                 preview.frame(frame_end, p >= SPEECH);
             }
             if p >= SPEECH {
+                hear(&mut self.voices, frame_end - frame, frame_end);
                 self.last_speech_end = Some(frame_end);
                 continue;
             }
@@ -280,13 +366,26 @@ impl Dictation {
         decoded
     }
 
-    /// Decodes what is left and returns the whole text.
-    pub fn finish(mut self, engine: &mut dyn Engine, received: Instant) -> Result<SttResult, Fault> {
+    /// Decodes what is left. Then come the looks at what was missed, and [`Dictation::result`].
+    pub fn close(&mut self, engine: &mut dyn Engine) {
         engine.vad_reset();
         let end = self.pcm.len();
         if end - self.seg_start >= MIN_DECODE {
             self.decode_to(engine, end);
         }
+    }
+
+    /// Decodes what is left and returns the whole text.
+    pub fn finish(mut self, engine: &mut dyn Engine, received: Instant) -> Result<SttResult, Fault> {
+        self.close(engine);
+        while self.missed() {
+            self.look_again(engine, || false);
+        }
+        self.result(received)
+    }
+
+    /// The whole text, once nothing is left to decode.
+    pub fn result(mut self, received: Instant) -> Result<SttResult, Fault> {
         if let Some(f) = self.fault.take() {
             return Err(f);
         }
@@ -327,6 +426,84 @@ fn decode_checked(
         Err(f) if f.gpu => Err(f),
         _ => Ok(d),
     }
+}
+
+/// Runs `work`, whose decodes `stop` can stop, for no longer than `limit`. True when it took longer.
+fn within<T>(limit: Duration, stop: Option<Stopper>, work: impl FnOnce() -> T) -> (T, bool) {
+    let Some(stop) = stop else { return (work(), false) };
+    let (done, wait) = channel::<()>();
+    std::thread::scope(|s| {
+        let pull = stop.clone();
+        let timer = s.spawn(move || {
+            let late = wait.recv_timeout(limit) == Err(RecvTimeoutError::Timeout);
+            if late {
+                pull(true);
+            }
+            late
+        });
+        let out = work();
+        drop(done);
+        let late = timer.join().unwrap_or(false);
+        if late {
+            stop(false);
+        }
+        (out, late)
+    })
+}
+
+/// The words of `parts` of `pcm`, each decoded alone with a little silence after it. All of them or, when the `limit` is
+/// over first, none: half a text looks like a whole one.
+fn second_look(
+    engine: &mut dyn Engine,
+    pcm: &[f32],
+    opts: &SttOptions,
+    timestamps: bool,
+    parts: &[(usize, usize)],
+    limit: Duration,
+) -> Result<Decoded, Fault> {
+    let began = Instant::now();
+    let max = engine.max_samples();
+    let (mut found, mut asked) = (Decoded::default(), 0);
+    let (looked, late) = within(limit, engine.stopper(), || {
+        for &(start, end) in parts {
+            if began.elapsed() >= limit {
+                break;
+            }
+            asked += 1;
+            let mut part = pcm[start..end].to_vec();
+            part.resize((part.len() + PART_SILENCE).min(max).max(part.len()), 0.0);
+            let d = match engine.decode(&part, opts, timestamps) {
+                Ok(d) if !d.text.trim().is_empty() => d,
+                Err(f) if f.gpu => return Err(f),
+                Err(f) => {
+                    log::warn!("stt-worker: a second look failed: {}", f.message);
+                    continue;
+                }
+                Ok(_) => continue,
+            };
+            let len = ms(end - start);
+            let timed = if d.segments.is_empty() { vec![(0, len, d.text.clone())] } else { d.segments };
+            found
+                .segments
+                .extend(timed.into_iter().map(|(a, b, t)| (ms(start) + a.min(len), ms(start) + b.min(len), t)));
+            found.text = join([found.text.as_str(), &d.text].into_iter());
+            found.language = found.language.take().or(d.language);
+        }
+        Ok(())
+    });
+    looked?;
+    if late || asked < parts.len() {
+        log::warn!("stt-worker: a second look took longer than {} ms", limit.as_millis());
+        return Ok(Decoded::default());
+    }
+    log::info!(
+        "stt-worker: a voice and no words in {} ms; {} characters in a second look at {} parts, {} ms",
+        ms(pcm.len()),
+        found.text.len(),
+        parts.len(),
+        began.elapsed().as_millis()
+    );
+    Ok(found)
 }
 
 /// Middle of the quietest 300 ms of `pcm` after `from`: where a cut is least likely to split a word.
@@ -415,8 +592,8 @@ pub struct Pages {
     pcm: Vec<f32>,
     plan: Vec<(usize, usize)>,
     next: usize,
-    /// Somebody speaks in it.
-    voice: bool,
+    /// Where somebody speaks. `None` without a VAD.
+    voices: Option<Vec<Voice>>,
     language: Option<String>,
     decode_ms: u64,
 }
@@ -434,6 +611,15 @@ impl Pages {
         let pcm = read_wav(wav, ch)?;
         let heard = ear.and_then(|e| e.vad_spans(&pcm));
         let voice = heard.as_ref().is_none_or(|spans| !spans.is_empty());
+        let voices = heard.as_ref().map(|spans| {
+            let mut voices = Vec::new();
+            for &(start, end) in spans {
+                let start = if start == 0 { 0 } else { start + SPAN_PAD };
+                let end = if end >= pcm.len() { end } else { end.saturating_sub(SPAN_PAD) };
+                hear(&mut voices, start, end.max(start));
+            }
+            voices
+        });
         // A short file without a voice may be a whisper. A long one is a silent meeting channel.
         let whole = !voice && pcm.len() <= max;
         let plan = match heard {
@@ -441,7 +627,7 @@ impl Pages {
             _ => chunks(&[(0, pcm.len())], &pcm, max),
         };
         let next = plan.partition_point(|(_, e)| *e as u64 <= from);
-        Ok(Pages { pcm, plan, next, voice, language: None, decode_ms: 0 })
+        Ok(Pages { pcm, plan, next, voices, language: None, decode_ms: 0 })
     }
 
     pub fn is_done(&self) -> bool {
@@ -473,7 +659,12 @@ impl Pages {
     ) -> Result<Option<Piece>, Fault> {
         let Some(&(s, e)) = self.plan.get(self.next) else { return Ok(None) };
         let t = Instant::now();
-        let d = decode_checked(engine, &self.pcm[s..e], opts, true, self.voice);
+        let voice = self.voices.as_ref().is_none_or(|v| !v.is_empty());
+        let mut d = decode_checked(engine, &self.pcm[s..e], opts, true, voice);
+        let parts = parts(self.voices.as_deref().unwrap_or_default(), s, e);
+        if !parts.is_empty() && d.as_ref().is_ok_and(|d| d.text.trim().is_empty()) {
+            d = second_look(engine, &self.pcm[s..e], opts, true, &parts, LOOK_LIMIT);
+        }
         if stopped() {
             return Ok(None);
         }
@@ -507,6 +698,7 @@ impl Pages {
 pub struct Replay {
     pcm: Vec<f32>,
     at: usize,
+    closed: bool,
     ear: Option<Box<dyn Engine>>,
     take: Dictation,
 }
@@ -514,14 +706,15 @@ pub struct Replay {
 impl Replay {
     pub fn new(wav: &Path, opts: SttOptions, ear: Option<Box<dyn Engine>>) -> Result<Replay, Fault> {
         let pcm = read_wav(wav, Channel::Mono)?;
-        Ok(Replay { pcm, at: 0, ear, take: Dictation::new(SessionId(0), opts, Cuts::default()) })
+        Ok(Replay { pcm, at: 0, closed: false, ear, take: Dictation::new(SessionId(0), opts, Cuts::default()) })
     }
 
     pub fn progress(&self) -> f32 {
         self.at as f32 / self.pcm.len().max(1) as f32
     }
 
-    /// Goes on until one segment is decoded. False when only [`Replay::finish`] is left.
+    /// Goes on until one segment is decoded. False when only [`Replay::result`] is left. While [`Replay::missed`] says
+    /// yes, [`Replay::look_again`] comes first.
     pub fn step(&mut self, engine: &mut dyn Engine) -> bool {
         let mut engine = Pair { model: engine, ear: self.ear.as_mut() };
         while self.at < self.pcm.len() {
@@ -532,11 +725,28 @@ impl Replay {
                 return true;
             }
         }
+        if !std::mem::replace(&mut self.closed, true) {
+            self.take.close(&mut engine);
+            return true;
+        }
         false
     }
 
-    pub fn finish(mut self, engine: &mut dyn Engine) -> Result<SttResult, Fault> {
-        self.take.finish(&mut Pair { model: engine, ear: self.ear.as_mut() }, Instant::now())
+    pub fn missed(&self) -> bool {
+        self.take.missed()
+    }
+
+    /// `look` gets the take and its engine, and answers whether nothing is left to do.
+    pub fn look_again(
+        &mut self,
+        engine: &mut dyn Engine,
+        look: impl FnOnce(&mut Dictation, &mut dyn Engine) -> bool,
+    ) -> bool {
+        look(&mut self.take, &mut Pair { model: engine, ear: self.ear.as_mut() })
+    }
+
+    pub fn result(self) -> Result<SttResult, Fault> {
+        self.take.result(Instant::now())
     }
 }
 
@@ -591,6 +801,9 @@ mod tests {
                     _ => spans.push((at, at + 1)),
                 }
             }
+            for s in &mut spans {
+                *s = (s.0.saturating_sub(SPAN_PAD), (s.1 + SPAN_PAD).min(pcm.len()));
+            }
             self.vad.then_some(spans)
         }
     }
@@ -631,25 +844,24 @@ mod tests {
 
         let wav = dir.join("a.wav");
         write(&wav, &drowned());
-        let mut again = Replay::new(&wav, SttOptions::default(), Some(Box::new(fake(true)))).unwrap();
-        while again.step(&mut e) {}
-        assert_eq!(again.finish(&mut e).unwrap().segments, live.segments, "from history");
+        let again = Replay::new(&wav, SttOptions::default(), Some(Box::new(fake(true)))).unwrap();
+        assert_eq!(whole(again, &mut e).segments, live.segments, "from history");
 
         // In a meeting the quiet at both ends is not decoded, the one between is.
-        write(&wav, &[tone(300), quiet(1_900), tone(300)].concat());
+        write(&wav, &[tone(400), quiet(1_900), tone(400)].concat());
         let said: Vec<TimedText> = pages(&mut e, &wav, 0).into_iter().flat_map(|p| p.segments).collect();
         assert_eq!(said.len(), 2, "{said:?}");
-        assert!(said[1].start_ms >= 1_900 && said[1].end_ms <= 2_500, "at its own time: {said:?}");
+        assert!(said[1].start_ms >= 2_000 && said[1].end_ms <= 2_700, "at its own time: {said:?}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn the_last_word_of_a_long_take_is_not_drowned_either() {
         let mut e = Fake { drowns: true, ..fake(true) };
-        let audio = [tone(29_000), quiet(2_000), tone(500), quiet(1_500)].concat();
+        let audio = [tone(37_000), quiet(2_000), tone(500), quiet(1_500)].concat();
         let r = take(&mut e, Cuts::default(), &audio, 1600);
         let last = r.segments.last().unwrap();
-        assert!(last.end_ms == 33_000 && r.segments.len() == 3, "{:?}", r.segments);
+        assert!(last.end_ms == 41_000 && r.segments.len() == 3, "{:?}", r.segments);
     }
 
     #[test]
@@ -703,6 +915,20 @@ mod tests {
         out
     }
 
+    fn whole(mut replay: Replay, e: &mut Fake) -> SttResult {
+        loop {
+            while replay.missed() {
+                replay.look_again(e, |take, engine| {
+                    take.look_again(engine, || false);
+                    true
+                });
+            }
+            if !replay.step(e) {
+                return replay.result().unwrap();
+            }
+        }
+    }
+
     fn write(path: &Path, audio: &[f32]) {
         let (channels, sample_rate) = (1, 16_000);
         let sample_format = hound::SampleFormat::Float;
@@ -747,9 +973,8 @@ mod tests {
             // Another take is under way on the same engine: its own VAD stream must not notice.
             e.vad_feed(&tone(10));
             let before = e.pending.clone();
-            let mut r = Replay::new(&wav, SttOptions::default(), Some(Box::new(fake(true)))).unwrap();
-            while r.step(&mut e) {}
-            let again = r.finish(&mut e).unwrap();
+            let r = Replay::new(&wav, SttOptions::default(), Some(Box::new(fake(true)))).unwrap();
+            let again = whole(r, &mut e);
             assert_eq!((again.text, again.segments), (live.text, live.segments));
             assert_eq!((&e.decodes, &e.pending), (&decodes, &before));
         }

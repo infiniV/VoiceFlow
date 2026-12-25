@@ -5,7 +5,7 @@
 use crate::preview::Pace;
 use crate::protocol::{self, JobId, Key, Lane, Request, Response, What};
 use crate::worker::{Cuts, Dictation, Engine, Fault, Pages, Replay, Stopper};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
@@ -24,19 +24,36 @@ fn lock<T: ?Sized>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// A decode that may be stopped.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 enum Running {
     /// Of a meeting. It is decoded again afterwards.
     Chunk,
     /// For the pill.
     Look,
+    /// A second look at a take, or at the recording of one: see [`Dictation::look_again`].
+    Again(Key),
+}
+
+impl Running {
+    /// `req` does not wait for the end of it.
+    fn gives_way(&self, req: &Request) -> bool {
+        match (self, req) {
+            (_, Request::Push { .. }) => false,
+            (Running::Look, _) => true,
+            (Running::Again(Key::Take(s)), Request::Cancel { s: of }) => s == of,
+            // Its own end needs what it finds.
+            (Running::Again(Key::Take(s)), Request::Finish { s: of }) => s != of,
+            (Running::Again(Key::Job(job)), Request::Drop { job: of }) => job == of,
+            _ => matches!(req, Request::Finish { .. } | Request::File { lane: Lane::Live, .. }),
+        }
+    }
 }
 
 /// Stops what is being decoded when something comes that must not wait for it.
 #[derive(Default)]
 struct Brake {
-    /// Requests other than audio, sent and not yet handled.
-    waiting: u32,
+    /// Requests other than audio, sent and not yet handled, oldest first.
+    waiting: VecDeque<Request>,
     running: Option<(Running, Stopper)>,
     pulled: bool,
 }
@@ -46,21 +63,26 @@ impl Brake {
         if is_audio(req) {
             return;
         }
-        self.waiting += 1;
+        self.waiting.push_back(req.clone());
         if let Some((what, stop)) = &self.running
-            && (*what == Running::Look || cannot_wait(req))
+            && what.gives_way(req)
         {
             stop(true);
             self.pulled = true;
         }
     }
 
-    /// False when something is waiting, so the decode should not start.
+    /// False when something is waiting, so the decode should not start. A second look belongs to the decode before it:
+    /// only what would stop it keeps it from starting.
     fn arm(&mut self, what: Running, stopper: Option<Stopper>) -> bool {
-        if self.waiting == 0 {
+        let free = match what {
+            Running::Again(_) => !self.waiting.iter().any(|req| what.gives_way(req)),
+            _ => self.waiting.is_empty(),
+        };
+        if free {
             self.running = stopper.map(|s| (what, s));
         }
-        self.waiting == 0
+        free
     }
 
     /// True when the decode was stopped, or may have been.
@@ -76,8 +98,15 @@ fn is_audio(req: &Request) -> bool {
     matches!(req, Request::Push { .. })
 }
 
-fn cannot_wait(req: &Request) -> bool {
-    matches!(req, Request::Finish { .. } | Request::File { lane: Lane::Live, .. })
+/// Looks again for the words that `dictation` missed. False when something else goes first: the rest is still to do.
+fn look_again(brake: &Mutex<Brake>, of: &Key, dictation: &mut Dictation, engine: &mut dyn Engine) -> bool {
+    while dictation.missed() {
+        if !lock(brake).arm(Running::Again(of.clone()), engine.stopper()) {
+            return false;
+        }
+        dictation.look_again(engine, || lock(brake).release());
+    }
+    true
 }
 
 enum Event {
@@ -270,7 +299,7 @@ impl Worker {
         match event {
             Event::Request(req) => {
                 if !is_audio(&req) {
-                    lock(&self.brake).waiting -= 1;
+                    lock(&self.brake).waiting.pop_front();
                 }
                 self.request(req)
             }
@@ -339,7 +368,15 @@ impl Worker {
             Request::Push { s, pcm } => {
                 let Some(take) = self.take.as_mut().filter(|t| t.dictation.id() == s) else { return true };
                 let Some(engine) = self.models.get_mut(&take.model) else { return true };
-                !take.dictation.push(&mut **engine, pcm) || send(&self.out, &Response::Going)
+                if !take.dictation.push(&mut **engine, pcm) {
+                    return true;
+                }
+                if !send(&self.out, &Response::Going) {
+                    return false;
+                }
+                !take.dictation.missed()
+                    || !look_again(&self.brake, &Key::Take(s), &mut take.dictation, &mut **engine)
+                    || send(&self.out, &Response::Going)
             }
             Request::Hush { s } => {
                 if let Some(take) = self.take.as_mut().filter(|t| t.dictation.id() == s) {
@@ -350,8 +387,18 @@ impl Worker {
             Request::Finish { s } => {
                 let received = Instant::now();
                 let result = match self.take.take_if(|t| t.dictation.id() == s) {
-                    Some(take) => match self.models.get_mut(&take.model) {
-                        Some(engine) => take.dictation.finish(&mut **engine, received),
+                    Some(Take { model, mut dictation, .. }) => match self.models.get_mut(&model) {
+                        Some(engine) => {
+                            dictation.close(&mut **engine);
+                            // The decode is done, so the time it had is not the time of what comes now.
+                            if dictation.missed() && !send(&self.out, &Response::Going) {
+                                return false;
+                            }
+                            if !look_again(&self.brake, &Key::Take(s), &mut dictation, &mut **engine) {
+                                log::info!("stt-worker: a second look at take {} gave way", s.0);
+                            }
+                            dictation.result(received)
+                        }
                         None => Err(Fault::new("no model loaded")),
                     },
                     None => Err(Fault::new(format!("no take {}", s.0))),
@@ -431,13 +478,21 @@ impl Worker {
                 self.end(at, Ok(result))
             }
             Some(Work::Take(replay)) => {
-                if replay.step(&mut **engine) {
+                // What a take interrupts is still missed, so it comes first the next time.
+                let more = if replay.missed() {
+                    if !replay.look_again(&mut **engine, |d, e| look_again(&self.brake, &Key::Job(job), d, e)) {
+                        return true;
+                    }
+                    true
+                } else {
+                    replay.step(&mut **engine)
+                };
+                if more {
                     let piece = Piece { progress: replay.progress(), ..Default::default() };
                     return send(&self.out, &Response::Piece { job, piece });
                 }
                 let Some(Work::Take(replay)) = file.work.take() else { return true };
-                let result = replay.finish(&mut **engine);
-                self.end(at, result)
+                self.end(at, replay.result())
             }
             None => true,
         }
