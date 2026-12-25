@@ -1,6 +1,6 @@
 # 01 - VoiceFlow v1 audit and v2 requirements
 
-Source: `/home/infiniv/Work/Project/VoiceFlow` @ `f63609a` (v1.6.2, main). Paths below are relative to that repo.
+Source: The v1 checkout @ `f63609a` (v1.6.2, main). Paths below are relative to that repo.
 All `file:line` refs checked against current code. "M" = measured on this machine/GitHub, "I" = inferred from code or lockfile.
 
 ## 0. Headline findings

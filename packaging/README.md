@@ -41,7 +41,8 @@ Pull request builds need none of this. Nothing is released until all of it exist
    updates and says so, and the Release workflow refuses to publish. In the same commit add the update check to the privacy table
    in `README.md`; `scripts/lint-docs.mjs` asks for it.
 3. **rpm key.** A GPG signing key without a passphrase. In `signing`: `RPM_GPG_KEY`.
-4. **Windows.** Apply at signpath.org (free for open source). Project `voiceflow`, policy `release-signing`, artifact
+4. **Windows, optional.** Without it the installer is unsigned, as in version 1, and Windows warns about it; `README.md` says so.
+   To sign: apply at signpath.org (free for open source). Project `voiceflow`, policy `release-signing`, artifact
    configurations `binaries` and `installer`. Repository variable `SIGNPATH_ORGANIZATION_ID`; in `signing`: `SIGNPATH_API_TOKEN`.
 5. **macOS beta, only if it is released.** Apple Developer Program, 99 dollars a year. In `signing`: `APPLE_CERTIFICATE` (the p12
    in base64), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_API_ISSUER`, `APPLE_API_KEY`, `APPLE_API_KEY_P8`.

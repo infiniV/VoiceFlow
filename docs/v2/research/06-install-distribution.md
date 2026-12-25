@@ -30,7 +30,7 @@ Numbers marked **measured** came from `gh api` or `curl` today. Statements marke
 - `VoiceFlowSetup-1.6.2.exe`: 146 MB, 690 downloads.
 - There is no macOS asset. `release.yml` builds Linux and Windows only, and the macOS DMG is built by hand per `docs/plans/release-guide.md`.
 
-The v1 Linux job also needed three hand-written repairs, all in `/home/infiniv/Work/Project/VoiceFlow/.github/workflows/release.yml`:
+The v1 Linux job also needed three hand-written repairs, all in v1's `.github/workflows/release.yml`:
 - delete the bundled libasound/libportaudio because of distro-specific ALSA plugin paths;
 - run `execstack -c` because kernel 6.8+ rejects RWE stacks;
 - a `ldd` smoke test.

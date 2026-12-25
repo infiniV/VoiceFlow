@@ -44,7 +44,7 @@ VoiceFlow comes with a list of speech models. The first one it offers is a 528 M
 
 | System | State | What to know |
 |---|---|---|
-| Linux, Hyprland | Used by a person, in an earlier build of 2.0 | On 0.56 the key works without setup. From 0.57 Ctrl+Super needs lines in your Hyprland settings, a key like F9 does not |
+| Linux, Hyprland | Used by a person | On 0.56 the key works without setup. From 0.57 Ctrl+Super needs lines in your Hyprland settings, a key like F9 does not |
 | Linux, Sway | Tests only | You add two lines to the Sway settings for the key |
 | Linux, niri | Tests only | You add a line for the key and pick a single one like F9. Tap only, no holding |
 | Linux, GNOME on Wayland | Tests only | Ctrl+Super is not possible, pick a key like F9. No pill (the small light at the edge of the screen that shows it is listening). The tray icon needs an extension |
@@ -63,11 +63,14 @@ When 2.0 is released, its files will be on the [releases page](https://github.co
 
 | System | File | Install |
 |---|---|---|
-| Debian 12 or newer, Ubuntu 24.04 or newer | `.deb` | `sudo apt install ./VoiceFlow*.deb` |
-| Fedora | `.rpm` | `sudo dnf install ./VoiceFlow*.rpm` |
-| Other Linux | `.AppImage` | `chmod +x VoiceFlow*.AppImage`, then start it |
+| Debian 12 or newer, Ubuntu 24.04 or newer | `.deb` | `sudo apt install ./voiceflow*.deb` |
+| Fedora | `.rpm` | `sudo dnf install ./voiceflow*.rpm` |
+| Other Linux | `.AppImage` | `chmod +x voiceflow*.AppImage`, then start it |
 | Windows | `-setup.exe` | Start it. It needs no administrator |
 | macOS | `.dmg` | Drag VoiceFlow to Applications |
+
+The Windows installer is not signed yet. If Windows warns that it protected your PC, choose More info, then Run anyway.
+Where Smart App Control is on, Windows may refuse to start it.
 
 Scripts check these packages. The current ones have not been installed on each of these systems yet.
 

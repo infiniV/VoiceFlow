@@ -37,7 +37,7 @@ One row per unit as it lands. Verdicts: VERIFIED, NOT VERIFIED, INCONCLUSIVE.
 7. **Imported models** use ids with the `custom:` prefix; `Settings::validate` accepts them.
 8. **Shapes CONTRACTS §5 named but did not define** (`Paths`, `ModelRow`, `HistoryQuery`, `Page<T>`, `Stats`, `LearningMetrics`, `RecordingDetail`, `ExportFormat`, `ProviderRow`) live in `vf-core/src/api.rs`.
 9. **Hyprland 0.56 takes Lua dispatchers.** `hyprctl dispatch focuswindow ...` fails; use `hyprctl dispatch 'hl.dsp.focus({ window = "address:0x…" })'` and `hyprctl dispatch 'hl.dsp.window.close({ window = "address:0x…" })'`.
-10. **Toolchain here:** pnpm 12.29 comes from mise's Node 24.14.0 (`PATH=/home/infiniv/.local/share/mise/installs/node/24.14.0/bin:$PATH`). Rust 1.99.1 from Arch, no rustup.
+10. **Toolchain here:** pnpm 12.29 comes from mise's Node 24.14.0 (`PATH=~/.local/share/mise/installs/node/24.14.0/bin:$PATH`). Rust 1.99.1 from Arch, no rustup.
 11. **Prerequisites** (`gtk-layer-shell`, `vulkan-headers`) were missing at 15:20 and again before W1 (15:49). STT builds CPU-only and vf-platform builds without `layer-shell` until they appear.
 12. **W1 issues handed to W2:** feed vf-input's modifier state into vf-output's `with_modifier_probe`; prefer a key chord over modifier-only for Hyprland hold; download `catalog::vad()` with every speech model; give meetings their own STT `Supervisor` (one Supervisor serializes requests); install `io.github.infiniv.VoiceFlow.desktop` or the GlobalShortcuts portal refuses; v1 import here yields no hold/toggle chord.
 13. **macOS CI:** the W0 run's macos-15 job never got a runner (no steps, cancelled after 15 min); ubuntu-24.04 and windows-2025 passed (run 51569085913).
