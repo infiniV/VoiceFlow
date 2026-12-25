@@ -134,7 +134,7 @@ pub struct Dictation {
     language: Option<String>,
     decode_ms: u64,
     fault: Option<Fault>,
-    preview: Option<Preview>,
+    preview: Option<Box<Preview>>,
 }
 
 impl Dictation {
@@ -158,7 +158,7 @@ impl Dictation {
     /// Lets [`Dictation::preview`] find words for the pill. Without a voice gate silence can't be told from speech, and
     /// the model makes up words for silence.
     pub fn with_preview(mut self, engine: &dyn Engine, pace: Pace) -> Dictation {
-        self.preview = engine.vad_frame().map(|frame| Preview::new(pace, frame));
+        self.preview = engine.vad_frame().map(|frame| Box::new(Preview::new(pace, frame)));
         self
     }
 
@@ -170,7 +170,7 @@ impl Dictation {
     }
 
     pub fn pace(&self) -> Option<Pace> {
-        self.preview.as_ref().map(Preview::pace)
+        self.preview.as_ref().map(|p| p.pace())
     }
 
     /// True when it is time for [`Dictation::preview`]. The take is `now` old.
