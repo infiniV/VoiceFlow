@@ -479,9 +479,11 @@ impl Process {
         book.ask(Key::Take(s), Wait::Take(samples), &Request::Finish { s }).map_err(|end| anyhow!("{end}"))
     }
 
+    /// Also after [`Process::finish`]: the worker may still look again for words that nobody wants now.
     pub fn cancel(&self, s: SessionId) {
         let mut book = self.shared.book();
-        if book.holds.take_if(|(held, _)| *held == s).is_some() {
+        let held = book.holds.take_if(|(held, _)| *held == s).is_some();
+        if held || book.routes.contains_key(&Key::Take(s)) {
             let _ = book.send(&Request::Cancel { s });
         }
     }

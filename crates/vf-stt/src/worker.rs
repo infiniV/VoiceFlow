@@ -451,8 +451,8 @@ fn within<T>(limit: Duration, stop: Option<Stopper>, work: impl FnOnce() -> T) -
     })
 }
 
-/// The words of `parts` of `pcm`, each decoded alone with a little silence after it. All of them or, when the `limit` is
-/// over first, none: half a text looks like a whole one.
+/// The words of `parts` of `pcm`, each decoded alone with a little silence after it. If one can't be decoded, or the
+/// `limit` is over first, there are none: half a text looks like a whole one.
 fn second_look(
     engine: &mut dyn Engine,
     pcm: &[f32],
@@ -463,24 +463,27 @@ fn second_look(
 ) -> Result<Decoded, Fault> {
     let began = Instant::now();
     let max = engine.max_samples();
-    let (mut found, mut asked) = (Decoded::default(), 0);
+    let (mut found, mut left) = (Decoded::default(), parts.len());
     let (looked, late) = within(limit, engine.stopper(), || {
         for &(start, end) in parts {
             if began.elapsed() >= limit {
                 break;
             }
-            asked += 1;
             let mut part = pcm[start..end].to_vec();
             part.resize((part.len() + PART_SILENCE).min(max).max(part.len()), 0.0);
             let d = match engine.decode(&part, opts, timestamps) {
-                Ok(d) if !d.text.trim().is_empty() => d,
+                Ok(d) => d,
                 Err(f) if f.gpu => return Err(f),
+                // Most likely it was stopped.
                 Err(f) => {
-                    log::warn!("stt-worker: a second look failed: {}", f.message);
-                    continue;
+                    log::info!("stt-worker: a second look ended: {}", f.message);
+                    break;
                 }
-                Ok(_) => continue,
             };
+            left -= 1;
+            if d.text.trim().is_empty() {
+                continue;
+            }
             let len = ms(end - start);
             let timed = if d.segments.is_empty() { vec![(0, len, d.text.clone())] } else { d.segments };
             found
@@ -492,8 +495,12 @@ fn second_look(
         Ok(())
     });
     looked?;
-    if late || asked < parts.len() {
-        log::warn!("stt-worker: a second look took longer than {} ms", limit.as_millis());
+    if late || left > 0 {
+        log::warn!(
+            "stt-worker: a second look at {} parts did not end, {} ms",
+            parts.len(),
+            began.elapsed().as_millis()
+        );
         return Ok(Decoded::default());
     }
     log::info!(
@@ -753,6 +760,7 @@ impl Replay {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     const SPEECH_LEVEL: f32 = 0.1;
 
@@ -762,6 +770,8 @@ mod tests {
         invents_under: usize,
         /// Hears nothing when less than a third of the audio is a voice, as the real model may.
         drowns: bool,
+        /// The second decode and all after it do not end until this stops them.
+        sticks: Option<Arc<AtomicBool>>,
         decodes: Vec<usize>,
         pending: Vec<f32>,
     }
@@ -772,6 +782,12 @@ mod tests {
         }
         fn decode(&mut self, pcm: &[f32], _: &SttOptions, _: bool) -> Result<Decoded, Fault> {
             self.decodes.push(pcm.len());
+            if let Some(stop) = self.sticks.as_ref().filter(|_| self.decodes.len() > 1) {
+                while !stop.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                return Err(Fault::new("stopped"));
+            }
             let voice = pcm.iter().filter(|v| v.abs() > SPEECH_LEVEL).count();
             let heard = pcm.iter().any(|v| *v != 0.0) || pcm.len() < self.invents_under;
             let heard = heard && !(self.drowns && voice * 3 < pcm.len());
@@ -806,6 +822,10 @@ mod tests {
             }
             self.vad.then_some(spans)
         }
+        fn stopper(&self) -> Option<Stopper> {
+            let stop = self.sticks.clone()?;
+            Some(Arc::new(move |on| stop.store(on, Ordering::SeqCst)))
+        }
     }
 
     fn tone(ms: usize) -> Vec<f32> {
@@ -826,7 +846,7 @@ mod tests {
     }
 
     fn fake(vad: bool) -> Fake {
-        Fake { vad, invents_under: 2 * RATE, drowns: false, decodes: vec![], pending: vec![] }
+        Fake { vad, invents_under: 2 * RATE, drowns: false, sticks: None, decodes: vec![], pending: vec![] }
     }
 
     /// Two short phrases with much quiet around them: the shape of a take that came back without a word.
@@ -862,6 +882,20 @@ mod tests {
         let r = take(&mut e, Cuts::default(), &audio, 1600);
         let last = r.segments.last().unwrap();
         assert!(last.end_ms == 41_000 && r.segments.len() == 3, "{:?}", r.segments);
+    }
+
+    #[test]
+    fn a_second_look_has_a_time_limit() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut e = Fake { drowns: true, sticks: Some(stop.clone()), ..fake(true) };
+        let (audio, opts) = (drowned(), SttOptions::default());
+        e.decode(&audio, &opts, false).unwrap();
+        let (parts, t) = ([(20_000, 40_000), (50_000, 60_000)], Instant::now());
+        let d = second_look(&mut e, &audio, &opts, false, &parts, Duration::from_millis(50)).unwrap();
+        assert_eq!((d, e.decodes.len()), (Decoded::default(), 2), "the first part took all the time");
+        assert!((50..1_000).contains(&t.elapsed().as_millis()), "{:?}", t.elapsed());
+        assert!(!stop.load(Ordering::SeqCst), "the next decode may run");
+        assert!(LOOK_LIMIT < crate::Limits::default().decode, "the worker is not taken for a stuck one");
     }
 
     #[test]

@@ -27,7 +27,7 @@ fn lock<T: ?Sized>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Clone, PartialEq)]
 enum Running {
     /// Of a meeting. It is decoded again afterwards.
-    Chunk,
+    Chunk(JobId),
     /// For the pill.
     Look,
     /// A second look at a take, or at the recording of one: see [`Dictation::look_again`].
@@ -43,7 +43,7 @@ impl Running {
             (Running::Again(Key::Take(s)), Request::Cancel { s: of }) => s == of,
             // Its own end needs what it finds.
             (Running::Again(Key::Take(s)), Request::Finish { s: of }) => s != of,
-            (Running::Again(Key::Job(job)), Request::Drop { job: of }) => job == of,
+            (Running::Again(Key::Job(job)) | Running::Chunk(job), Request::Drop { job: of }) => job == of,
             _ => matches!(req, Request::Finish { .. } | Request::File { lane: Lane::Live, .. }),
         }
     }
@@ -464,7 +464,7 @@ impl Worker {
         match &mut file.work {
             Some(Work::Pages(pages)) => {
                 if !pages.is_done() {
-                    if !lock(&self.brake).arm(Running::Chunk, engine.stopper()) {
+                    if !lock(&self.brake).arm(Running::Chunk(job), engine.stopper()) {
                         return true;
                     }
                     let result = pages.step(&mut **engine, &file.opts, || lock(&self.brake).release());
