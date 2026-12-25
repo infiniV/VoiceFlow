@@ -1,273 +1,384 @@
-name: Build & Release
+name: Release
 
+# Started by hand only: Actions, Release, Run workflow.
+#   on a branch, or without `publish`   builds, checks and installs every package. No signing, no secrets, no release.
+#   on tag vX.Y.Z with `publish`        also signs, and stages a release that a person approves in the `release` environment.
+# Users get an update only when the Promote workflow says so. Setup for the operator: packaging/README.md.
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
     inputs:
-      version:
-        description: 'Version override (leave empty to read from package.json)'
-        required: false
-        type: string
+      publish:
+        description: Sign and publish. Only on a tag vX.Y.Z.
+        type: boolean
+        default: false
+      macos:
+        description: Include the experimental macOS build. Without the Apple certificate macOS asks people to allow it by hand.
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
+
+env:
+  VOICEFLOW_CHANNEL: release
+
+# Without this a failure on the left of a pipe is ignored.
+defaults:
+  run:
+    shell: bash
 
 jobs:
-  build-linux:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 30
-    env:
-      # Prevents PySide6 from requiring a display during build
-      QT_QPA_PLATFORM: offscreen
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+      publish: ${{ steps.v.outputs.publish }}
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libgl1-mesa-dev libegl1-mesa-dev libxkbcommon0 libfontconfig1 \
-            libdbus-1-3 libxcb-xinerama0 libxcb-cursor0 libxcb-shape0 \
-            libxcb-icccm4 libxcb-keysyms1 libxcb-render-util0 libxcb-image0 \
-            libnss3 libasound2 libfuse2 execstack
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: 'pnpm'
-
-      - name: Install Node dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Setup uv
-        uses: astral-sh/setup-uv@v4
-        with:
-          enable-cache: true
-          cache-dependency-glob: 'uv.lock'
-
-      - name: Setup Python environment
-        run: |
-          rm -rf .venv build dist
-          uv python install 3.12
-          uv venv --python 3.12 .venv
-          uv sync
-
-      - name: Determine version
-        id: version
-        run: |
-          if [[ "${{ github.event_name }}" == "push" ]]; then
-            VERSION="${GITHUB_REF_NAME#v}"
-          elif [[ -n "${{ inputs.version }}" ]]; then
-            VERSION="${{ inputs.version }}"
-          else
-            VERSION=$(node -p "require('./package.json').version")
-          fi
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-
-      - name: Verify version consistency
-        run: |
-          node scripts/version.mjs check
-          # On tag builds, the tag must match the committed version — catches
-          # tagging the wrong commit before 30 minutes of build time is spent.
-          if [[ "${{ github.event_name }}" == "push" ]]; then
-            PKG=$(node -p "require('./package.json').version")
-            if [[ "$PKG" != "${{ steps.version.outputs.version }}" ]]; then
-              echo "::error::Tag v${{ steps.version.outputs.version }} does not match package.json version $PKG — bump with scripts/version.mjs and re-tag."
-              exit 1
-            fi
-          fi
-
-      - name: Build application
-        run: pnpm run build
-
-      - name: Remove bundled PortAudio and ALSA
-        run: |
-          # Use the system's libportaudio (the Ubuntu-bundled copy is ALSA-only
-          # with no PipeWire/PulseAudio backend, so virtual devices are missing).
-          rm -f ./dist/VoiceFlow/_internal/libportaudio*
-          # Use the system's libasound. The bundled copy has its ALSA plugin
-          # search path hardcoded at build time to the build host's layout
-          # (e.g. /usr/lib/x86_64-linux-gnu/alsa-lib on Ubuntu). On distros
-          # with a different layout (Arch: /usr/lib/alsa-lib) libasound can't
-          # find libasound_module_pcm_pipewire.so / pulse plugin, and PortAudio
-          # silently reports zero PipeWire/Pulse-routed input devices.
-          # Removing _internal/libasound* makes the dynamic linker fall through
-          # to the user's system libasound, which knows where its own plugins live.
-          # Do NOT delete av.libs/libasound-cfbebb71.so.2.0.0 — PyAV's libavdevice
-          # has that exact filename in its NEEDED list (different SONAME from
-          # libasound.so.2, so it doesn't conflict with the PortAudio side).
-          # Removing it crashes startup with ImportError on libasound-cfbebb71.
-          rm -f ./dist/VoiceFlow/_internal/libasound*
-          echo "Removed bundled PortAudio + ALSA (will use system libraries at runtime)"
-
-      - name: Verify audio library layout
-        run: |
-          # Regression guard for the recurring "no mics in release build" bug
-          # (v1.3.x–v1.5.0): the bundled libasound/libportaudio MUST be gone...
-          LEFTOVER=$(find ./dist/VoiceFlow/_internal -maxdepth 1 \( -name 'libasound*' -o -name 'libportaudio*' \) | head -5)
-          if [ -n "$LEFTOVER" ]; then
-            echo "::error::Bundled audio libraries still present (would break mic enumeration on non-Ubuntu distros): $LEFTOVER"
-            exit 1
-          fi
-          # ...while PyAV's renamed copy MUST remain — libavdevice lists
-          # libasound-cfbebb71.so.2.0.0 in NEEDED and the app crashes at
-          # startup without it (different SONAME, coexists with system lib).
-          if ! ls ./dist/VoiceFlow/_internal/av.libs/libasound-* >/dev/null 2>&1; then
-            echo "::error::PyAV's av.libs/libasound-* is missing — startup will fail with ImportError. The cleanup step deleted too much."
-            exit 1
-          fi
-          echo "Audio library layout OK (system libasound/portaudio at runtime, PyAV copy intact)"
-
-      - name: Clear executable stack flags
-        run: |
-          # python-build-standalone builds ship libpython with GNU_STACK RWE,
-          # which Linux 6.8+ kernels reject. Clear the flag on all bundled .so files.
-          find ./dist/VoiceFlow -type f -name '*.so*' -exec execstack -c {} +
-          echo "Verifying no executable stacks remain..."
-          BAD=$(find ./dist/VoiceFlow -type f -name '*.so*' -exec sh -c \
-            'readelf -l "$1" 2>/dev/null | grep -A1 GNU_STACK | grep -q RWE && echo "$1"' _ {} \;)
-          if [ -n "$BAD" ]; then
-            echo "::error::Files still have executable stack: $BAD"
-            exit 1
-          fi
-
-      - name: Smoke test - check for missing shared libraries
-        run: |
-          echo "Checking for missing shared libraries..."
-          MISSING=$(ldd ./dist/VoiceFlow/VoiceFlow 2>&1 | grep "not found" || true)
-          if [ -n "$MISSING" ]; then
-            echo "::error::Missing shared libraries detected:"
-            echo "$MISSING"
-            exit 1
-          fi
-          echo "All shared libraries resolved."
-
-      - name: Build Linux installers
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: v
         env:
-          APPIMAGE_EXTRACT_AND_RUN: '1'
-        run: bash installer/build-linux.sh
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          if [ "$PUBLISH" = true ] && [ -z "$TAG" ]; then echo "publish needs a tag vX.Y.Z, not a branch" >&2; exit 1; fi
+          scripts/release/preflight.sh "$TAG" | tee -a "$GITHUB_OUTPUT"
+          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
 
-      - name: Upload Linux artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: linux-artifacts
-          path: |
-            dist/installer/VoiceFlow-*-linux-x86_64.tar.gz
-            dist/installer/VoiceFlow-*-x86_64.AppImage
-          retention-days: 3
-
-  build-windows:
-    runs-on: windows-latest
-    timeout-minutes: 30
+  linux:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    container: debian:12
+    timeout-minutes: 90
+    env:
+      CARGO_HOME: /opt/cargo
+      RUSTUP_HOME: /opt/rustup
+      CI: "true"
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: bash scripts/release/linux-deps.sh
+      - run: |
+          echo /opt/cargo/bin >> "$GITHUB_PATH"
+          npm install -g "$(node -p "require('./app/package.json').packageManager")"
+      - run: pnpm -C app install --frozen-lockfile
+      - run: bash scripts/release/build-linux.sh
+      - run: bash scripts/release/verify-linux.sh dist-release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          version: 10
+          name: pkg-linux
+          path: dist-release/*
+          if-no-files-found: error
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: 'pnpm'
-
-      - name: Install Node dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Setup uv
-        uses: astral-sh/setup-uv@v4
-        with:
-          enable-cache: true
-          cache-dependency-glob: 'uv.lock'
-
-      - name: Setup Python environment
-        shell: bash
-        run: |
-          rm -rf .venv build dist
-          uv python install 3.12
-          uv venv --python 3.12 .venv
-          uv sync
-
-      - name: Determine version
-        id: version
-        shell: bash
-        run: |
-          if [[ "${{ github.event_name }}" == "push" ]]; then
-            VERSION="${GITHUB_REF_NAME#v}"
-          elif [[ -n "${{ inputs.version }}" ]]; then
-            VERSION="${{ inputs.version }}"
-          else
-            VERSION=$(node -p "require('./package.json').version")
-          fi
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-
-      - name: Verify version consistency
-        shell: bash
-        run: |
-          node scripts/version.mjs check
-          if [[ "${{ github.event_name }}" == "push" ]]; then
-            PKG=$(node -p "require('./package.json').version")
-            if [[ "$PKG" != "${{ steps.version.outputs.version }}" ]]; then
-              echo "::error::Tag v${{ steps.version.outputs.version }} does not match package.json version $PKG — bump with scripts/version.mjs and re-tag."
-              exit 1
-            fi
-          fi
-
-      - name: Build application
-        run: pnpm run build
-
-      - name: Patch installer version
-        shell: bash
-        run: |
-          sed -i "s/^#define MyAppVersion \".*\"/#define MyAppVersion \"${{ steps.version.outputs.version }}\"/" installer/voiceflow.iss
-
-      - name: Build Windows installer
-        shell: cmd
-        working-directory: installer
-        run: build-installer.bat
-
-      - name: Upload Windows artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-artifacts
-          path: dist/installer/VoiceFlowSetup-*.exe
-          retention-days: 3
-
-  release:
-    needs: [build-linux, build-windows]
-    runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
+  # Experimental until someone uses it daily; the file name says so.
+  macos:
+    needs: preflight
+    if: inputs.macos
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: aarch64, target: aarch64-apple-darwin }
+          - { arch: x86_64, target: x86_64-apple-darwin }
+    runs-on: macos-15
+    timeout-minutes: 90
+    # Signing secrets live in the `signing` environment, which only accepts v* tags.
+    environment: ${{ needs.preflight.outputs.publish == 'true' && 'signing' || '' }}
     steps:
-      - name: Download all artifacts
-        uses: actions/download-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          path: artifacts
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: app/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: pnpm -C app install --frozen-lockfile
+      - name: Signing identity
+        env:
+          CERT: ${{ secrets.APPLE_CERTIFICATE }}
+          CERT_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          API_KEY: ${{ secrets.APPLE_API_KEY }}
+          API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          if [ -z "$CERT" ]; then
+            echo "::warning::No Developer ID certificate: this build is ad-hoc signed, and macOS opens it only after Open Anyway (README.md)."
+            echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          umask 077
+          printf '%s' "$API_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+          {
+            echo "APPLE_CERTIFICATE=$CERT"
+            echo "APPLE_CERTIFICATE_PASSWORD=$CERT_PASSWORD"
+            echo "APPLE_SIGNING_IDENTITY=$IDENTITY"
+            echo "APPLE_API_ISSUER=$API_ISSUER"
+            echo "APPLE_API_KEY=$API_KEY"
+            echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/AuthKey.p8"
+            echo "NOTARIZED=1"
+          } >> "$GITHUB_ENV"
+      - run: pnpm -C app exec tauri build --target ${{ matrix.target }} --bundles app,dmg
+      - name: Check and collect
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+          BUNDLE: target/${{ matrix.target }}/release/bundle
+        run: |
+          app="$BUNDLE/macos/VoiceFlow.app"
+          scripts/release/is-release.sh "$app/Contents/MacOS/voiceflow"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          # Without these two strings macOS kills the app the first time it opens the microphone or a system-audio tap.
+          plutil -extract NSMicrophoneUsageDescription raw "$app/Contents/Info.plist"
+          plutil -extract NSAudioCaptureUsageDescription raw "$app/Contents/Info.plist"
+          codesign -d --entitlements - "$app" 2>&1 | grep -q com.apple.security.device.audio-input
+          if [ "${NOTARIZED:-}" = 1 ]; then
+            spctl --assess --type execute --verbose=2 "$app"
+            xcrun stapler validate "$app"
+          fi
+          mkdir out
+          cp "$BUNDLE"/dmg/*.dmg "out/VoiceFlow_${VERSION}_experimental_${ARCH}.dmg"
+          tar -C "$BUNDLE/macos" -czf "out/VoiceFlow_${VERSION}_experimental_${ARCH}.app.tar.gz" VoiceFlow.app
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pkg-macos-${{ matrix.arch }}
+          path: out/*
+          if-no-files-found: error
+
+  windows:
+    needs: preflight
+    runs-on: windows-2025
+    timeout-minutes: 90
+    environment: ${{ needs.preflight.outputs.publish == 'true' && 'signing' || '' }}
+    permissions:
+      contents: read
+      actions: read # SignPath reads the artifact and checks which workflow built it
+    env:
+      SIGNPATH: ${{ needs.preflight.outputs.publish == 'true' && vars.SIGNPATH_ORGANIZATION_ID != '' }}
+    steps:
+      - name: Say when the installer goes out unsigned
+        if: needs.preflight.outputs.publish == 'true' && vars.SIGNPATH_ORGANIZATION_ID == ''
+        run: echo "::warning::No SignPath setup, so Windows will warn about this installer (packaging/README.md)."
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - uses: humbletim/install-vulkan-sdk@30ba978f977e81b72d091fc8888feb1fb26f9aff # v1.2
+        with:
+          version: 1.4.309.0
+          cache: true
+      - run: bash scripts/release/spirv-headers.sh "$RUNNER_TEMP/spirv" >> "$GITHUB_ENV"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: app/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: pnpm -C app install --frozen-lockfile
+      - run: pnpm -C app exec tauri build --no-bundle --features vulkan --config src-tauri/tauri.vulkan.conf.json
+      - name: Collect the files to sign
+        run: |
+          scripts/release/is-release.sh target/release/voiceflow.exe
+          # The updater reads the installer type from this marker. The bundler would write it after signing and break the
+          # signature, so write it now and bundle with --no-binary-patching.
+          python - <<'P'
+          import pathlib
+          exe = pathlib.Path("target/release/voiceflow.exe")
+          data = exe.read_bytes()
+          assert data.count(b"__TAURI_BUNDLE_TYPE_VAR_UNK") == 1, "bundle type marker not found once"
+          exe.write_bytes(data.replace(b"__TAURI_BUNDLE_TYPE_VAR_UNK", b"__TAURI_BUNDLE_TYPE_VAR_NSS"))
+          P
+          mkdir -p unsigned
+          cp target/release/voiceflow.exe app/src-tauri/transcribe-libs/*.dll unsigned/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.SIGNPATH == 'true'
+        id: unsigned
+        with:
+          name: windows-unsigned
+          path: unsigned/*
+      - uses: SignPath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2
+        if: env.SIGNPATH == 'true'
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: voiceflow
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: binaries
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed
+      - if: env.SIGNPATH == 'true'
+        run: |
+          cp signed/voiceflow.exe target/release/voiceflow.exe
+          cp signed/*.dll app/src-tauri/transcribe-libs/
+      - run: pnpm -C app exec tauri bundle --bundles nsis --no-binary-patching --features vulkan --config src-tauri/tauri.vulkan.conf.json
+      - env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          mkdir -p out
+          cp target/release/bundle/nsis/*-setup.exe "out/VoiceFlow_${VERSION}_x64-setup.exe"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.SIGNPATH == 'true'
+        id: installer
+        with:
+          name: windows-installer-unsigned
+          path: out/*
+      - uses: SignPath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2
+        if: env.SIGNPATH == 'true'
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: voiceflow
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: installer
+          github-artifact-id: ${{ steps.installer.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: out
+      - name: Install, run, uninstall
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem out/*-setup.exe).FullName
+          if ($env:SIGNPATH -eq 'true') {
+            $sig = Get-AuthenticodeSignature $setup
+            if ($sig.Status -ne 'Valid') { throw "installer signature: $($sig.Status)" }
+          }
+          Start-Process $setup -ArgumentList '/S' -Wait
+          $dir = "$env:LOCALAPPDATA\VoiceFlow"
+          $p = Start-Process "$dir\voiceflow.exe" -ArgumentList 'doctor' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "voiceflow doctor exited with $($p.ExitCode)" }
+          # A clean PC has no C++ runtime, so the installer brings it.
+          python scripts/release/runtime-dlls.py $dir
+          if ($LASTEXITCODE) { throw 'the installer does not bring the C++ runtime' }
+          $said = & "$dir\voiceflow.exe" doctor | Out-String
+          if (-not ($said | ConvertFrom-Json).rows) { throw 'voiceflow doctor printed nothing' }
+          Start-Process "$dir\uninstall.exe" -ArgumentList '/S' -Wait
+          Start-Sleep 5
+          if (Test-Path "$dir\voiceflow.exe") { throw 'the uninstaller left voiceflow.exe behind' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pkg-windows
+          path: out/*
+          if-no-files-found: error
+
+  # The package has to install and start on the distributions people run, with nothing preinstalled.
+  install-linux:
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: "debian:12", pkg: deb }
+          - { image: "debian:13", pkg: deb }
+          - { image: "ubuntu:24.04", pkg: deb }
+          - { image: "ubuntu:26.04", pkg: deb }
+          - { image: "fedora:latest", pkg: rpm }
+          - { image: "archlinux:latest", pkg: AppImage }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pkg-linux
+          path: pkg
+      - run: docker run --rm -v "$PWD:/w:ro" "$IMAGE" sh /w/scripts/release/install-test.sh "$PKG" /w/pkg
+        env:
+          IMAGE: ${{ matrix.image }}
+          PKG: ${{ matrix.pkg }}
+
+  # The updater key is used here only, after every compiler and third-party build script has finished.
+  sign:
+    needs: [preflight, macos, windows, install-linux]
+    # A skipped macOS job must not skip this one; a failed job must.
+    if: ${{ !cancelled() && !failure() && needs.preflight.outputs.publish == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: signing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pkg-*
           merge-multiple: true
-
-      - name: List artifacts
-        run: find artifacts -type f | sort
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+          path: dist
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          tag_name: ${{ github.ref_name }}
-          name: VoiceFlow ${{ github.ref_name }}
-          draft: true
-          generate_release_notes: true
-          files: |
-            artifacts/**/*.exe
-            artifacts/**/*.tar.gz
-            artifacts/**/*.AppImage
+          package_json_file: app/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: pnpm -C app install --frozen-lockfile --ignore-scripts
+      - name: GPG-sign the rpm
+        env:
+          RPM_GPG_KEY: ${{ secrets.RPM_GPG_KEY }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends rpm
+          printf '%s' "$RPM_GPG_KEY" | gpg --batch --import
+          id=$(gpg --batch --list-secret-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')
+          rpmsign --define "_gpg_name $id" --addsign dist/*.rpm
+          gpg --armor --export "$id" > dist/voiceflow-rpm-key.asc
+      # What is signed names every package by its SHA-256, so one signature covers them all.
+      - name: Sign the release for the updater
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+          BASE: ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ github.ref_name }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          node scripts/release/updater-manifest.mjs release dist "$VERSION" "$BASE" > release.json
+          pnpm -C app exec tauri signer sign "$PWD/release.json"
+          node scripts/release/updater-manifest.mjs list release.json release.json.sig crates/vf-update/update-key.pub > dist/updater.json
+      - name: Notes and checksums
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          scripts/release/notes.sh "$VERSION" > notes.md
+          if ls dist/*.dmg >/dev/null 2>&1; then
+            printf '\n**The macOS build is experimental.** Nobody who works on it uses it daily yet. The README says how to open it the first time.\n' >> notes.md
+          fi
+          (cd dist && sha256sum -- * > SHA256SUMS)
+          cat dist/SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets
+          path: |
+            dist/*
+            notes.md
+
+  publish:
+    needs: [preflight, sign]
+    if: ${{ !cancelled() && needs.sign.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: release # required reviewer: look at the draft's files before approving
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: assets
+      - run: cd assets/dist && sha256sum -c SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: assets/dist/SHA256SUMS
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # Every release starts as a prerelease; Promote clears the flag once stable reaches 100 percent.
+          gh release create "$TAG" --draft --prerelease --verify-tag --title "VoiceFlow ${TAG#v}" --notes-file assets/notes.md
+          gh release upload "$TAG" assets/dist/*
+          gh release edit "$TAG" --draft=false

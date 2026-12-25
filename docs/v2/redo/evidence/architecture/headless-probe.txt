@@ -1,0 +1,35 @@
+jfk _wave_params(nchannels=1, sampwidth=2, framerate=16000, nframes=176000, comptype='NONE', compname='not compressed')
+### 1 control: jfk 11 s
+data /tmp/vf-agent.YCnAyQ
+  history rows: 1 [(11000, 109)]
+### 1b idle memory, model loaded (kB: Rss Pss Pss_Anon Pss_File Swap)
+  /data/voiceflow-v2/target/lead/debug/voiceflow --headless : 130048 87295 25404 61859 0 
+  /data/voiceflow-v2/target/lead/debug/voiceflow stt-worker : 508348 467345 114112 353233 0 
+### 2 low noise 9 s, keep_audio on
+  history rows: 1 [(11000, 109)]
+  audio files: 0; events: [('PhaseEvent', 'Recording'), ('PhaseEvent', 'Transcribing'), ('PhaseEvent', 'Idle')]
+### 3 stt-worker killed mid-recording
+  history rows: 2 [(11000, 108), (11000, 109)]
+  [2026-12-24][16:21:39][vf_stt::supervisor][WARN] stt finish failed (stt worker not running); replaying the session on a fresh worker
+  [2026-12-24][16:21:40][voiceflow_lib::runtime][INFO] stt done: 108 chars, tail 888 ms, decode 592 ms
+  [2026-12-24][16:21:40][voiceflow_lib::runtime][INFO] dictation 2 saved: audio_ms=11000 t_stt_ms=592 t_tail_ms=888 t_rules_ms=0 t_llm_ms=None t_paste_ms=150
+### 4 another model selected mid-recording
+  history rows: 2 [(11000, 108), (11000, 109)]
+  [2026-12-24][16:21:51][voiceflow_lib::runtime][ERROR] stt failed: no session 4
+  audio files: 1
+### 5 compute changed Auto -> Cpu in settings: does the engine reload?
+  before {"ok":{"dictation":690220,"meetings":null}} after {"ok":{"dictation":690220,"meetings":null}}
+### 6 app killed (SIGKILL) 8 s into a recording, then restarted on the same data dir
+  files newer than the start under data dir:
+    voiceflow.db-wal 168952
+headless-ready t_ms=84 pid=691562 data=/tmp/vf-agent.YCnAyQ
+  history rows: 2 [(11000, 108), (11000, 109)]
+  transcript of the lost take anywhere on disk: 0 files
+### 7 app killed while a meeting transcript is queued/running; state after restart
+  worker pids during the job: {"ok":{"dictation":692036,"meetings":692361}}
+  rss of both workers (kB: Rss Pss Pss_Anon Pss_File Swap)
+    692036 439072 398929 41888 357041 0 
+headless-ready t_ms=98 pid=697407 data=/tmp/vf-agent.YCnAyQ
+  transcript state after restart: ['Done']
+stopped: app=697407 workers=[697440] session=697402 broadwayd=697114
+scratch: /tmp/vf-arch.WI4zG5 /tmp/vf-agent.YCnAyQ

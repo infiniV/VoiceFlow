@@ -1,0 +1,29 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>VoiceFlow, the Sky pill</title><link rel="stylesheet" href="ui.css"><link rel="stylesheet" href="sky.css">
+<style>
+html{background:none}body{height:auto}.desk{padding:28px 32px;display:grid;grid-template-columns:repeat(3,auto);justify-content:space-between;gap:26px 20px;background:#e6ebee;color:#14222d}
+.dark .desk{background:#14181b;color:#eef5f7}
+.c{display:grid;gap:9px;justify-items:start;align-content:start}.c>.small{color:inherit}
+.pill{height:40px;border-radius:20px;min-width:var(--w,176px);justify-content:center}.pill.card{height:auto;border-radius:20px;min-width:0;padding:11px 22px 13px;justify-content:start}
+
+.hz{position:absolute!important;left:18px;right:18px;top:19px;height:2px;border-radius:2px}
+.hz.write{background:linear-gradient(90deg,#a9b6ff 0 var(--p,58%),#a9b6ff40 var(--p,58%))}
+.hz.write::after{content:"";position:absolute;left:calc(var(--p,58%) - 26px);top:-15px;width:52px;height:32px;background:radial-gradient(closest-side,#7c8bffcc,transparent)}
+.tick{position:relative;width:20px;height:20px}.tick::after{content:"";position:absolute;left:6px;top:1px;width:6px;height:12px;border:solid #eef5f7;border-width:0 2.4px 2.4px 0;transform:rotate(42deg)}
+.glow{position:absolute!important;inset:auto -10% -12px;height:46px}
+.sent .glow{background:radial-gradient(50% 100% at 50% 100%,#35e6b4,#35c6e659 45%,transparent)}
+.warn .glow{background:radial-gradient(50% 100% at 50% 100%,#ff8a70e0,#ff8a7040 48%,transparent)}
+.rec .t,.quiet .t{margin-left:auto;padding-left:26px;margin-right:-4px}.pill.rec canvas.a,.pill.quiet canvas.a{mask-image:linear-gradient(90deg,#000 calc(100% - var(--calm,0px) - 34px),transparent calc(100% - var(--calm,0px)))}
+</style></head><body><script src="levels/jfk.js"></script><script src="aurora.js"></script><script>
+const q=new URLSearchParams(location.search),th=q.get("theme")??(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");document.documentElement.classList.toggle("dark",th==="dark");
+const calm=q.has("still")||matchMedia("(prefers-reduced-motion: reduce)").matches,L=VFAurora.levelsOf(VF_LEVELS);
+const card=(b,s)=>`<i class="glow"></i><span><b>${b}</b><span>${s}</span></span>`;
+const P=[["Recording","rec","",176],["A long prompt, after 20 seconds","rec",`<span class="t">1:24</span>`,190],["Tapped, so it keeps listening","rec",`<span class="t">1:24 &nbsp;Tap <kbd>F9</kbd> to finish</span>`,290],
+["Quiet for a minute","quiet",`<span class="t">2:10 &nbsp;Still listening</span>`,250],["Writing it down","write",`<i class="hz write"></i>`,176],["Delivered","sent",`<i class="glow"></i><i class="tick"></i>`,176],
+["Couldn't paste","warn card",card("Couldn't paste here","It's copied. Press <kbd>Ctrl</kbd> <kbd>V</kbd>")],["Spoke, but no text came out","warn card",card("No text came back","It's kept. <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>F</kbd> to try again")],["Silent microphone","warn card",card("No sound from Blue Yeti","Is it muted?")]];
+const d=document.createElement("div");d.className="desk";document.body.append(d);let start=80;
+for(const [n,cls,html,w] of P){const c=document.createElement("div");c.className="c";const voice=cls==="rec"||cls==="quiet";
+ c.innerHTML=`<span class="small">${n}</span><div class="pill ${cls}" style="--w:${w??0}px" role="status" aria-label="${n}">${voice?'<canvas class="a" aria-hidden="true"></canvas>':""}${html}</div>`;d.append(c);
+ if(voice){const pill=c.querySelector(".pill"),tt=c.querySelector(".t");pill.style.setProperty("--calm",tt?tt.offsetWidth-6+"px":"0px");const a=VFAurora.create(c.querySelector("canvas"),{w:pill.offsetWidth,h:40,res:1.25,slope:.06,cy:.6,thin:.26,wide:.5,wave:.13,bend:.62,seed:start*.07,smooth:.06,speed:44,ends:false,still:calm});let i=start;start+=37;
+  for(let k=0;k<190;k++){a.push(cls==="quiet"?0:L[i++%L.length]);a.step(1/30)}
+  if(q.get("live"))VFAurora.run(a,()=>a.push(cls==="quiet"?0:L[i++%L.length])).start()}}
+</script></body></html>

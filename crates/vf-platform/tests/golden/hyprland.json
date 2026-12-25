@@ -1,0 +1,75 @@
+{
+  "caps": {
+    "os": "Linux",
+    "session": {
+      "Wayland": {
+        "compositor": "Hyprland"
+      }
+    },
+    "flatpak": false,
+    "hotkey": [
+      "Portal",
+      "CompositorBind"
+    ],
+    "inject": [
+      "VirtualKeyboard",
+      "Uinput"
+    ],
+    "clipboard": [
+      "DataControl",
+      "X11"
+    ],
+    "overlay": "LayerShell",
+    "tray": true,
+    "loopback": true
+  },
+  "rows": [
+    {
+      "capability": "hotkey",
+      "method": "Portal",
+      "state": "Degraded",
+      "why": "On Hyprland you connect the key yourself. Add these lines to your Hyprland settings file.",
+      "fix": {
+        "Snippet": {
+          "label": "Add to ~/.config/hypr/bindings.lua",
+          "text": "hl.bind(\"SUPER + Control_L\", hl.dsp.global(\"io.github.infiniv.VoiceFlow:hold\"), { description = \"VoiceFlow: dictate (tap or hold)\" })\nhl.bind(\"CTRL + Super_L\", hl.dsp.global(\"io.github.infiniv.VoiceFlow:hold\"), { description = \"VoiceFlow: dictate (tap or hold)\" })\nhl.bind(\"Control_L\", hl.dsp.global(\"io.github.infiniv.VoiceFlow:hold\"), { release = true, ignore_mods = true, non_consuming = true, transparent = true, description = \"VoiceFlow: dictation key up\" })\nhl.bind(\"Super_L\", hl.dsp.global(\"io.github.infiniv.VoiceFlow:hold\"), { release = true, ignore_mods = true, non_consuming = true, transparent = true, description = \"VoiceFlow: dictation key up\" })\n"
+        }
+      }
+    },
+    {
+      "capability": "paste",
+      "method": "VirtualKeyboard",
+      "state": "Ok",
+      "why": "Works.",
+      "fix": null
+    },
+    {
+      "capability": "clipboard",
+      "method": "DataControl",
+      "state": "Ok",
+      "why": "Works.",
+      "fix": null
+    },
+    {
+      "capability": "overlay",
+      "method": "LayerShell",
+      "state": "Ok",
+      "why": "Works. It never takes clicks or typing from other apps.",
+      "fix": null
+    },
+    {
+      "capability": "tray",
+      "method": "StatusNotifierItem",
+      "state": "Ok",
+      "why": "Works.",
+      "fix": null
+    },
+    {
+      "capability": "loopback",
+      "method": null,
+      "state": "Ok",
+      "why": "Works. Meetings can record what the computer plays.",
+      "fix": null
+    }
+  ]
+}

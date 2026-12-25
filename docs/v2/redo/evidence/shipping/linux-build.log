@@ -1,0 +1,157 @@
+Reading package lists...
+Building dependency tree...
+Reading state information...
+build-essential is already the newest version (12.9).
+ca-certificates is already the newest version (20250419~deb12u2).
+clang is already the newest version (1:14.0-55.7~deb12u1).
+cmake is already the newest version (3.25.1-1).
+curl is already the newest version (7.88.1-10+deb12u15).
+desktop-file-utils is already the newest version (0.26-1).
+file is already the newest version (1:5.44-3).
+git is already the newest version (1:2.39.5-0+deb12u3).
+libclang-dev is already the newest version (1:14.0-55.7~deb12u1).
+ninja-build is already the newest version (1.11.1-2~deb12u1).
+patchelf is already the newest version (0.14.3-1+b1).
+pkg-config is already the newest version (1.8.1-1).
+rpm is already the newest version (4.18.0+dfsg-1+deb12u1).
+xdg-utils is already the newest version (1.1.3-4.1).
+xz-utils is already the newest version (5.4.1-1+deb12u2).
+zstd is already the newest version (1.5.4+dfsg2-5+deb12u1).
+libasound2-dev is already the newest version (1.2.8-1+b1).
+libayatana-appindicator3-dev is already the newest version (0.5.92-1).
+libdbus-1-dev is already the newest version (1.14.10-1~deb12u2).
+libgtk-layer-shell-dev is already the newest version (0.8.0-1).
+libpipewire-0.3-dev is already the newest version (0.3.65-3+deb12u1).
+librsvg2-dev is already the newest version (2.54.7+dfsg-1~deb12u2).
+libssl-dev is already the newest version (3.0.22-1~deb12u2).
+libudev-dev is already the newest version (252.39-1~deb12u2).
+libwayland-dev is already the newest version (1.21.0-1).
+libx11-dev is already the newest version (2:1.8.4-2+deb12u2).
+libxi-dev is already the newest version (2:1.8-1+b1).
+libxkbcommon-dev is already the newest version (1.5.0-1).
+libxtst-dev is already the newest version (2:1.2.3-1.1).
+The following package was automatically installed and is no longer required:
+  libshaderc1
+Use 'apt autoremove' to remove it.
+The following additional packages will be installed:
+  libadwaita-1-dev libgtk-4-dev libsoup-3.0-dev libsysprof-4-dev libvulkan-dev
+Suggested packages:
+  libadwaita-1-doc libgtk-4-doc gtk-4-examples libsoup-3.0-doc
+The following NEW packages will be installed:
+  libadwaita-1-dev libgtk-4-dev libsoup-3.0-dev libsysprof-4-dev libvulkan-dev
+  libwebkit2gtk-4.1-dev
+0 upgraded, 6 newly installed, 0 to remove and 0 not upgraded.
+Need to get 2591 kB of archives.
+After this operation, 41.2 MB of additional disk space will be used.
+Get:1 http://mirror.sg.gs/debian bookworm/main amd64 libvulkan-dev amd64 1.3.239.0-1 [1115 kB]
+Get:2 http://mirror.sg.gs/debian bookworm/main amd64 libgtk-4-dev amd64 4.8.3+ds-2+deb12u1 [888 kB]
+Get:3 http://mirror.sg.gs/debian bookworm/main amd64 libadwaita-1-dev amd64 1.2.2-1 [112 kB]
+Get:4 http://mirror.sg.gs/debian bookworm/main amd64 libsysprof-4-dev amd64 3.46.0-4 [53.9 kB]
+Get:5 http://mirror.sg.gs/debian bookworm/main amd64 libsoup-3.0-dev amd64 3.2.3-0+deb12u2 [111 kB]
+Get:6 http://mirror.sg.gs/debian bookworm/main amd64 libwebkit2gtk-4.1-dev amd64 2.50.6-1~deb12u2 [311 kB]
+debconf: delaying package configuration, since apt-utils is not installed
+Fetched 2591 kB in 1s (2048 kB/s)
+Selecting previously unselected package libvulkan-dev:amd64.
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 38543 files and directories currently installed.)
+Preparing to unpack .../0-libvulkan-dev_1.3.239.0-1_amd64.deb ...
+Unpacking libvulkan-dev:amd64 (1.3.239.0-1) ...
+Selecting previously unselected package libgtk-4-dev:amd64.
+Preparing to unpack .../1-libgtk-4-dev_4.8.3+ds-2+deb12u1_amd64.deb ...
+Unpacking libgtk-4-dev:amd64 (4.8.3+ds-2+deb12u1) ...
+Selecting previously unselected package libadwaita-1-dev:amd64.
+Preparing to unpack .../2-libadwaita-1-dev_1.2.2-1_amd64.deb ...
+Unpacking libadwaita-1-dev:amd64 (1.2.2-1) ...
+Selecting previously unselected package libsysprof-4-dev:amd64.
+Preparing to unpack .../3-libsysprof-4-dev_3.46.0-4_amd64.deb ...
+Unpacking libsysprof-4-dev:amd64 (3.46.0-4) ...
+Selecting previously unselected package libsoup-3.0-dev:amd64.
+Preparing to unpack .../4-libsoup-3.0-dev_3.2.3-0+deb12u2_amd64.deb ...
+Unpacking libsoup-3.0-dev:amd64 (3.2.3-0+deb12u2) ...
+Selecting previously unselected package libwebkit2gtk-4.1-dev.
+Preparing to unpack .../5-libwebkit2gtk-4.1-dev_2.50.6-1~deb12u2_amd64.deb ...
+Unpacking libwebkit2gtk-4.1-dev (2.50.6-1~deb12u2) ...
+Setting up libvulkan-dev:amd64 (1.3.239.0-1) ...
+Setting up libgtk-4-dev:amd64 (4.8.3+ds-2+deb12u1) ...
+Setting up libadwaita-1-dev:amd64 (1.2.2-1) ...
+Setting up libsysprof-4-dev:amd64 (3.46.0-4) ...
+Setting up libsoup-3.0-dev:amd64 (3.2.3-0+deb12u2) ...
+Setting up libwebkit2gtk-4.1-dev (2.50.6-1~deb12u2) ...
+/dl/sdk.tar.xz: OK
+shaderc v2023.8 v2025.1
+Getting image source signatures
+Copying blob sha256:2ad27959d2859c55476e379e4c9fb6076eb1741e91fc544fea6248d790bbd9a2
+Copying blob sha256:fb0f8589c100c35cd0d1f14a159f11ff9972c1447af860dc28e221f87d663230
+Copying blob sha256:83ffcba644ce3dc64c677a192e979969a4786ab0689169a8d402ba94d609178e
+Copying config sha256:f7c1ba4e0218201e406fbda44ffbd2d26846af073336da9c1165e677abcc6899
+Writing manifest to image destination
+vfsdk
+Thu Dec 24 10:04:21 PM PKT 2026
+Reshimming mise node...
+/opt/node/bin/npm: line 75: mise: command not found
+12.29.0
+        Info Looking up installed tauri packages to check mismatched versions...
+     Running beforeBuildCommand `pnpm build`
+$ vite build
+[36mvite v8.4.6 [32mbuilding client environment for production...[36m[39m
+transforming...
+✓ 2351 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/overlay.html                                             0.48 kB │ gzip:   0.29 kB
+dist/index.html                                               0.53 kB │ gzip:   0.32 kB
+dist/assets/jost-latin-500-normal-41lBe9I9.woff2             10.47 kB
+dist/assets/jetbrains-mono-latin-400-normal-V6pRDFza.woff2   21.16 kB
+dist/assets/inter-latin-400-normal-C38fXH4l.woff2            23.66 kB
+dist/assets/inter-latin-500-normal-Cerq10X2.woff2            24.27 kB
+dist/assets/inter-latin-600-normal-LgqL8muc.woff2            24.45 kB
+dist/assets/overlay--4qH7jmB.css                              2.29 kB │ gzip:   0.95 kB
+dist/assets/main-w3goQBi3.css                                30.44 kB │ gzip:   6.68 kB
+dist/assets/dist-js-DhMfcOId.js                               0.28 kB │ gzip:   0.17 kB
+dist/assets/overlay-DFN74vjo.js                               0.50 kB │ gzip:   0.32 kB
+dist/assets/view-CYK9ZIZe.js                                  9.99 kB │ gzip:   4.09 kB
+dist/assets/main-MEXhvVev.js                                356.03 kB │ gzip: 111.57 kB
+
+[32m✓ built in 655ms[39m
+   Compiling aws-lc-sys v0.48.0
+   Compiling libspa-sys v0.10.1
+   Compiling transcribe-cpp-sys v0.6.0
+   Compiling libsqlite3-sys v0.41.0
+   Compiling libspa v0.10.1
+   Compiling pipewire-sys v0.10.1
+   Compiling pipewire v0.10.1
+   Compiling cpal v0.18.2
+   Compiling vf-audio v2.0.0 (/src/crates/vf-audio)
+   Compiling aws-lc-rs v1.20.0
+   Compiling rustls-webpki v0.103.17
+   Compiling rustls v0.23.49
+   Compiling tokio-rustls v0.26.6
+   Compiling hyper-rustls v0.27.11
+   Compiling rustls-platform-verifier v0.7.1
+   Compiling reqwest v0.13.5
+   Compiling vf-llm v2.0.0 (/src/crates/vf-llm)
+   Compiling rusqlite v0.44.0
+   Compiling vf-store v2.0.0 (/src/crates/vf-store)
+   Compiling transcribe-cpp v0.6.0
+   Compiling voiceflow v2.0.0 (/src/app/src-tauri)
+   Compiling vf-stt v2.0.0 (/src/crates/vf-stt)
+    Finished `release` profile [optimized] target(s) in 11m 57s
+       Built application at: /cache/build/release/voiceflow
+        Info Patching /cache/build/release/voiceflow with bundle type information: deb
+    Bundling voiceflow_2.0.0_amd64.deb (/cache/build/release/bundle/deb/voiceflow_2.0.0_amd64.deb)
+        Info Patching /cache/build/release/voiceflow with bundle type information: rpm
+    Bundling voiceflow-2.0.0-1.x86_64.rpm (/cache/build/release/bundle/rpm/voiceflow-2.0.0-1.x86_64.rpm)
+    Finished 2 bundles at:
+        /cache/build/release/bundle/deb/voiceflow_2.0.0_amd64.deb (33.01 MiB)
+        /cache/build/release/bundle/rpm/voiceflow-2.0.0-1.x86_64.rpm (33.02 MiB)
+
+        Info Patching /cache/build/release/voiceflow with bundle type information: appimage
+ Downloading https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
+ Downloading https://github.com/tauri-apps/binary-releases/releases/download/linuxdeploy-07333c6/linuxdeploy-x86_64.AppImage
+ Downloading https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-x86_64.AppImage
+    Bundling voiceflow_2.0.0_amd64.AppImage (/cache/build/release/bundle/appimage/voiceflow_2.0.0_amd64.AppImage)
+failed to bundle project: `failed to run linuxdeploy`
+       Error failed to bundle project: `failed to run linuxdeploy`
+
+real	12m32.504s
+user	36m35.374s
+sys	4m48.367s

@@ -1,0 +1,16 @@
+1
+00:00:00,000 --> 00:00:01,999
+Me: Hi, can you hear me?
+
+2
+00:00:02,000 --> 00:00:04,200
+Them: Yes, loud and clear.
+
+3
+01:01:01,250 --> 01:01:04,999
+Them: Let's wrap up at the hour.
+
+4
+01:01:05,000 --> 01:01:07,500
+(laughter)
+

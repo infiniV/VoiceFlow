@@ -1,0 +1,87 @@
+name: Promote
+
+# Started by hand only, and approved in the `release` environment.
+# Decides how many people get which version. The state is two files on the `updates` branch, served by GitHub Pages:
+# stable.json and beta.json. Every change is a commit, so the branch is the rollout history.
+#   offer     PERCENT of the channel gets VERSION: 5, then 25, then 100. A step can't be skipped, unless the version
+#             before it was stopped: then the fix may go to everyone at once.
+#   stop      nobody gets the current version any more, "Check now" included. People who have it keep it.
+# Copies look once a day, and every 6 hours while a downloaded version waits to be installed.
+# There is no downgrade: settings and history may already be migrated. To undo a release, stop it, tag the old code as a
+# higher version and offer that.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        type: choice
+        options: [offer, stop]
+        required: true
+      channel:
+        type: choice
+        options: [beta, stable]
+        required: true
+      version:
+        description: X.Y.Z, needed for offer
+        type: string
+      percent:
+        description: for offer
+        type: choice
+        options: ["5", "25", "100"]
+        default: "5"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: promote
+
+# Without this a failure on the left of a pipe is ignored.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  promote:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: write # commits the channel file and clears the prerelease flag
+    env:
+      ACTION: ${{ inputs.action }}
+      CHANNEL: ${{ inputs.channel }}
+      VERSION: ${{ inputs.version }}
+      PERCENT: ${{ inputs.percent }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: updates
+          path: updates
+      - name: Write the channel file
+        run: |
+          out="updates/$CHANNEL.json"
+          if [ "$ACTION" = stop ]; then
+            node scripts/release/updater-manifest.mjs rollout "$out" 0 > new.json
+          else
+            [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "version is X.Y.Z" >&2; exit 1; }
+            if [ "$CHANNEL" = stable ] && [[ "$VERSION" == *-* ]]; then echo "stable takes no pre-release" >&2; exit 1; fi
+            gh release download "v$VERSION" --pattern updater.json --output manifest.json
+            node scripts/release/updater-manifest.mjs rollout manifest.json "$PERCENT" crates/vf-update/update-key.pub "$out" > new.json
+          fi
+          mv new.json "$out"
+      - name: Commit
+        working-directory: updates
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$CHANNEL.json"
+          git diff --cached --quiet && { echo "nothing changed"; exit 0; }
+          if [ "$ACTION" = stop ]; then what="stop"; else what="offer $VERSION to $PERCENT percent"; fi
+          git commit -m "$CHANNEL: $what"
+          git push
+      - name: Mark as the latest release
+        if: inputs.action == 'offer' && inputs.channel == 'stable' && inputs.percent == '100'
+        run: gh release edit "v$VERSION" --prerelease=false --latest

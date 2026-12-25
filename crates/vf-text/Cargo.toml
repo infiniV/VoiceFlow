@@ -1,0 +1,14 @@
+[package]
+name = "vf-text"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+vf-core.workspace = true
+
+[dev-dependencies]
+vf-store = { path = "../vf-store" }
+
+[lints]
+workspace = true

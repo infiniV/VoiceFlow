@@ -1,0 +1,19 @@
+[package]
+name = "vf-meetings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+vf-core.workspace = true
+anyhow.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt", "time", "macros"] }
+
+[dev-dependencies]
+async-trait.workspace = true
+
+[lints]
+workspace = true

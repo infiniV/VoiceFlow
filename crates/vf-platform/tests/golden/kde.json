@@ -1,0 +1,69 @@
+{
+  "caps": {
+    "os": "Linux",
+    "session": {
+      "Wayland": {
+        "compositor": "Kde"
+      }
+    },
+    "flatpak": false,
+    "hotkey": [
+      "Portal",
+      "CompositorBind"
+    ],
+    "inject": [
+      "Uinput"
+    ],
+    "clipboard": [
+      "DataControl",
+      "X11"
+    ],
+    "overlay": "LayerShell",
+    "tray": true,
+    "loopback": true
+  },
+  "rows": [
+    {
+      "capability": "hotkey",
+      "method": "Portal",
+      "state": "Degraded",
+      "why": "VoiceFlow can't ask KDE for Ctrl+Super. Pick a key like F9 instead.",
+      "fix": null
+    },
+    {
+      "capability": "paste",
+      "method": "Uinput",
+      "state": "Ok",
+      "why": "Works.",
+      "fix": null
+    },
+    {
+      "capability": "clipboard",
+      "method": "DataControl",
+      "state": "Ok",
+      "why": "Works.",
+      "fix": null
+    },
+    {
+      "capability": "overlay",
+      "method": "LayerShell",
+      "state": "Ok",
+      "why": "Works. It never takes clicks or typing from other apps.",
+      "fix": null
+    },
+    {
+      "capability": "tray",
+      "method": "StatusNotifierItem",
+      "state": "Ok",
+      "why": "Works.",
+      "fix": null
+    },
+    {
+      "capability": "loopback",
+      "method": null,
+      "state": "Ok",
+      "why": "Works. Meetings can record what the computer plays.",
+      "fix": null
+    }
+  ]
+}

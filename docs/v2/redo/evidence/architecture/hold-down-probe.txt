@@ -1,0 +1,4 @@
+PROBE t=0 HoldDown: Idle -> Recording { s: SessionId(1), mode: Hold, since_ms: 0 } hold_down=true effects=3
+PROBE t=4000 HoldUp: Recording { s: SessionId(1), mode: Hold, since_ms: 0 } -> Transcribing { s: SessionId(1) } hold_down=false effects=3
+PROBE t=4000 HoldDown: Transcribing { s: SessionId(1) } -> Transcribing { s: SessionId(1) } hold_down=true effects=1
+PROBE while the text is delivered: phase=Transcribing { s: SessionId(1) } hold_down=true

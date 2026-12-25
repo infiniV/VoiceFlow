@@ -1,0 +1,14 @@
+PASS deb 39 MB
+FAIL AppImage 133 MB > 120
+FAIL needs GLIBC_2.43, newer than 2.36
+FAIL deb links libgtk-layer-shell.so.0 but does not depend on libgtk-layer-shell0
+PASS deb declares libgtk-3-0
+FAIL deb links libpipewire-0.3.so.0 but does not depend on libpipewire-0.3-0
+FAIL deb links libasound.so.2 but does not depend on libasound2
+PASS deb declares libwebkit2gtk-4.1-0
+FAIL deb has no description
+PASS deb: one Vulkan backend
+FAIL squashfs-root: 2 copies of libggml-vulkan.so
+FAIL AppImage bundles libvulkan.so.1
+PASS AppImage leaves libwayland-client.so* to the system
+FAIL AppImage bundles libwayland-egl.so.1

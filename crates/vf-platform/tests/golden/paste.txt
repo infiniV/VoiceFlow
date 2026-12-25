@@ -1,0 +1,42 @@
+GNOME [Uinput, RemoteDesktop] works=true rule=true
+  Works. In an app GNOME can't name, such as a browser, the text also stays on the clipboard.
+  None
+GNOME [RemoteDesktop] works=true rule=false
+  Works. GNOME shows its sharing sign for a while after each paste. In an app GNOME can't name, such as a browser, the text also stays on the clipboard.
+  None
+GNOME [RemoteDesktop] works=false rule=false
+  GNOME has to agree once before VoiceFlow can paste. Until then it copies the text and you paste it.
+  Some("Allow pasting")
+GNOME [Uinput, RemoteDesktop] works=false rule=true
+  GNOME has to agree once before VoiceFlow can paste. Until then it copies the text and you paste it.
+  Some("Allow pasting")
+GNOME [Uinput] works=false rule=true
+  Your keyboard layouts have the V key in different places, and VoiceFlow can't tell which one is on. So it copies the text and you paste it.
+  None
+GNOME [] works=false rule=true
+  Pasting is set up but not switched on yet, so VoiceFlow copies the text and you paste it.
+  Some("Log out and back in once. If that doesn't help, run this and start VoiceFlow again")
+GNOME [] works=false rule=false
+  VoiceFlow can't press the paste keys here, so it copies the text and you paste it.
+  Some("Install VoiceFlow's deb or rpm, or run this and start VoiceFlow again. Every app you run can then press keys")
+KDE [Uinput, RemoteDesktop] works=true rule=true
+  Works.
+  None
+KDE [RemoteDesktop] works=true rule=false
+  Works. KDE may show a message when VoiceFlow pastes.
+  None
+KDE [RemoteDesktop] works=false rule=false
+  KDE has to agree once before VoiceFlow can paste. Until then it copies the text and you paste it.
+  Some("Allow pasting")
+KDE [Uinput, RemoteDesktop] works=false rule=true
+  KDE has to agree once before VoiceFlow can paste. Until then it copies the text and you paste it.
+  Some("Allow pasting")
+KDE [Uinput] works=false rule=true
+  Your keyboard layouts have the V key in different places, and VoiceFlow can't tell which one is on. So it copies the text and you paste it.
+  None
+KDE [] works=false rule=true
+  Pasting is set up but not switched on yet, so VoiceFlow copies the text and you paste it.
+  Some("Log out and back in once. If that doesn't help, run this and start VoiceFlow again")
+KDE [] works=false rule=false
+  VoiceFlow can't press the paste keys here, so it copies the text and you paste it.
+  Some("Install VoiceFlow's deb or rpm, or run this and start VoiceFlow again. Every app you run can then press keys")

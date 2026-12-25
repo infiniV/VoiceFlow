@@ -1,0 +1,82 @@
+{
+  "caps": {
+    "os": "Linux",
+    "session": {
+      "Wayland": {
+        "compositor": "Gnome"
+      }
+    },
+    "flatpak": false,
+    "hotkey": [
+      "Portal",
+      "CompositorBind"
+    ],
+    "inject": [
+      "RemoteDesktop"
+    ],
+    "clipboard": [
+      "X11"
+    ],
+    "overlay": "None",
+    "tray": false,
+    "loopback": true
+  },
+  "rows": [
+    {
+      "capability": "hotkey",
+      "method": "Portal",
+      "state": "Degraded",
+      "why": "VoiceFlow can't ask GNOME for Ctrl+Super. Pick a key like F9 instead.",
+      "fix": null
+    },
+    {
+      "capability": "paste",
+      "method": "RemoteDesktop",
+      "state": "Missing",
+      "why": "GNOME has to agree once before VoiceFlow can paste. Until then it copies the text and you paste it.",
+      "fix": {
+        "Allow": {
+          "label": "Allow pasting"
+        }
+      }
+    },
+    {
+      "capability": "clipboard",
+      "method": "X11",
+      "state": "Degraded",
+      "why": "Works, by an older route that a few apps may miss.",
+      "fix": null
+    },
+    {
+      "capability": "overlay",
+      "method": "None",
+      "state": "Missing",
+      "why": "This desktop can't show the pill on top of other windows. Dictation works without it.",
+      "fix": {
+        "Link": {
+          "label": "About this limit in GNOME",
+          "url": "https://wayland.app/protocols/wlr-layer-shell-unstable-v1"
+        }
+      }
+    },
+    {
+      "capability": "tray",
+      "method": null,
+      "state": "Missing",
+      "why": "This desktop has no tray, so there is no VoiceFlow icon.",
+      "fix": {
+        "Link": {
+          "label": "Add a tray to GNOME (AppIndicator extension)",
+          "url": "https://extensions.gnome.org/extension/615/appindicator-support/"
+        }
+      }
+    },
+    {
+      "capability": "loopback",
+      "method": null,
+      "state": "Ok",
+      "why": "Works. Meetings can record what the computer plays.",
+      "fix": null
+    }
+  ]
+}

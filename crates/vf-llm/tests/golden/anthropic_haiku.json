@@ -1,0 +1,8 @@
+{
+  "model": "claude-haiku-5-5",
+  "max_tokens": 300,
+  "system": "You clean up text.",
+  "messages": [{ "role": "user", "content": "hello world" }],
+  "thinking": { "type": "disabled" },
+  "output_config": { "effort": "low" }
+}

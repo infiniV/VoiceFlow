@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=VoiceFlow
+GenericName=Dictation
+Comment={{comment}}
+Exec={{exec}}
+Icon={{icon}}
+Terminal=false
+Categories=Utility;Accessibility;
+Keywords=dictation;voice;speech;transcribe;meeting;
+StartupWMClass=voiceflow

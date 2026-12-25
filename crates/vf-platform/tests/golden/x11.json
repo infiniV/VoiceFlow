@@ -1,0 +1,78 @@
+{
+  "caps": {
+    "os": "Linux",
+    "session": {
+      "X11": {
+        "wm": "i3"
+      }
+    },
+    "flatpak": false,
+    "hotkey": [
+      "X11",
+      "CompositorBind"
+    ],
+    "inject": [
+      "XTest"
+    ],
+    "clipboard": [
+      "X11"
+    ],
+    "overlay": "None",
+    "tray": false,
+    "loopback": true
+  },
+  "rows": [
+    {
+      "capability": "hotkey",
+      "method": "X11",
+      "state": "Ok",
+      "why": "Works. Tap it or hold it.",
+      "fix": null
+    },
+    {
+      "capability": "paste",
+      "method": "XTest",
+      "state": "Ok",
+      "why": "Works.",
+      "fix": null
+    },
+    {
+      "capability": "clipboard",
+      "method": "X11",
+      "state": "Ok",
+      "why": "Works.",
+      "fix": null
+    },
+    {
+      "capability": "overlay",
+      "method": "None",
+      "state": "Missing",
+      "why": "This desktop can't show the pill on top of other windows. Dictation works without it.",
+      "fix": {
+        "Link": {
+          "label": "About what the pill needs",
+          "url": "https://github.com/wmww/gtk-layer-shell"
+        }
+      }
+    },
+    {
+      "capability": "tray",
+      "method": null,
+      "state": "Missing",
+      "why": "This desktop has no tray, so there is no VoiceFlow icon.",
+      "fix": {
+        "Link": {
+          "label": "If you have a tray and the icon is missing, run snixembed",
+          "url": "https://git.sr.ht/~steef/snixembed"
+        }
+      }
+    },
+    {
+      "capability": "loopback",
+      "method": null,
+      "state": "Ok",
+      "why": "Works. Meetings can record what the computer plays.",
+      "fix": null
+    }
+  ]
+}

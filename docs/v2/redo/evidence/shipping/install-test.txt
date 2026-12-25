@@ -1,0 +1,13 @@
+== docker.io/library/debian:12
+debconf: delaying package configuration, since apt-utils is not installed
+install-test: deb installs, all libraries resolve
+== docker.io/library/ubuntu:24.04
+Copying config sha256:6226d003cc97b3276d3822186efd8a17356b0c186e7210dd1fd8fc71d2ec1969
+Writing manifest to image destination
+debconf: delaying package configuration, since apt-utils is not installed
+install-test: deb installs, all libraries resolve
+== docker.io/library/fedora:latest
+[283/283] Installing dconf-0:51.0-1.fc4 100% | 192.5 KiB/s | 319.8 KiB |  00m02s
+Warning: skipped OpenPGP checks for 281 packages from repositories: @commandline, fedora, fedora-cisco-openh264, updates
+Complete!
+install-test: rpm installs, all libraries resolve

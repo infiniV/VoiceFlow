@@ -1,0 +1,224 @@
+== a-operator.lua
+ Ctrl+Super, Super released first
+  Ctrl    down ->
+  Super   down -> PRESSED
+  Super   up   ->
+  Ctrl    up   ->
+ Ctrl+Super, Ctrl released first
+  Ctrl    down ->
+  Super   down -> PRESSED
+  Ctrl    up   ->
+  Super   up   ->
+ Super then Ctrl
+  Super   down ->
+  Ctrl    down ->
+  Ctrl    up   ->
+  Super   up   ->
+ Super+F9, F9 released first
+  Super   down ->
+  F9      down -> PRESSED
+  F9      up   -> RELEASED RELEASED
+  Super   up   ->
+ Super+F9, Super released first
+  Super   down ->
+  F9      down -> PRESSED
+  Super   up   ->
+  F9      up   ->
+== b-single.lua
+ Ctrl+Super, Super released first
+  Ctrl    down ->
+  Super   down -> PRESSED
+  Super   up   ->
+  Ctrl    up   ->
+ Ctrl+Super, Ctrl released first
+  Ctrl    down ->
+  Super   down -> PRESSED
+  Ctrl    up   ->
+  Super   up   ->
+ Super then Ctrl
+  Super   down ->
+  Ctrl    down ->
+  Ctrl    up   ->
+  Super   up   ->
+ Super+F9, F9 released first
+  Super   down ->
+  F9      down -> PRESSED
+  F9      up   -> RELEASED
+  Super   up   ->
+ Super+F9, Super released first
+  Super   down ->
+  F9      down -> PRESSED
+  Super   up   ->
+  F9      up   ->
+== c-snippet.lua
+ Ctrl+Super, Super released first
+  Ctrl    down ->
+  Super   down -> PRESSED
+  Super   up   -> RELEASED
+  Ctrl    up   ->
+ Ctrl+Super, Ctrl released first
+  Ctrl    down ->
+  Super   down -> PRESSED
+  Ctrl    up   ->
+  Super   up   ->
+ Super then Ctrl
+  Super   down ->
+  Ctrl    down -> PRESSED
+  Ctrl    up   -> RELEASED
+  Super   up   ->
+ Super+F9, F9 released first
+  Super   down ->
+  F9      down ->
+  F9      up   ->
+  Super   up   ->
+ Super+F9, Super released first
+  Super   down ->
+  F9      down ->
+  Super   up   ->
+  F9      up   ->
+== d-ignoremods.lua
+ Ctrl+Super, Super released first
+  Ctrl    down ->
+  Super   down -> PRESSED
+  Super   up   -> RELEASED
+  Ctrl    up   -> RELEASED
+ Ctrl+Super, Ctrl released first
+  Ctrl    down ->
+  Super   down -> PRESSED
+  Ctrl    up   -> RELEASED
+  Super   up   -> RELEASED
+ Super then Ctrl
+  Super   down ->
+  Ctrl    down -> PRESSED
+  Ctrl    up   -> RELEASED
+  Super   up   -> RELEASED
+ Super+F9, F9 released first
+  Super   down ->
+  F9      down -> PRESSED
+  F9      up   -> RELEASED RELEASED
+  Super   up   -> RELEASED
+ Super+F9, Super released first
+  Super   down ->
+  F9      down -> PRESSED
+  Super   up   -> RELEASED
+  F9      up   -> RELEASED
+== e-legacy.conf
+ Ctrl+Super, Super released first
+  Ctrl    down ->
+  Super   down -> PRESSED
+  Super   up   -> RELEASED
+  Ctrl    up   ->
+ Ctrl+Super, Ctrl released first
+  Ctrl    down ->
+  Super   down -> PRESSED
+  Ctrl    up   ->
+  Super   up   -> RELEASED
+ Super then Ctrl
+  Super   down ->
+  Ctrl    down ->
+  Ctrl    up   ->
+  Super   up   ->
+ Super+F9, F9 released first
+  Super   down ->
+  F9      down -> PRESSED
+  F9      up   -> RELEASED
+  Super   up   ->
+ Super+F9, Super released first
+  Super   down ->
+  F9      down -> PRESSED
+  Super   up   ->
+  F9      up   -> RELEASED
+== f-hotkey-protocol.lua (vicinae_hotkey_v1, no user binds)
+ [Ctrl+Super_L bound]
+ [Super+Control_L bound]
+ [Super+F9 bound]
+ Ctrl+Super, Super released first
+  Ctrl    down ->
+  Super   down -> hk-pressed
+  Super   up   -> hk-released
+  Ctrl    up   ->
+ Ctrl+Super, Ctrl released first
+  Ctrl    down ->
+  Super   down -> hk-pressed
+  Ctrl    up   ->
+  Super   up   -> hk-released
+ Super then Ctrl
+  Super   down ->
+  Ctrl    down -> hk-pressed
+  Ctrl    up   -> hk-released
+  Super   up   ->
+ Super+F9, F9 released first
+  Super   down ->
+  F9      down -> hk-pressed
+  F9      up   -> hk-released
+  Super   up   ->
+ Super+F9, Super released first
+  Super   down ->
+  F9      down -> hk-pressed
+  Super   up   ->
+  F9      up   -> hk-released
+== a-operator.lua + vicinae_hotkey_v1
+ [Ctrl+Super_L denied 0: the combination is reserved by a compositor keybind (__lua, 5)]
+ [Super+Control_L bound]
+ [Super+F9 denied 0: the combination is reserved by a compositor keybind (__lua, 9)]
+ Ctrl+Super, Super released first
+  Ctrl    down ->
+  Super   down -> PRESSED
+  Super   up   ->
+  Ctrl    up   ->
+ Ctrl+Super, Ctrl released first
+  Ctrl    down ->
+  Super   down -> PRESSED
+  Ctrl    up   ->
+== g-legacy-appsnippet.conf
+ Ctrl+Super, Super released first
+  Ctrl    down ->
+  Super   down -> PRESSED
+  Super   up   -> RELEASED RELEASED
+  Ctrl    up   ->
+ Ctrl+Super, Ctrl released first
+  Ctrl    down ->
+  Super   down -> PRESSED
+  Ctrl    up   ->
+  Super   up   -> RELEASED
+ Super then Ctrl
+  Super   down ->
+  Ctrl    down ->
+  Ctrl    up   ->
+  Super   up   ->
+ Super+F9, F9 released first
+  Super   down ->
+  F9      down -> PRESSED PRESSED
+  F9      up   -> RELEASED RELEASED
+  Super   up   ->
+ Super+F9, Super released first
+  Super   down ->
+  F9      down -> PRESSED PRESSED
+  Super   up   ->
+  F9      up   -> RELEASED RELEASED
+== h-safe-snippet.lua
+ Ctrl+Super, Super released first
+  Ctrl    down ->
+  Super   down -> PRESSED
+  Super   up   -> RELEASED
+  Ctrl    up   -> RELEASED
+ Ctrl+Super, Ctrl released first
+  Ctrl    down ->
+  Super   down -> PRESSED
+  Ctrl    up   -> RELEASED
+  Super   up   -> RELEASED
+ Super then Ctrl
+  Super   down ->
+  Ctrl    down ->
+  Ctrl    up   -> RELEASED
+  Super   up   -> RELEASED
+ Super+F9, F9 released first
+  Super   down ->
+  F9      down ->
+  F9      up   ->
+  Super   up   -> RELEASED
+ Super+F9, Super released first
+  Super   down ->
+  F9      down ->
+  Super   up   -> RELEASED
+  F9      up   ->

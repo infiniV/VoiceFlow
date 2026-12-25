@@ -1,0 +1,47 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "app/src-tauri"]
+
+[workspace.package]
+version = "2.0.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.88"
+
+[workspace.dependencies]
+vf-core = { path = "crates/vf-core" }
+vf-net = { path = "crates/vf-net" }
+anyhow = "1"
+async-trait = "0.1.92"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+specta = { version = "=2.0.0-rc.29", features = ["derive"] }
+tokio = { version = "1.55.0", features = ["sync"] }
+log = "0.4"
+
+# Every member opts in with `[lints] workspace = true`; scripts/lint-repo.mjs fails if one doesn't.
+[workspace.lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+# `#[allow(...)]` must say why: `#[allow(dead_code, reason = "...")]`.
+allow_attributes_without_reason = "deny"
+# Library and app code logs through `log`; binaries and examples that print opt out at the top of the file.
+print_stdout = "deny"
+print_stderr = "deny"
+
+# The two-hour recorder simulation (vf-meetings/tests/recorder.rs) takes 9 s unoptimized, 4 s at opt-level 1.
+# Set on dev, which test inherits, so `cargo build` reuses the libraries `cargo test` compiled.
+[profile.dev.package.vf-meetings]
+opt-level = 1
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+panic = "unwind"
+
+[profile.release-fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+strip = false

@@ -1,0 +1,43 @@
+== rules::apply with default settings
+  The trial period ends on Friday.
+    -> The trial. Ends on Friday.
+  Add a colon after the key and a comma after the value.
+    -> Add a: after the key and a, after the value.
+  Remove the trailing comma in package.json.
+    -> Remove the trailing, in package.json.
+  Split on the comma, then trim each part.
+    -> Split on the, then trim each part.
+  Print a new line after each row.
+    -> Print a\nAfter each row.
+  The new line item needs a price.
+    -> The\nItem needs a price.
+  Use a 5 mm drill bit.
+    -> Use a 5 drill bit.
+  The ER was full.
+    -> The was full.
+  Scratch that itch with a small refactor.
+    -> Itch with a small refactor.
+  Refactor the parser. Fix the tests. No wait, scratch that. Only fix the tests.
+    -> Refactor the parser. Fix the tests. Only fix the tests.
+  Run it on src slash main dot rs with dash dash verbose.
+    -> Run it on src slash main dot rs with dash dash verbose.
+  Uh, I think, um, we should, you know, ship it.
+    -> I think, we should, you know, ship it.
+  Add a question mark icon to the toolbar.
+    -> Add a? Icon to the toolbar.
+== one history edit, then the next dictation
+  edit [Put it over their.] => [Put it over there.]  rules=1  next [Their tests are failing.] -> [There tests are failing.]
+  edit [I want to by it.] => [I want to buy it.]  rules=0  next [Sort by date and group by user.] -> [Sort by date and group by user.]
+  edit [Merge the to branches.] => [Merge the two branches.]  rules=0  next [I want to go to the store.] -> [I want to go to the store.]
+  edit [Check the right path.] => [Check the write path.]  rules=1  next [Is that the right answer?] -> [Is that the write answer?]
+  edit [Update the red model.] => [Update the read model.]  rules=1  next [Make the button red.] -> [Make the button read.]
+  edit [The affect is small.] => [The effect is small.]  rules=1  next [Does this affect users?] -> [Does this effect users?]
+  edit [Use cloud code here.] => [Use Claude Code here.]  rules=1  next [Our cloud code runs on AWS.] -> [Our Claude Code runs on AWS.]
+  edit [Ask clawed about it.] => [Ask Claude about it.]  rules=1  next [The cat clawed the sofa.] -> [The cat Claude the sofa.]
+  edit [Use the cloud model.] => [Use the Claude model.]  rules=1  next [Deploy to the cloud.] -> [Deploy to the Claude.]
+  edit [Fix the form.] => [Fix the from.]  rules=1  next [Submit the form.] -> [Submit the from.]
+  edit [Then we ship.] => [Than we ship.]  rules=1  next [Then run the tests.] -> [Than run the tests.]
+  edit [Use tokyo for async.] => [Use tokio for async.]  rules=1  next [I am flying to Tokyo.] -> [I am flying to Tokio.]
+  edit [Open the superbase dashboard.] => [Open the Supabase dashboard.]  rules=1  next [Superbase is down.] -> [Supabase is down.]
+  edit [Delete the cash.] => [Delete the cache.]  rules=1  next [Pay in cash.] -> [Pay in cache.]
+exit 0

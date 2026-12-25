@@ -1,0 +1,18 @@
+grace 0: n=30 deliver() p50 16.8 ms; bytes in the terminal p50 18.3 p95 46.1 max NaN ms
+grace 150: n=30 deliver() p50 162.8 ms; bytes in the terminal p50 164.1 p95 167.5 max 168.8 ms
+Ctrl+Super still held, virtual-keyboard chord: terminal got "\u{1b}[2;14~"
+Ctrl+Super still held, Hyprland send_shortcut: "ok", terminal got "DICTATED"
+target frozen for 1.8 s: deliver said Pasted, terminal got ""
+clipboard manager reading, target 0.5 s late, grace 0: terminal got ""
+clipboard manager reading, target 0.5 s late, grace 150: terminal got ""
+another app copies during the modifier wait: Pasted { method: VirtualKeyboard }, terminal got "SELECTED-WHILE-WAITING"
+focus moves during the modifier wait: Pasted { method: VirtualKeyboard }, intended "", other window "DICTATED"
+grace 0: n=30 deliver() p50 12.8 ms; bytes in the terminal p50 14.5 p95 18.2 max 32.0 ms
+grace 150: n=30 deliver() p50 162.9 ms; bytes in the terminal p50 164.8 p95 166.7 max 172.3 ms
+Ctrl+Super still held, virtual-keyboard chord: terminal got "\u{1b}[2;14~"
+Ctrl+Super still held, Hyprland send_shortcut: "ok", terminal got "DICTATED"
+target frozen for 1.8 s: deliver said Pasted, terminal got ""
+clipboard manager reading, target 0.5 s late, grace 0: terminal got ""
+clipboard manager reading, target 0.5 s late, grace 150: terminal got ""
+another app copies during the modifier wait: Pasted { method: VirtualKeyboard }, terminal got "SELECTED-WHILE-WAITING"
+focus moves during the modifier wait: Pasted { method: VirtualKeyboard }, intended "", other window "DICTATED"

@@ -1,0 +1,33 @@
+[package]
+name = "vf-platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# Overlay as a wlr layer surface through a direct FFI binding to libgtk-layer-shell (the gtk-layer-shell crate
+# pins gtk 0.18; Tauri 2.13 links gtk 0.19). Needs gtk-layer-shell-0 at build time; release builds enable it.
+layer-shell = []
+
+[dependencies]
+vf-core.workspace = true
+vf-input = { path = "../vf-input" }
+anyhow.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
+webkit2gtk-sys = "3.1"
+libc = "0.2"
+wayland-client = "0.31"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
+
+[lints]
+workspace = true

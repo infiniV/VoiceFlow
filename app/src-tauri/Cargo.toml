@@ -1,0 +1,65 @@
+[package]
+name = "voiceflow"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+default-run = "voiceflow"
+
+[lib]
+name = "voiceflow_lib"
+crate-type = ["rlib"]
+
+[features]
+default = ["updater"]
+# Looks for new versions and installs them. A package manager that does this itself (AUR, Nix) builds with
+# `--no-default-features`, and then none of it is in the program.
+updater = ["dep:vf-update"]
+# Serve the built frontend (`app/dist`) instead of `devUrl`; `tauri build` turns this on.
+custom-protocol = ["tauri/custom-protocol"]
+e2e = ["vf-output/file-sink", "vf-stt/e2e"]
+layer-shell = ["vf-platform/layer-shell"]
+# Vulkan STT with dynamic ggml backends. The direct transcribe-cpp dependency exists only so build.rs receives
+# DEP_TRANSCRIBE_CPP_RUNTIME_DIR / _MODULE_DIR and can place the libraries beside the executable.
+vulkan = ["vf-stt/vulkan", "dep:transcribe-cpp"]
+
+[build-dependencies]
+tauri-build = { version = "2.8.1", features = [] }
+
+[dependencies]
+transcribe-cpp = { version = "0.6.0", default-features = false, optional = true }
+vf-core.workspace = true
+vf-net.workspace = true
+vf-context = { path = "../../crates/vf-context" }
+vf-audio = { path = "../../crates/vf-audio" }
+vf-input = { path = "../../crates/vf-input" }
+vf-llm = { path = "../../crates/vf-llm" }
+vf-meetings = { path = "../../crates/vf-meetings" }
+vf-output = { path = "../../crates/vf-output" }
+vf-platform = { path = "../../crates/vf-platform" }
+vf-store = { path = "../../crates/vf-store" }
+vf-stt = { path = "../../crates/vf-stt" }
+vf-text = { path = "../../crates/vf-text" }
+vf-update = { path = "../../crates/vf-update", optional = true }
+anyhow.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+specta.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "process", "time"] }
+tauri = { version = "2.13.1", features = ["tray-icon", "image-png", "protocol-asset", "specta"] }
+tauri-specta = { version = "=2.0.0-rc.30", features = ["derive", "typescript"] }
+specta-typescript = "0.0.16"
+tauri-plugin-single-instance = "2.5.5"
+tauri-plugin-autostart = "2.7.0"
+tauri-plugin-dialog = "2.9.0"
+tauri-plugin-log = "2.10.2"
+dirs = "6"
+time = { version = "0.3", features = ["formatting", "macros"] }
+uuid = { version = "1.30", features = ["v7"] }
+
+[dev-dependencies]
+hound = "3.5.1"
+tempfile = "3"
+
+[lints]
+workspace = true

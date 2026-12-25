@@ -1,0 +1,207 @@
+#!/usr/bin/env bash
+# Drive one headless VoiceFlow instance (cargo feature `e2e`) with nothing on the operator's screen or speakers.
+#
+#   scripts/vf-agent build                     cargo build of the e2e app (VF_AGENT_PROFILE, default dev)
+#   scripts/vf-agent start [DATA]              new instance on DATA (default: a fresh /tmp/vf-agent.XXXXXX); prints DATA=
+#   scripts/vf-agent doctor [DATA]             read-only: is this instance ours, alive, headless and isolated?
+#   scripts/vf-agent call <cmd> ['<json>']     run a command in the instance, print {"ok":..} / {"err":..}
+#   scripts/vf-agent wait <Event> [--contains s]... [--since N] [--timeout S]
+#   scripts/vf-agent mark                      the current events.jsonl line count, for `wait --since`
+#   scripts/vf-agent ptt start --audio-file <wav> | ptt stop | ptt cancel
+#   scripts/vf-agent collect <DEST> [DATA]     copy logs, events, sink, DB views and file list into DEST (evidence)
+#   scripts/vf-agent stop [DATA]               quit the instance and kill only the PIDs `start` recorded
+#
+# DATA comes from the argument, else $VF_AGENT_DATA. Every call talks to $DATA/e2e/control.sock, so two instances on
+# two data dirs never cross. Isolation: a private broadway display (no window can reach the compositor), a private
+# D-Bus session (no tray, portal or single-instance collision), WAYLAND_DISPLAY/DISPLAY unset, and the app's
+# own --headless (no tray, windows, hotkeys, mic, cues, v1 import; output to $DATA/e2e/delivered.txt).
+#
+# Env: VF_AGENT_BIN (binary), CARGO_TARGET_DIR, VF_AGENT_PROFILE, VF_AGENT_FEATURES (more for `build`), VF_AGENT_SPEECH_MODEL /
+# VF_AGENT_VAD_MODEL (linked into DATA/models at start; VF_AGENT_MODELS=0 skips), VOICEFLOW_LOG (debug for more).
+# scripts/ci/fetch-test-models.sh downloads both models and the test clip to where this script looks for them.
+set -uo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+PROFILE=${VF_AGENT_PROFILE:-dev}
+TARGET=${CARGO_TARGET_DIR:-$ROOT/target}
+case $PROFILE in dev) BIN_DEFAULT=$TARGET/debug/voiceflow ;; *) BIN_DEFAULT=$TARGET/$PROFILE/voiceflow ;; esac
+BIN=${VF_AGENT_BIN:-$BIN_DEFAULT}
+SPEECH_MODEL=${VF_AGENT_SPEECH_MODEL:-$HOME/.cache/voiceflow-test-models/cohere-transcribe-2.0-nano-Q4_K_M.gguf}
+SPEECH_FILE=cohere-transcribe-2.0-nano-Q4_K_M.gguf # catalog id cohere-2-nano-q4
+VAD_MODEL=${VF_AGENT_VAD_MODEL:-$HOME/.cache/voiceflow-test-models/silero-vad-v6.2-F32.gguf}
+VAD_FILE=silero-vad-v6.2-F32.gguf
+
+die() { echo "vf-agent: $*" >&2; exit 2; }
+data_arg() { D=${1:-${VF_AGENT_DATA:-}}; [ -n "$D" ] || die "no data dir (argument or VF_AGENT_DATA)"; }
+pidof_key() { sed -n "s/^$1=//p" "$D/e2e/pids" 2>/dev/null; }
+alive() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null; }
+# ours <pid> <cmdline substring>: alive AND still the process we recorded (guards against PID reuse or a wrong $!).
+ours() { alive "$1" && tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null | grep -qF -- "$2"; }
+# owns_display <pid> <n>: that process itself listens on display n. The socket is abstract (no file to test for), and
+# another run may hold the same display, so match the listening socket's inode against the process's own descriptors.
+owns_display() {
+  local ino
+  ino=$(awk -v s="broadway$(($2 + 1)).socket" '$6 == "01" && index($8, "@") == 1 && substr($8, length($8) - length(s) + 1) == s { print $7 }' /proc/net/unix)
+  [ -n "$ino" ] && find "/proc/$1/fd" -lname "socket:\\[$ino\\]" 2>/dev/null | grep -q .
+}
+vf() { VOICEFLOW_DATA_DIR=$D "$BIN" "$@"; }
+
+guard_default_dir() {
+  case $(realpath -m "$D") in
+    "$HOME/.VoiceFlow"* | "$HOME/.local/share/VoiceFlow"*) # with VoiceFlow-dev; the app itself refuses the first two
+      die "refusing the operator's real data dir $D" ;;
+  esac
+}
+
+cmd_build() {
+  # --workspace: the same library features as scripts/check.sh, so its build is reused.
+  (cd "$ROOT" && cargo build --workspace --bin voiceflow --profile "$PROFILE" --features "voiceflow/e2e${VF_AGENT_FEATURES:+,$VF_AGENT_FEATURES}") || die "build failed"
+  echo "BIN=$BIN"
+}
+
+cmd_start() {
+  [ -x "$BIN" ] || die "no binary at $BIN (run: scripts/vf-agent build)"
+  command -v broadwayd >/dev/null || die "broadwayd missing (gtk3 ships it); it gives GTK a display that is not the screen"
+  command -v dbus-run-session >/dev/null || die "dbus-run-session missing"
+  # A link to nothing would make the app download the model.
+  [ "${VF_AGENT_MODELS:-1}" = 0 ] || for f in "$SPEECH_MODEL" "$VAD_MODEL"; do
+    [ -f "$f" ] || die "no model at $f (run: scripts/ci/fetch-test-models.sh, or set VF_AGENT_SPEECH_MODEL and VF_AGENT_VAD_MODEL)"
+  done
+  if [ -n "${1:-}" ]; then D=$1; mkdir -p "$D"; else D=$(mktemp -d /tmp/vf-agent.XXXXXX); fi
+  D=$(realpath "$D")
+  guard_default_dir
+  if [ -f "$D/e2e/pids" ] && alive "$(pidof_key app)"; then die "an instance already runs on $D (pid $(pidof_key app))"; fi
+  mkdir -p "$D/models" "$D/e2e"
+  rm -f "$D/e2e/pids" "$D/e2e/instance.json"
+  if [ "${VF_AGENT_MODELS:-1}" != 0 ]; then
+    [ -e "$D/models/$SPEECH_FILE" ] || ln -s "$SPEECH_MODEL" "$D/models/$SPEECH_FILE"
+    [ -e "$D/models/$VAD_FILE" ] || ln -s "$VAD_MODEL" "$D/models/$VAD_FILE"
+  fi
+  local n bw got=
+  for n in $(seq 40 99); do
+    rm -f "$D/e2e/broadway-http.sock"
+    broadwayd -u "$D/e2e/broadway-http.sock" ":$n" >"$D/e2e/broadwayd.log" 2>&1 &
+    bw=$!
+    for _ in $(seq 1 50); do
+      owns_display "$bw" "$n" && { got=1; break; }
+      alive "$bw" || break
+      sleep 0.1
+    done
+    [ -n "$got" ] && break
+    alive "$bw" && kill "$bw"
+    grep -q "Address already in use" "$D/e2e/broadwayd.log" || break
+  done
+  [ -n "$got" ] || die "broadwayd :$n failed ($(cat "$D/e2e/broadwayd.log"))"
+  echo "broadwayd=$bw" >"$D/e2e/pids"
+  setsid env -u WAYLAND_DISPLAY -u DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE -u SWAYSOCK -u NIRI_SOCKET \
+    -u XDG_CURRENT_DESKTOP -u DBUS_SESSION_BUS_ADDRESS XDG_SESSION_TYPE=tty \
+    GDK_BACKEND=broadway BROADWAY_DISPLAY=":$n" NO_AT_BRIDGE=1 VOICEFLOW_DATA_DIR="$D" \
+    dbus-run-session -- "$BIN" --headless >"$D/e2e/app.log" 2>&1 </dev/null &
+  local sess=$!
+  echo "session=$sess" >>"$D/e2e/pids"
+  for _ in $(seq 1 300); do
+    grep -q "headless-ready" "$D/e2e/app.log" 2>/dev/null && [ -f "$D/e2e/instance.json" ] && break
+    alive "$sess" || break
+    sleep 0.1
+  done
+  if ! grep -q "headless-ready" "$D/e2e/app.log"; then
+    echo "vf-agent: no headless-ready line; last log lines:" >&2
+    tail -5 "$D/e2e/app.log" >&2
+    cmd_stop "$D" >/dev/null 2>&1
+    exit 1
+  fi
+  local app
+  app=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pid"])' "$D/e2e/instance.json")
+  echo "app=$app" >>"$D/e2e/pids"
+  echo "display=:$n" >>"$D/e2e/pids"
+  echo "DATA=$D"
+  grep -o "headless-ready.*" "$D/e2e/app.log" | head -1
+}
+
+cmd_doctor() {
+  data_arg "${1:-}"
+  local bad=0 app bw sess r env
+  ok() { echo "OK   $*"; }
+  no() { echo "FAIL $*"; bad=1; }
+  [ -f "$D/e2e/pids" ] && ok "pids file $D/e2e/pids" || { no "no $D/e2e/pids: not started by vf-agent"; return 1; }
+  app=$(pidof_key app) bw=$(pidof_key broadwayd) sess=$(pidof_key session)
+  ours "$app" --headless && ok "app pid $app alive ($(tr '\0' ' ' </proc/"$app"/cmdline 2>/dev/null))" || no "app pid ${app:-?} not running"
+  ours "$bw" broadwayd && ok "broadwayd pid $bw alive (display $(pidof_key display))" || no "broadwayd pid ${bw:-?} not running"
+  ours "$sess" dbus-run-session && ok "dbus-run-session pid $sess alive" || no "dbus-run-session pid ${sess:-?} not running"
+  r=$(vf e2e call ping 2>&1)
+  if echo "$r" | python3 -I -c "
+import json,sys; d=json.load(sys.stdin)['ok']
+assert d['pid']==$app and d['headless'] and d['gdk_backend']=='broadway' and not d['wayland_display'] and not d['display'], d
+print(d['version'], d['dbus_id'])" >/tmp/vf-agent-doctor.$$ 2>&1; then
+    ok "ping: version/dbus_id $(cat /tmp/vf-agent-doctor.$$), headless, broadway, no WAYLAND_DISPLAY/DISPLAY"
+  else
+    no "ping: $r"
+  fi
+  rm -f /tmp/vf-agent-doctor.$$
+  if alive "$app"; then
+    env=$(tr '\0' '\n' </proc/"$app"/environ)
+    echo "$env" | grep -qE '^(WAYLAND_DISPLAY|DISPLAY)=' && no "app environment has a real display" || ok "app environment has no real display"
+    [ "$(readlink -f "$(echo "$env" | sed -n 's/^VOICEFLOW_DATA_DIR=//p')")" = "$D" ] && ok "app data dir is $D" || no "app data dir differs"
+  fi
+  grep -E "ERROR|panicked" "$D/e2e/app.log" | tail -3 | sed 's/^/INFO app.log: /'
+  return $bad
+}
+
+cmd_stop() {
+  data_arg "${1:-}"
+  [ -f "$D/e2e/pids" ] || { echo "vf-agent: nothing recorded in $D/e2e/pids"; return 0; }
+  local app bw sess kids p
+  app=$(pidof_key app) bw=$(pidof_key broadwayd) sess=$(pidof_key session)
+  kids=""
+  ours "$app" --headless && kids=$(pgrep -P "$app" | tr '\n' ' ')
+  if ours "$app" --headless; then
+    timeout 5 env VOICEFLOW_DATA_DIR="$D" "$BIN" e2e call quit >/dev/null 2>&1
+    for _ in $(seq 1 30); do alive "$app" || break; sleep 0.1; done
+    ours "$app" --headless && kill "$app" 2>/dev/null
+    for _ in $(seq 1 30); do alive "$app" || break; sleep 0.1; done
+    ours "$app" --headless && kill -9 "$app" 2>/dev/null
+  fi
+  for p in $kids; do ours "$p" stt-worker && kill "$p" 2>/dev/null; done
+  for _ in $(seq 1 20); do alive "$sess" || break; sleep 0.1; done
+  ours "$sess" dbus-run-session && kill "$sess" 2>/dev/null
+  ours "$bw" broadwayd && kill "$bw" 2>/dev/null
+  sleep 0.2
+  local left=""
+  ours "$app" --headless && left="$left $app"
+  for p in $kids; do ours "$p" stt-worker && left="$left $p"; done
+  ours "$sess" dbus-run-session && left="$left $sess"
+  ours "$bw" broadwayd && left="$left $bw"
+  mv "$D/e2e/pids" "$D/e2e/pids.stopped"
+  rm -f "$D/e2e/control.sock" "$D/e2e/broadway-http.sock"
+  [ -z "$left" ] && echo "stopped: app=$app workers=[${kids% }] session=$sess broadwayd=$bw" || { echo "vf-agent: still alive:$left" >&2; return 1; }
+}
+
+cmd_collect() {
+  local dest=${1:-}
+  [ -n "$dest" ] || die "collect needs a destination directory"
+  data_arg "${2:-}"
+  mkdir -p "$dest"
+  cp -f "$D"/e2e/{app.log,events.jsonl,delivered.txt,instance.json,pids,pids.stopped} "$dest/" 2>/dev/null
+  (cd "$D" && find . -path ./models -prune -o -type f -printf '%s\t%p\n' | sort -k2) >"$dest/files.tsv"
+  if [ -S "$D/e2e/control.sock" ] && alive "$(pidof_key app)"; then
+    vf e2e call history_list '{"query":{"search":null,"offset":0,"limit":0}}' >"$dest/history.json" 2>&1
+    vf e2e call recordings_list >"$dest/recordings.json" 2>&1
+    vf e2e call dictionary_list >"$dest/dictionary.json" 2>&1
+    vf e2e call get_settings >"$dest/settings.json" 2>&1
+  fi
+  echo "evidence: $dest ($(ls "$dest" | wc -l) files)"
+}
+
+sub=${1:-}
+shift || true
+case $sub in
+  build) cmd_build ;;
+  start) cmd_start "${1:-}" ;;
+  doctor) cmd_doctor "${1:-}" ;;
+  stop) cmd_stop "${1:-}" ;;
+  collect) cmd_collect "${1:-}" "${2:-}" ;;
+  call) data_arg ""; vf e2e call "$@" ;;
+  wait) data_arg ""; vf e2e wait "$@" ;;
+  ptt) data_arg ""; vf ptt "$@" ;;
+  mark) data_arg ""; if [ -f "$D/e2e/events.jsonl" ]; then wc -l <"$D/e2e/events.jsonl"; else echo 0; fi ;;
+  *) sed -n '2,15p' "$0"; exit 2 ;;
+esac

@@ -1,0 +1,9 @@
+grace 0: n=30 deliver() p50 56.5 ms; bytes in the terminal p50 58.7 p95 117.7 max 141.1 ms
+grace 150: n=30 deliver() p50 172.6 ms; bytes in the terminal p50 174.6 p95 195.8 max 213.1 ms
+Ctrl+Super still held, virtual-keyboard chord: terminal got "\u{1b}[2;14~"
+Ctrl+Super still held, Hyprland send_shortcut: "ok", terminal got "DICTATED"
+target frozen for 1.8 s: deliver said Pasted, terminal got ""
+clipboard manager reading, target 0.5 s late, grace 0: terminal got ""
+clipboard manager reading, target 0.5 s late, grace 150: terminal got ""
+another app copies during the modifier wait: Pasted { method: VirtualKeyboard }, terminal got ""
+focus moves during the modifier wait: Pasted { method: VirtualKeyboard }, intended "", other window "DICTATED"

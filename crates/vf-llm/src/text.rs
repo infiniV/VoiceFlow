@@ -1,0 +1,228 @@
+use std::collections::HashSet;
+
+/// Largest relative change in word count the validator accepts.
+pub const MAX_WORD_DELTA: f64 = 0.40;
+
+/// Removes `<think>…</think>` blocks that local reasoning models (Qwen, DeepSeek on Ollama) put in `content`.
+pub fn strip_reasoning(s: &str) -> String {
+    let mut out = s;
+    let mut owned = String::new();
+    if let Some(end) = out.find("</think>")
+        && !out[..end].contains("<think>")
+    {
+        out = &out[end + "</think>".len()..];
+    }
+    while let Some(start) = out.find("<think>") {
+        owned.push_str(&out[..start]);
+        match out[start..].find("</think>") {
+            Some(end) => out = &out[start + end + "</think>".len()..],
+            None => {
+                out = "";
+                break;
+            }
+        }
+    }
+    owned.push_str(out);
+    owned.trim().to_owned()
+}
+
+/// Whitespace-separated words that contain at least one letter or digit.
+pub fn word_count(s: &str) -> usize {
+    s.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric)).count()
+}
+
+fn tokens(s: &str) -> Vec<String> {
+    s.split(|c: char| !(c.is_alphanumeric() || c == '\'' || c == '\u{2019}'))
+        .map(|t| t.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>())
+        .filter(|t| !t.is_empty())
+        .collect()
+}
+
+const FUNCTION_WORDS: &[&str] = &[
+    "a", "an", "the", "i", "me", "my", "mine", "we", "us", "our", "ours", "you", "your", "yours", "he", "him", "his",
+    "she", "her", "hers", "it", "its", "they", "them", "their", "theirs", "this", "that", "these", "those", "who",
+    "whom", "whose", "which", "what", "am", "is", "are", "was", "were", "be", "been", "being", "do", "does", "did",
+    "have", "has", "had", "will", "would", "shall", "should", "can", "could", "may", "might", "must", "to", "of", "in",
+    "on", "at", "by", "for", "with", "from", "into", "onto", "about", "as", "than", "then", "so", "and", "or", "but",
+    "if", "because", "also", "just", "there", "here", "up", "out", "all", "im", "ive", "id", "ill", "youre", "youve",
+    "youd", "youll", "hes", "shes", "itll", "thats", "theres", "whats", "lets", "were", "weve", "wed", "well",
+    "theyre", "theyve", "theyd", "theyll", "going", "want", "got", "kind", "sort", "let", "give", "okay", "ok", "yes",
+    "yeah", "please", "s", "t", "re", "ll", "ve", "d", "m",
+];
+
+const NEGATIONS: &[&str] = &[
+    "not", "no", "never", "dont", "doesnt", "didnt", "cant", "cannot", "wont", "wouldnt", "shouldnt", "couldnt",
+    "isnt", "arent", "wasnt", "werent", "havent", "hasnt", "hadnt", "mustnt", "neednt", "aint",
+];
+
+const NUMBER_WORDS: &[&str] = &[
+    "zero",
+    "oh",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+    "twelve",
+    "thirteen",
+    "fourteen",
+    "fifteen",
+    "sixteen",
+    "seventeen",
+    "eighteen",
+    "nineteen",
+    "twenty",
+    "thirty",
+    "forty",
+    "fifty",
+    "sixty",
+    "seventy",
+    "eighty",
+    "ninety",
+    "hundred",
+    "thousand",
+    "million",
+    "billion",
+    "first",
+    "second",
+    "third",
+    "fourth",
+    "fifth",
+    "sixth",
+    "seventh",
+    "eighth",
+    "ninth",
+    "tenth",
+    "half",
+    "quarter",
+    "dozen",
+    "percent",
+    "dollars",
+    "dollar",
+    "cents",
+    "euros",
+    "pounds",
+    "oclock",
+    "am",
+    "pm",
+    "point",
+];
+
+fn edit_distance(a: &[char], b: &[char]) -> usize {
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut cur = vec![0; b.len() + 1];
+    for (i, ca) in a.iter().enumerate() {
+        cur[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            cur[j + 1] = (prev[j] + usize::from(ca != cb)).min(prev[j + 1] + 1).min(cur[j] + 1);
+        }
+        std::mem::swap(&mut prev, &mut cur);
+    }
+    prev[b.len()]
+}
+
+fn similar(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    let (ca, cb): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let (short, long) = (ca.len().min(cb.len()), ca.len().max(cb.len()));
+    if short >= 4 && (a.starts_with(b) || b.starts_with(a)) {
+        return true;
+    }
+    if long < 4 {
+        return false;
+    }
+    edit_distance(&ca, &cb) <= 1 + (long - 4) / 5
+}
+
+/// Words in `output` the validator counts as added content: not in `input` (up to a typo, or as two or three joined
+/// input words), not in `vocabulary`, not a function word, not a negation unless `input` negates, and not a number
+/// unless `input` has one.
+pub fn novel_words(input: &str, output: &str, vocabulary: &[String]) -> Vec<String> {
+    let seq = tokens(input);
+    let set: HashSet<&str> = seq.iter().map(String::as_str).collect();
+    let vocab: HashSet<String> = vocabulary.iter().flat_map(|v| tokens(v)).collect();
+    let has_numbers = seq.iter().any(|t| t.chars().any(|c| c.is_ascii_digit()) || NUMBER_WORDS.contains(&t.as_str()));
+    let negates = seq.iter().any(|t| NEGATIONS.contains(&t.as_str()));
+    let joined: Vec<String> = (2..=3).flat_map(|n| seq.windows(n).map(|w| w.concat())).collect();
+
+    let mut novel = Vec::new();
+    let mut seen = HashSet::new();
+    for t in tokens(output) {
+        if !seen.insert(t.clone()) {
+            continue;
+        }
+        let ok = set.contains(t.as_str())
+            || vocab.contains(&t)
+            || FUNCTION_WORDS.contains(&t.as_str())
+            || (negates && NEGATIONS.contains(&t.as_str()))
+            || (has_numbers && (t.chars().any(|c| c.is_ascii_digit()) || NUMBER_WORDS.contains(&t.as_str())))
+            || seq.iter().any(|s| similar(&t, s))
+            || joined.iter().any(|j| similar(&t, j));
+        if !ok {
+            novel.push(t);
+        }
+    }
+    novel
+}
+
+/// [`crate::validate_cleanup`] with dictionary terms the output may introduce.
+///
+/// Rejects empty output, a word count that moved by more than [`MAX_WORD_DELTA`], and output with more than one
+/// novel word (see [`novel_words`]) per eight words. Short outputs (under eight words) may add none.
+pub fn validate_cleanup_with(input: &str, output: &str, vocabulary: &[String]) -> Result<(), String> {
+    let output = output.trim();
+    if output.is_empty() {
+        return Err("empty output".into());
+    }
+    let (wi, wo) = (word_count(input), word_count(output));
+    if wi == 0 {
+        return if wo == 0 { Ok(()) } else { Err("output for an empty input".into()) };
+    }
+    let delta = (wo as f64 - wi as f64).abs() / wi as f64;
+    if delta > MAX_WORD_DELTA {
+        return Err(format!("word count changed by {:.0}% ({wi} -> {wo} words)", delta * 100.0));
+    }
+    let novel = novel_words(input, output, vocabulary);
+    let allowed = tokens(output).len() / 8;
+    if novel.len() > allowed {
+        return Err(format!("adds words not in the input: {}", novel.join(", ")));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_reasoning_blocks() {
+        assert_eq!(strip_reasoning("<think>hmm\nok</think>\n\nHello there."), "Hello there.");
+        assert_eq!(strip_reasoning("lost opening</think> Done."), "Done.");
+        assert_eq!(strip_reasoning("A <think>x</think>B"), "A B");
+        assert_eq!(strip_reasoning("plain"), "plain");
+        assert_eq!(strip_reasoning("<think>never closed"), "");
+    }
+
+    #[test]
+    fn word_count_ignores_punctuation_only_tokens() {
+        assert_eq!(word_count("Hello , world - again."), 3);
+        assert_eq!(word_count("   "), 0);
+    }
+
+    #[test]
+    fn similar_words() {
+        assert!(similar("kubernetes", "kubernetis"));
+        assert!(similar("meeting", "meetings"));
+        assert!(similar("send", "sent"));
+        assert!(!similar("cat", "car"));
+        assert!(!similar("tuesday", "thursday"));
+    }
+}

@@ -1,0 +1,9 @@
+{
+  "model": "llama3.2",
+  "messages": [
+    { "role": "system", "content": "You clean up text." },
+    { "role": "user", "content": "hello world" }
+  ],
+  "stream": false,
+  "max_tokens": 300
+}
