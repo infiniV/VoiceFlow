@@ -82,6 +82,9 @@ scripts/agent-e2e.sh
 `scripts/vf-agent` drives one such app step by step. `.claude/skills/verify-voiceflow/SKILL.md` explains it, with a recipe
 for each feature.
 
+`scripts/ci/cross-check.sh` type-checks the Windows and macOS code on Linux, after
+`rustup target add x86_64-pc-windows-msvc aarch64-apple-darwin`. It links and runs nothing.
+
 If you change a command or a type the pages use, run `cargo test -p voiceflow --lib export_bindings`. It writes
 `app/src/lib/bindings.ts`. Do not edit that file by hand.
 
