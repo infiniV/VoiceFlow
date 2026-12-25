@@ -30,6 +30,11 @@
 It writes into the window you are in: a chat, a mail, an editor, a terminal with a coding agent. The pill at the edge of the
 screen shows that it hears you, with the last few words you said.
 
+<p align="center">
+  <a href="https://infiniv.github.io/VoiceFlow/#film"><img src="media/film.webp" alt="Play the film: Say the whole prompt out loud. A blue ball with a surprised face sits between the words" width="70%"></a>
+  <br><a href="https://infiniv.github.io/VoiceFlow/#film">VoiceFlow in 25 seconds, with sound</a>
+</p>
+
 ## What it does
 
 ### Long prompts, kept in full
