@@ -10,6 +10,10 @@ serde.workspace = true
 tokio = { workspace = true, features = ["macros"] }
 reqwest = { version = "0.13.5", features = ["json"] }
 
+# Used only where the system has no certificates of its own.
+[target.'cfg(target_os = "linux")'.dependencies]
+webpki-root-certs = "1"
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "time", "net", "io-util"] }
 
