@@ -88,20 +88,6 @@ impl std::error::Error for Error {
 
 pub struct Client(reqwest::Client);
 
-/// A small Linux system may have no certificates, and then no client can be made, which once ended the app at its start.
-/// Mozilla's list stands in for them.
-#[cfg(target_os = "linux")]
-fn with_own_roots(b: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
-    b.tls_certs_merge(
-        webpki_root_certs::TLS_SERVER_ROOT_CERTS.iter().filter_map(|c| reqwest::Certificate::from_der(c).ok()),
-    )
-}
-
-#[cfg(not(target_os = "linux"))]
-fn with_own_roots(b: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
-    b
-}
-
 impl Client {
     /// `connect`: how long a connection may take. `read`: how long a reply may pause, if there is a limit.
     pub fn new(connect: Duration, read: Option<Duration>) -> Client {
@@ -109,7 +95,9 @@ impl Client {
             let b = reqwest::Client::builder().user_agent(USER_AGENT).connect_timeout(connect);
             if let Some(read) = read { b.read_timeout(read) } else { b }
         };
-        Client(builder().build().or_else(|_| with_own_roots(builder()).build()).unwrap_or_default())
+        // A small Linux system may have no certificates, and then the first of these fails, which once ended the app at its
+        // start. The second trusts nobody: the app runs, and each request to a secure address fails with a reason.
+        Client(builder().build().or_else(|_| builder().tls_certs_only([]).build()).unwrap_or_default())
     }
 
     pub fn get(&self, url: &str) -> Request {

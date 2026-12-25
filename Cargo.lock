@@ -6106,7 +6106,6 @@ dependencies = [
  "reqwest",
  "serde",
  "tokio",
- "webpki-root-certs",
 ]
 
 [[package]]
