@@ -20,7 +20,7 @@ function clipboard() {
 }
 
 describe("This computer", () => {
-  it("has a report from every desktop", () => expect(reports.map((r) => r.desktop).sort()).toEqual(["gnome", "gnome-asks", "hyprland", "hyprland-0.56", "hyprland-0.56-refused", "hyprland-0.57", "kde", "macos", "macos-blocked", "sway", "windows", "x11"]));
+  it("has a report from every desktop", () => expect(reports.map((r) => r.desktop).sort()).toEqual(["gnome", "gnome-asks", "hyprland", "hyprland-0.56", "hyprland-0.56-refused", "hyprland-0.57", "kde", "macos", "macos-blocked", "niri", "sway", "windows", "x11"]));
 
   it.each(reports)("speaks plainly on $desktop", async ({ report }) => {
     const { container } = renderRoute("/settings/computer", { override: { getCapabilities: () => report } });

@@ -102,7 +102,8 @@ if [ "$names" = 2 ]; then ok "each has its own name on the bus"; else no "$names
 both=$(comm -12 <(open_files "$rp") <(open_files "$dp"))
 if [ -n "$(open_files "$rp")" ] && [ -z "$both" ]; then ok "no file is open in both"; else no "open in both: $both"; fi
 
-"${clean[@]}" "$dev" e2e call reset_all '{"confirm":"RESET"}' >/dev/null || no "dev: erase everything failed"
+erased=$("${clean[@]}" "$dev" e2e call reset_all '{"confirm":"RESET","models":true}' 2>&1 || true)
+if [ "$erased" = '{"ok":{"left":[]}}' ]; then ok "dev: erases everything"; else no "dev: erase everything failed: $erased"; fi
 "${clean[@]}" "$dev" e2e call quit >/dev/null || true
 sleep 1
 after=$(snapshot)
