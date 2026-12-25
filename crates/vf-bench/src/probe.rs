@@ -19,11 +19,15 @@ impl Vad {
         Ok(Vad { frame: model.vad_info()?.frame_samples.max(1) as usize, session: model.vad_session()? })
     }
 
+    fn scores(&mut self, pcm: &[f32]) -> Result<Vec<f32>> {
+        self.session.stream_reset();
+        Ok(self.session.stream_feed(pcm)?.probs)
+    }
+
     /// Runs of frames the detector scores as speech, as sample ranges.
     pub fn speech(&mut self, pcm: &[f32]) -> Result<Vec<(usize, usize)>> {
-        self.session.stream_reset();
         let mut out: Vec<(usize, usize)> = Vec::new();
-        for (i, p) in self.session.stream_feed(pcm)?.probs.iter().enumerate() {
+        for (i, p) in self.scores(pcm)?.iter().enumerate() {
             if *p >= SPEECH {
                 let (a, b) = (i * self.frame, ((i + 1) * self.frame).min(pcm.len()));
                 match out.last_mut() {
@@ -48,6 +52,71 @@ impl Rng {
     }
 }
 
+/// Voices closer together than this are one part.
+const PAUSE: usize = RATE / 2;
+/// Audio kept on both sides of a part.
+const PAD: usize = RATE / 5;
+
+/// The clip as it is, however little speech is in it, and what each kind of second look gives when it comes back empty.
+fn whole(id: &str, set: &str, x: &[f32], retry_all: bool, asr: &mut Asr, vad: &mut Vad) -> Result<serde_json::Value> {
+    let speech = vad.speech(x)?;
+    let base = asr.decode(x);
+    let (mut retries, mut retries_ms) = (serde_json::Map::new(), serde_json::Map::new());
+    let mut each = Vec::new();
+    if !speech.is_empty() && (base.text.is_empty() || retry_all) {
+        let mut parts: Vec<(usize, usize)> = Vec::new();
+        for &(a, b) in &speech {
+            match parts.last_mut() {
+                Some(last) if a - last.1 < PAUSE => last.1 = b,
+                _ => parts.push((a, b)),
+            }
+        }
+        let scores = vad.scores(x)?;
+        for &(a, b) in &parts {
+            let frames = &scores[a / vad.frame..b.div_ceil(vad.frame).min(scores.len())];
+            let voiced = frames.iter().filter(|p| **p >= SPEECH).count() * vad.frame;
+            let alone = asr.decode(&x[a.saturating_sub(PAD)..(b + PAD).min(x.len())]);
+            each.push(serde_json::json!({
+                "from_ms": ms(a), "to_ms": ms(b), "voiced_ms": ms(voiced), "text": alone.text, "ms": alone.ms,
+                "peak": frames.iter().copied().fold(0.0, f32::max), "mean": frames.iter().sum::<f32>() / frames.len() as f32,
+            }));
+        }
+        for p in &mut parts {
+            *p = (p.0.saturating_sub(PAD), (p.1 + PAD).min(x.len()));
+        }
+        let (a, b) = (parts[0].0, parts[parts.len() - 1].1);
+        let silence = |n: usize| vec![0.0; n];
+        let mut put = |k: &str, clips: Vec<Vec<f32>>| {
+            let outs: Vec<_> = clips.iter().map(|c| asr.decode(c)).collect();
+            let text = outs.iter().map(|o| o.text.as_str()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" ");
+            retries.insert(k.into(), text.into());
+            retries_ms.insert(k.into(), outs.iter().map(|o| o.ms).sum::<f64>().into());
+        };
+        put("pad_1s", vec![[x, &silence(RATE)].concat()]);
+        put("pad_3s", vec![[x, &silence(3 * RATE)].concat()]);
+        put("lead_cut", vec![x[a..].to_vec()]);
+        put("trim", vec![x[a..b].to_vec()]);
+        put("parts", parts.iter().map(|&(a, b)| x[a..b].to_vec()).collect());
+        put("joined", vec![parts.iter().map(|&(a, b)| &x[a..b]).collect::<Vec<_>>().concat()]);
+        let keep = (asr.opts.transcript_style, asr.opts.language.clone());
+        asr.opts.transcript_style = TranscriptStyle::Clean;
+        let style = asr.decode(x);
+        asr.opts.transcript_style = keep.0;
+        asr.opts.language = Some("en".into());
+        let lang = asr.decode(x);
+        asr.opts.language = keep.1;
+        for (k, o) in [("style_clean", style), ("lang_en", lang)] {
+            retries.insert(k.into(), o.text.into());
+            retries_ms.insert(k.into(), o.ms.into());
+        }
+    }
+    Ok(serde_json::json!({
+        "id": id, "set": set, "audio_ms": ms(x.len()), "speech_ms": ms(speech.iter().map(|(a, b)| b - a).sum()),
+        "text": base.text, "ms": base.ms, "error": base.error, "retries": retries, "retries_ms": retries_ms,
+        "parts": each,
+    }))
+}
+
 pub fn run(
     clips: &[(&str, &str, &Path)],
     windows: usize,
@@ -59,6 +128,10 @@ pub fn run(
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
     for (id, set, audio) in clips {
         let pcm = read(audio)?;
+        if windows == 0 {
+            writeln!(out, "{}", whole(id, set, &pcm, retry_all, asr, vad)?)?;
+            continue;
+        }
         for w in 0..windows {
             let len = (2 * RATE + rng.below(33 * RATE)).min(pcm.len());
             let start = rng.below(pcm.len() - len + 1);
