@@ -396,4 +396,6 @@ async fn stopping_ends_a_download_at_once_and_forgetting_leaves_nothing() {
     }
     assert!(!copy.tmp.path().join("updates").exists());
     assert_eq!(copy.up.last_check(), None);
+    // "Erase everything" goes on after this. A check in between would write the file again.
+    assert!(!copy.up.due());
 }

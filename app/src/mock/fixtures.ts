@@ -448,6 +448,7 @@ export function reportFixture(): string {
     "",
     "Version: 2.0.0 (test, built from source)",
     "Desktop: Hyprland on Wayland",
+    "Updates: stable, last looked 2026-12-24 09:00 UTC",
     "Speech model: cohere-2-nano-q8",
     "",
     "Last crash",

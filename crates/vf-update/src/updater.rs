@@ -153,7 +153,8 @@ impl Updater {
         {
             log::warn!("deleting {}: {e}", self.cfg.dir.display());
         }
-        *lock(&self.last_try) = None;
+        // As if it had just looked: the app erases more after this, and a check now would write its file again.
+        *lock(&self.last_try) = Some(Instant::now());
         self.set(UpdateState::Idle);
     }
 
@@ -269,7 +270,8 @@ impl Updater {
             (saved.seen.clone(), *saved.bucket.get_or_insert_with(draw))
         };
         let verdict = judge(version, list.percent(), &self.cfg.current, seen.as_ref(), bucket, asked);
-        log::info!("the newest release is {version}, at {} percent: {verdict:?}", list.percent());
+        // Without the percentage: the log goes into the problem report, and both together narrow down the bucket.
+        log::info!("the newest release is {version}: {verdict:?}");
         if verdict == Verdict::Old {
             return Err(Fail::Old);
         }

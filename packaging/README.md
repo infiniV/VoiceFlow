@@ -36,7 +36,9 @@ Pull request builds need none of this. Nothing is released until all of it exist
 
 1. **Environments** (GitHub, Settings, Environments). `signing`: allow only `v*` tags. `release`: a required reviewer.
 2. **Updater key.** `pnpm -C app exec tauri signer generate -w voiceflow.key`. Keep two offline copies: losing it strands every
-   installed copy. In `signing`: `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
+   installed copy. In `signing`: `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Put the whole text of
+   `voiceflow.key.pub` into `crates/vf-update/update-key.pub` and commit it; never the other file. Until then the app has no
+   updates and says so, and the Release workflow refuses to publish.
 3. **rpm key.** A GPG signing key without a passphrase. In `signing`: `RPM_GPG_KEY`.
 4. **Windows.** Apply at signpath.org (free for open source). Project `voiceflow`, policy `release-signing`, artifact
    configurations `binaries` and `installer`. Repository variable `SIGNPATH_ORGANIZATION_ID`; in `signing`: `SIGNPATH_API_TOKEN`.
@@ -51,4 +53,11 @@ Pull request builds need none of this. Nothing is released until all of it exist
    section to `CHANGELOG.md`. `scripts/release/preflight.sh vX.Y.Z` must pass.
 2. Push the tag `vX.Y.Z`. Nothing starts by itself.
 3. Actions, Release, Run workflow: choose the tag, tick `publish`. Approve the `release` step after looking at the files.
-4. Actions, Promote: offer it to 10, 50, then 100 percent. `halt` stops offering it. There is no downgrade.
+4. Actions, Promote: offer it to 5, 25, then 100 percent. `stop` makes it 0: nobody gets it any more, also not with "Check
+   now", and a copy that has it downloaded drops it at its next check, within 6 hours. There is no downgrade.
+
+## For people who package VoiceFlow
+
+Where a package manager updates the app (AUR, Nix, a distribution), build with `--no-default-features` and the features you
+want. The updater is then not in the program, and Settings says that the package manager does it. The deb and the rpm of a
+release have it in: they can't replace themselves, so they only say that a new version is there, with the link.

@@ -43,6 +43,25 @@ fn off(why: UpdatesOff) -> Updates {
     Updates { state: UpdateState::Off(why), version: env!("CARGO_PKG_VERSION").into(), last_check: None }
 }
 
+/// The list and the last look, for the problem report. The bucket is nobody's business.
+pub fn for_the_report(core: &Core) -> String {
+    let u = now(core);
+    match (u.state, u.last_check) {
+        (UpdateState::Off(why), _) => format!("off, {why:?}"),
+        (_, None) => format!("{}, never looked", list_for(&u.version)),
+        (_, Some(at)) => {
+            let at = i64::try_from(at).ok().and_then(|at| time::OffsetDateTime::from_unix_timestamp(at).ok());
+            let day = at.map(|t| format!("{} {:02}:{:02} UTC", t.date(), t.hour(), t.minute())).unwrap_or_default();
+            format!("{}, last looked {day}", list_for(&u.version))
+        }
+    }
+}
+
+/// Somebody on a test version follows the list of test versions.
+fn list_for(version: &str) -> &'static str {
+    if version.contains('-') { "beta" } else { "stable" }
+}
+
 fn not_here() -> AppError {
     AppError::new("updates_off", "This VoiceFlow does not update itself")
 }
@@ -112,9 +131,7 @@ mod on {
         }
         let key = Key::parse(vf_update::KEY).ok_or(UpdatesOff::NoKey)?;
         let version = env!("CARGO_PKG_VERSION");
-        // Somebody on a test version follows the list of test versions.
-        let list = if version.contains('-') { "beta" } else { "stable" };
-        config_for(profile, format!("{PAGES}/{list}.json"), key, version)
+        config_for(profile, format!("{PAGES}/{}.json", list_for(version)), key, version)
     }
 
     pub fn config_for(profile: &Profile, url: String, key: Key, version: &str) -> Result<Config, UpdatesOff> {
