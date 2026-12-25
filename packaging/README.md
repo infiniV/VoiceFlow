@@ -49,7 +49,7 @@ Pull request builds need none of this. Nothing is released until all of it exist
 
 1. Set the version in `Cargo.toml`, `app/package.json` and `app/src-tauri/tauri.conf.json`, and refresh `Cargo.lock`. Take
    "(not released)" out of the heading in `CHANGELOG.md`, or add the section. In `README.md` rewrite the note at the top and the
-   start of Install. `scripts/release/preflight.sh vX.Y.Z` must pass.
+   start of Install, and what it says about updates. `scripts/release/preflight.sh vX.Y.Z` must pass.
 2. Push the tag `vX.Y.Z`. Nothing starts by itself.
 3. Actions, Release, Run workflow: choose the tag, tick `publish`. Approve the `release` step after looking at the files.
 4. Actions, Promote: offer it to 10, 50, then 100 percent. `halt` stops offering it. There is no downgrade.

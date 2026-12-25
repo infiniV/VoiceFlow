@@ -113,6 +113,15 @@ pub async fn get_capabilities(app: AppHandle) -> Res<CapabilityReport> {
     Ok(core::get(&app).report())
 }
 
+/// Opens the page of the system's own settings that a `Fix::OpenSettings` names.
+#[tauri::command]
+pub async fn open_system_settings(pane: String) -> Res<()> {
+    vf_platform::permission::open_settings(&pane).map_err(|e| {
+        log::warn!("opening the system settings: {e:#}");
+        AppError::new("no_settings", "System Settings didn't open. Open it yourself and go to Privacy & Security")
+    })
+}
+
 /// Has the desktop ask whether VoiceFlow may paste (GNOME and KDE), and waits for the answer.
 #[tauri::command]
 pub async fn allow_paste(app: AppHandle) -> Res<bool> {

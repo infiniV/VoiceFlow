@@ -1,0 +1,63 @@
+{
+  "caps": {
+    "os": "Windows",
+    "session": "Windows",
+    "flatpak": false,
+    "hotkey": [
+      "WinHook"
+    ],
+    "inject": [
+      "WinSendInput"
+    ],
+    "clipboard": [
+      "WinClipboard"
+    ],
+    "overlay": "WinTopmost",
+    "tray": true,
+    "loopback": true
+  },
+  "rows": [
+    {
+      "capability": "hotkey",
+      "method": "WinHook",
+      "state": "Ok",
+      "why": "Works. Tap it or hold it.",
+      "fix": null
+    },
+    {
+      "capability": "paste",
+      "method": "WinSendInput",
+      "state": "Ok",
+      "why": "Works.",
+      "fix": null
+    },
+    {
+      "capability": "clipboard",
+      "method": "WinClipboard",
+      "state": "Ok",
+      "why": "Works.",
+      "fix": null
+    },
+    {
+      "capability": "overlay",
+      "method": "WinTopmost",
+      "state": "Ok",
+      "why": "Works. It never takes clicks or typing from other apps.",
+      "fix": null
+    },
+    {
+      "capability": "tray",
+      "method": "NotificationArea",
+      "state": "Ok",
+      "why": "Works.",
+      "fix": null
+    },
+    {
+      "capability": "loopback",
+      "method": null,
+      "state": "Ok",
+      "why": "Works. Meetings can record what the computer plays.",
+      "fix": null
+    }
+  ]
+}

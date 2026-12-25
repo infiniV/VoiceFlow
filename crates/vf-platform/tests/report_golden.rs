@@ -209,6 +209,17 @@ fn the_command_installs_the_packaged_rule() {
 }
 
 #[test]
+fn macos_report() {
+    check("macos", vf_platform::macos(true));
+    check("macos-blocked", vf_platform::macos(false));
+}
+
+#[test]
+fn windows_report() {
+    check("windows", vf_platform::windows());
+}
+
+#[test]
 fn forced_unavailable_method_is_missing_with_fix() {
     let mut settings = Settings::default();
     settings.hotkeys.method = vf_core::MethodPref::Force(HotkeyMethod::Evdev);

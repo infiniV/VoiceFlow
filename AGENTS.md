@@ -31,6 +31,9 @@ Each gate exists because an agent made the mistake once.
 | README pictures (by hand, needs a Chromium) | a picture of an old page, or one with real words in it | `scripts/screenshots.mjs`, then look at them |
 | profile rules | an app id, data folder or keyring name spelled out in code, a file deleted without `remove_inside` | `scripts/lint-repo.mjs` |
 | two builds side by side (Linux) | a dev build that shares a file, id, key or autostart entry with a release build | `scripts/ci/check-isolation.sh` |
+| macOS and Windows config | a missing permission text, entitlement or C++ runtime, a minimum macOS too old for recording a meeting, a new cpal nobody checked for it | `scripts/lint-repo.mjs` rule 11 |
+| live desktops (CI, by hand or weekly) | on a real macOS and Windows: a key not heard, a paste that does not land, a pill that is missing, in the wrong place, not see-through or in the way | `.github/workflows/live-desktop.yml`, `scripts/ci/live-*`, `scripts/ci/pill_picture.py` |
+| C++ runtime (release) | an installer without a runtime library that a program in it loads | `scripts/release/runtime-dlls.py` |
 | one network client | a request that does not go through `vf-net`, so that "Stay offline" would miss it; a page that loads or sends something itself, a CSP that allows another host | `scripts/lint-repo.mjs` |
 | privacy (Linux, needs strace) | a connection while "Stay offline" is on, dictated words in a log, crash file or report, a file or key that "Erase everything" leaves, a linked file outside that it deletes | `scripts/e2e-privacy.sh`, run by `agent-e2e.sh` |
 | damaged data (Linux) | a bad settings value or row, a newer or damaged database, a failed or killed migration, a read-only folder that stops the start or loses the rest | `scripts/e2e-data.sh`, run by `agent-e2e.sh` |

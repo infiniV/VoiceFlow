@@ -50,8 +50,8 @@ VoiceFlow comes with a list of speech models. The first one it offers is a 528 M
 | Linux, GNOME on Wayland | Tests only | Ctrl+Super is not possible, pick a key like F9. No pill (the small light at the edge of the screen that shows it is listening). The tray icon needs an extension |
 | Linux, KDE on Wayland | Tests only | Ctrl+Super is not possible, pick a key like F9 |
 | Linux, X11 | Tests only | No pill |
-| Windows 10 and 11, 64-bit | Nobody has run it | |
-| macOS 14.6 or newer | Beta. Nobody has run it | On Intel Macs the graphics chip is not used |
+| Windows 10 and 11, 64-bit | **Nobody has started it there** | The code passes a type check, no more: this version was never built into a program or run. It can't paste into a window that runs as administrator; it copies the text instead |
+| macOS 14.6 or newer | Beta. **Nobody has started it there** | The same, and for Intel Macs not even the type check was done. On those the graphics chip is not used |
 | Linux on ARM, Windows on ARM, Flatpak | Not supported | |
 
 "This computer" in Settings shows what works on yours, and what to do about the rest.
@@ -78,7 +78,8 @@ The first start has three short steps. You see your microphone move and dictate 
 - **Microphone.** macOS asks. Windows has a switch for it in its privacy settings.
 - **Linux, GNOME and KDE.** The desktop asks you to agree to the key. The AppImage also asks before it can paste, after you press
   "Allow pasting". Until then the text is copied and you paste it.
-- **macOS.** Accessibility, to hear the key and to paste. For meetings also the recording of system audio.
+- **macOS.** Accessibility, to hear the key and to paste. Without it neither works. "This computer" has a button that opens the page
+  with the switch. For meetings also the recording of system audio.
 
 ### The keyboard rule of the deb and rpm
 
@@ -104,7 +105,9 @@ to the internet for these things only:
 | You press "Summarize" on a meeting | The same | The transcript and your key |
 
 - Every dictation says whether its text stayed on this computer or which service got it.
-- "Stay offline" in Settings stops all of it. Dictation works as before.
+- "Stay offline" in Settings stops all of it, also an AI service on your own computer such as Ollama. Dictation works as before.
+- **Updates.** VoiceFlow does not look for new versions. The code for it is there, and it stays off until the project has a key to
+  sign them with. There is none yet.
 - Recordings of dictations are deleted after a day unless you star them. Dictations stay until you delete them or set a limit
   with "Keep dictations for".
 - Keys for AI services are in the keyring of your system, not in a file of VoiceFlow.

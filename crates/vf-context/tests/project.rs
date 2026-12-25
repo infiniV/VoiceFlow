@@ -2,7 +2,9 @@
 #![cfg(unix)]
 
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
+#[cfg(target_os = "linux")]
+use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 use vf_context::list::{self, Skip};
 use vf_context::{Names, Projects};
@@ -84,9 +86,11 @@ fn listing_runs_nothing_the_project_names() {
     assert!(!trace.exists());
 }
 
+#[cfg(target_os = "linux")]
 /// Stops the process it holds when the test ends, also when it fails.
 struct Running(Child);
 
+#[cfg(target_os = "linux")]
 impl Drop for Running {
     fn drop(&mut self) {
         let _ = self.0.kill();

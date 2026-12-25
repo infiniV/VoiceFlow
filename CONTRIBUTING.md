@@ -31,9 +31,10 @@ changes the system it runs on, so give it a container.
 **Fedora and Arch**: nobody has written down a list that was tried. Look for the packages with the same libraries. If you
 get it to build, a pull request with the list is welcome.
 
-**Windows and macOS**: `.github/workflows/ci.yml` builds on GitHub's own `windows-2025` and `macos-15` machines and installs
-nothing there but Rust, Node and pnpm. They come with the C++ tools of Visual Studio or Xcode and with CMake, which you need
-too. Nobody has written down what a fresh computer needs.
+**Windows and macOS**: nobody has built or started this version there; its code has only passed a type check. `.github/workflows/ci.yml`
+is written to build it on GitHub's own `windows-2025` and `macos-15` machines and installs nothing there but Rust, Node and
+pnpm. You also need CMake and the C++ tools of Visual Studio or Xcode, which those machines come with. Nobody has written
+down what a fresh computer needs.
 
 ## First build
 

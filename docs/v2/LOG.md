@@ -313,3 +313,15 @@ Notes on U18:
 - The app never reads window titles, so the marker word was not tried in one.
 - Two checks have no clean proof that they fail without the change: `switched_off_while_recording`, and the steps that failed only because an earlier one did.
 - Setup now offers the copy from the older VoiceFlow (U6) and explains a key the desktop can't be asked for first (U12).
+
+| Unit | Commit | Verdict | Evidence |
+|---|---|---|---|
+| U20 macOS and Windows basics | merge: v2n-u20-mac-win | Type-checked with clippy for Windows (msvc) and macOS (arm64), VERIFIED; linking, and everything on a real Windows or macOS, NOT VERIFIED (`LAPTOP-CHECKS.md`, `live-desktop.yml`) | The key starts when the permission comes, without a restart. The pill is placed per screen and lets clicks through. The V key is found by layout. `doctor` and `transcribe` print in a Windows terminal. macOS says Beta. 10 logic tests failed when the code was broken on purpose, and 8 of 8 broken configs are caught. Linux: `scripts/check.sh` exit 0, `scripts/agent-e2e.sh` 187 PASS. The merge has the same tree. |
+
+Notes on U20:
+- Nobody has started 2.0 on Windows or macOS. A type check does not show that it links or runs. The names of system functions written by hand in `macos.rs` and `permission.rs` are unproven.
+- For the type check a stand-in replaced the C compiler. The `vulkan` feature, the release profile and Intel Macs were not covered.
+- `live-desktop.yml` tries the key, the paste and a picture of the pill on both systems. It needs a push. Run it before a merge to `main`.
+- The Windows script in it has not been parsed: there is no PowerShell here.
+- The pill may not show over a full-screen Mac app. A refused microphone on macOS has no row of its own.
+- macOS still needs Accessibility for the key, because the library uses an active event tap. Pasting needs it anyway.

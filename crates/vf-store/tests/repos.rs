@@ -770,6 +770,7 @@ fn files_outside_the_data_folder_are_never_deleted() {
     let v1 = touch(home.path(), "v1.wav");
     let up = touch(home.path(), "up.wav");
     let sideways = Path::new("..").join(home.path().file_name().unwrap()).join("up.wav");
+    #[cfg_attr(not(unix), allow(unused_mut, clippy::useless_vec, reason = "a link is added on Unix"))]
     let mut paths = vec![v1.clone(), data.path().join(&sideways), sideways];
     #[cfg(unix)]
     {
