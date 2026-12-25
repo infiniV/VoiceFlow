@@ -148,8 +148,10 @@ async function midRecording(page) {
   await show(page, "recording-long", "&mute");
   const said = await page.run(text);
   check((await page.run(STATE)) === "recording" && /^1:2\d$/.test(said), "load.mid_recording", said);
+  // Until the new page is there, the old one still answers, and it is settled.
+  await page.run("void (window.old = true)");
   await page.send("Page.reload");
-  await page.until(SETTLED);
+  await page.until(`!window.old && ${SETTLED}`);
   check((await page.run(STATE)) === "recording", "reload.mid_recording");
 }
 
