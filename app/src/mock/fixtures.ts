@@ -14,7 +14,7 @@ import type {
   Stats_Serialize,
   Suggestion,
   UpdateState,
-  Updates,
+  Updates_Serialize,
 } from "@/lib/bindings";
 
 const MIN = 60_000;
@@ -473,6 +473,6 @@ export function pathsFixture(): Paths {
   };
 }
 
-export function updatesFixture(state: UpdateState = "Idle"): Updates {
+export function updatesFixture(state: UpdateState = "Idle"): Updates_Serialize {
   return { state, version: "2.0.0", last_check: Math.floor(Date.now() / 1000) - 3600 };
 }

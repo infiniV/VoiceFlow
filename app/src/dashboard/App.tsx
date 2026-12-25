@@ -147,7 +147,7 @@ function UpdateNotice() {
   useEvent(events.updateEvent, setData);
   const told = useRef("");
   useEffect(() => {
-    const found = typeof data?.state === "object" && "Available" in data.state ? data.state.Available : null;
+    const found = typeof data?.state === "object" ? data.state.Available : undefined;
     if (!found || told.current === found.version) return;
     told.current = found.version;
     const says = (

@@ -23,14 +23,14 @@ function says(state: UpdateState, on: boolean): string {
       Checking: "Looking…",
     }[state];
   }
-  if ("Off" in state) return OFF[state.Off];
-  if ("Downloading" in state) {
+  if (state.Off) return OFF[state.Off];
+  if (state.Downloading) {
     const { version, done, total, paused } = state.Downloading;
     return paused ? `Version ${version} waits until you are done.` : `Downloading version ${version}, ${bytes(done)} of ${bytes(total)}.`;
   }
-  if ("Ready" in state) return `Version ${state.Ready.version} is ready. ${on ? "It is installed when you quit VoiceFlow." : "Updates are off, so it is installed only if you say so."}`;
-  if ("Available" in state) return `Version ${state.Available.version} is available.`;
-  return state.Failed.why;
+  if (state.Ready) return `Version ${state.Ready.version} is ready. ${on ? "It is installed when you quit VoiceFlow." : "Updates are off, so it is installed only if you say so."}`;
+  if (state.Available) return `Version ${state.Available.version} is available.`;
+  return state.Failed?.why ?? "";
 }
 
 export function Updates({ on, offline, onChange, ...props }: { label: string; help?: string; hidden: boolean; on: boolean; offline: boolean; onChange: (v: boolean) => void }) {
@@ -67,6 +67,7 @@ export function Updates({ on, offline, onChange, ...props }: { label: string; he
   const looked = when ? `Last checked: ${dayLabel(when)}, ${timeOfDay(when)}.` : "Not checked yet.";
   const working = is("Waiting") || is("Checking") || is("Downloading");
   const now = says(state, on);
+  const { Downloading: loading, Available: found } = typeof state === "object" ? state : {};
   return (
     <Option
       data-row="updates"
@@ -79,7 +80,7 @@ export function Updates({ on, offline, onChange, ...props }: { label: string; he
           <p role="status" className={is("Failed") ? "small alert" : "small"}>
             {now}
           </p>
-          {typeof state === "object" && "Downloading" in state && <Progress label="Downloading the update" value={percent(state.Downloading.done, state.Downloading.total)} />}
+          {loading && <Progress label="Downloading the update" value={percent(loading.done, loading.total)} />}
           {error && (
             <p role="alert" className="small alert">
               {error}
@@ -92,9 +93,9 @@ export function Updates({ on, offline, onChange, ...props }: { label: string; he
                 {installing ? "Installing…" : "Install and restart"}
               </Button>
             )}
-            {typeof state === "object" && "Available" in state && (
-              <a href={state.Available.link} target="_blank" rel="noreferrer" className="small">
-                Get version {state.Available.version}
+            {found && (
+              <a href={found.link} target="_blank" rel="noreferrer" className="small">
+                Get version {found.version}
               </a>
             )}
             <Button disabled={offline || working || installing} aria-describedby={offline ? "updates-offline" : undefined} onClick={() => void check()}>
