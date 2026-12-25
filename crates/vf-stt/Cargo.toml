@@ -5,6 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [features]
+# Test builds only (the app's `e2e` feature): a slower computer still shows live words.
+e2e = []
 # GPU decode on Linux/Windows through runtime-loaded ggml backends, so one build falls back to the CPU module where
 # no Vulkan driver exists. Needs Vulkan headers, SPIRV-Headers and glslc at build time; the app ships the libraries.
 vulkan = ["transcribe-cpp/vulkan", "transcribe-cpp/dynamic-backends"]

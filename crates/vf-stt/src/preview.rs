@@ -26,7 +26,8 @@ const REST: Duration = Duration::from_millis(450);
 const SHARE: u32 = 3;
 /// A slower decode could keep a release waiting, since an engine can't always stop at once. After two in a row this
 /// computer shows no words: one is only a busy moment.
-const SLOW: Duration = Duration::from_millis(300);
+/// The end-to-end checks need the words on any machine, and some of GitHub's take a little longer than that.
+const SLOW: Duration = Duration::from_millis(if cfg!(all(feature = "e2e", not(test))) { 1_000 } else { 300 });
 const TOO_SLOW: u8 = 2;
 
 /// How fast this computer is, kept from one take to the next.

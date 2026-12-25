@@ -16,7 +16,7 @@ default = ["updater"]
 updater = ["dep:vf-update"]
 # Serve the built frontend (`app/dist`) instead of `devUrl`; `tauri build` turns this on.
 custom-protocol = ["tauri/custom-protocol"]
-e2e = ["vf-output/file-sink"]
+e2e = ["vf-output/file-sink", "vf-stt/e2e"]
 layer-shell = ["vf-platform/layer-shell"]
 # Vulkan STT with dynamic ggml backends. The direct transcribe-cpp dependency exists only so build.rs receives
 # DEP_TRANSCRIBE_CPP_RUNTIME_DIR / _MODULE_DIR and can place the libraries beside the executable.
