@@ -2,12 +2,10 @@
 
 VoiceFlow 2.0 is a [Tauri](https://tauri.app) app: Rust in `crates/` and `app/src-tauri/`, React in `app/src/`.
 [docs/architecture.md](docs/architecture.md) says how the parts fit. [docs/README.md](docs/README.md) says what else is
-written
-down.
+written down.
 
 **A build from a checkout never touches your real history.** It is "VoiceFlow Dev", with a folder, keys and an orange tray
-icon
-of its own, and it never starts at login. On Linux it adds an entry with that name to your launcher. Only
+icon of its own, and it never starts at login. On Linux it adds an entry with that name to your launcher. Only
 `VOICEFLOW_CHANNEL=release` makes a build that opens the folder of an installed VoiceFlow.
 
 ## What you need
@@ -28,17 +26,14 @@ sudo apt install build-essential pkg-config git curl \
 ```
 
 **Debian 12**: the same names, and `libclang-dev`. `scripts/release/linux-deps.sh` is what the release build uses; it
-changes the system it runs on, so
-give it a container.
+changes the system it runs on, so give it a container.
 
 **Fedora and Arch**: nobody has written down a list that was tried. Look for the packages with the same libraries. If you
-get it
-to build, a pull request with the list is welcome.
+get it to build, a pull request with the list is welcome.
 
 **Windows and macOS**: `.github/workflows/ci.yml` builds on GitHub's own `windows-2025` and `macos-15` machines and installs
 nothing there but Rust, Node and pnpm. They come with the C++ tools of Visual Studio or Xcode and with CMake, which you need
-too.
-Nobody has written down what a fresh computer needs.
+too. Nobody has written down what a fresh computer needs.
 
 ## First build
 
@@ -49,8 +44,8 @@ pnpm -C app install
 pnpm -C app tauri dev
 ```
 
-The first build can take many minutes, because it also compiles the speech engine. Then VoiceFlow Dev opens, and a change
-in `app/src/` shows at once.
+The first build can take many minutes, because it also compiles the speech engine. Then VoiceFlow Dev opens, and a change in
+`app/src/` shows at once.
 
 Two parts are off in a plain build, because they need more from your system. Add them with `--features`:
 
@@ -75,16 +70,16 @@ On Linux both look at the pill in a headless Chromium. They take one from your `
 export VF_CHROMIUM=$(scripts/ci/fetch-chromium.sh ~/.cache/voiceflow-chromium)
 ```
 
-`scripts/agent-e2e.sh` runs the whole app, from a voice in a file to the text, with no window and no sound. It needs Linux and
-340 MB of test models:
+`scripts/agent-e2e.sh` runs the whole app, from a voice in a file to the text, with no window and no sound. It needs Linux
+and 340 MB of test models:
 
 ```bash
 scripts/ci/fetch-test-models.sh
 scripts/agent-e2e.sh
 ```
 
-`scripts/vf-agent` drives one such app step by step. `.claude/skills/verify-voiceflow/SKILL.md` explains it, with a recipe for
-each feature.
+`scripts/vf-agent` drives one such app step by step. `.claude/skills/verify-voiceflow/SKILL.md` explains it, with a recipe
+for each feature.
 
 If you change a command or a type the pages use, run `cargo test -p voiceflow --lib export_bindings`. It writes
 `app/src/lib/bindings.ts`. Do not edit that file by hand.
@@ -108,10 +103,9 @@ system and writing down what happened helps as much as code.
 ## Commits and pull requests
 
 - Commits: `type(scope): what is different now`, for example `fix(hotkeys): the modifier count is read on Linux only`. Types
-  in
-  use: `feat`, `fix`, `test`, `docs`, `chore`. The scope can be left out.
+  in use: `feat`, `fix`, `test`, `docs`, `chore`. The scope can be left out.
 - Pull requests go to `main`. Say why, what changed, and how you checked it. Say plainly what you could not check.
 - Never put a real dictation, a name or a key into a test, a picture or an issue.
 
-A report of a bug or an idea is an [issue](https://github.com/infiniV/VoiceFlow/issues). For a bug, add the text of
-"Save a report…" from Settings, "This computer".
+A report of a bug or an idea is an [issue](https://github.com/infiniV/VoiceFlow/issues). For a bug, add the text of "Save a
+report…" from Settings, "This computer".
