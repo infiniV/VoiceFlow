@@ -32,7 +32,10 @@ sleep 5
 "$bin/deliver" "$text" >"$out/deliver.txt" 2>&1 || true
 cat "$out/deliver.txt"
 screencapture -x "$out/textedit.png" || true
-got=$(osascript -e 'with timeout of 20 seconds' -e 'tell application "TextEdit" to get text of front document' -e 'end timeout') || true
+# Saved and read from the file: the runner may not send TextEdit a script.
+"$bin/hold-keys" save >>"$out/keys.txt" || true
+sleep 3
+got=$(cat "$out/note.txt")
 if [ "$got" = "$text" ]; then echo "PASS paste into TextEdit"; else echo "FAIL paste into TextEdit: got '$got'"; bad=1; fi
 grep -q 'com.apple.TextEdit' "$out/deliver.txt" && echo "PASS focused app" || { echo "FAIL focused app"; bad=1; }
 

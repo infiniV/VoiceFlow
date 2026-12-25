@@ -1,4 +1,5 @@
-// Holds Ctrl+Cmd for 0.6 s, as a keyboard does, and says what macOS lets this process do. For scripts/ci/live-macos.sh.
+// Holds Ctrl+Cmd for 0.6 s, as a keyboard does, and says what macOS lets this process do. With `save` it presses Cmd+S.
+// For scripts/ci/live-macos.sh.
 import ApplicationServices
 import Foundation
 
@@ -12,6 +13,15 @@ func key(_ code: CGKeyCode, _ down: Bool, _ flags: CGEventFlags) {
     usleep(30_000)
 }
 let (control, command): (CGKeyCode, CGKeyCode) = (59, 55)
+if CommandLine.arguments.contains("save") {
+    for down in [true, false] {
+        let s = CGEvent(keyboardEventSource: source, virtualKey: 1, keyDown: down)!
+        s.flags = .maskCommand
+        s.post(tap: .cghidEventTap)
+        usleep(30_000)
+    }
+    exit(0)
+}
 key(control, true, .maskControl)
 key(command, true, [.maskControl, .maskCommand])
 usleep(600_000)
