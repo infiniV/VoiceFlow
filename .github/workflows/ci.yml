@@ -53,7 +53,7 @@ jobs:
             libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libgtk-layer-shell-dev libgtk-3-bin \
             libasound2-dev libdbus-1-dev libssl-dev libxdo-dev libudev-dev \
             libpipewire-0.3-dev libx11-dev libxi-dev libxtst-dev libxkbcommon-dev \
-            libwayland-dev clang cmake ninja-build dbus python3-numpy
+            libwayland-dev clang cmake ninja-build dbus python3-numpy strace squashfs-tools fuse3 tmux
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
