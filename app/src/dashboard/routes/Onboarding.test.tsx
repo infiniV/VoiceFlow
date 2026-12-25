@@ -8,6 +8,7 @@ import { desktopFixture, devicesFixture, historyFixture, pathsFixture, record } 
 import { callsOf, renderRoute } from "@/test/render";
 import gnome from "../../../../crates/vf-platform/tests/golden/gnome.json";
 import kde from "../../../../crates/vf-platform/tests/golden/kde.json";
+import niri from "../../../../crates/vf-platform/tests/golden/niri.json";
 import decodeRs from "../../../src-tauri/src/take/decode.rs?raw";
 
 const MODEL = "cohere-2-nano-q8";
@@ -391,13 +392,24 @@ describe("setup, the key", () => {
     let report = golden as CapabilityReport_Serialize;
     const { calls } = open(2, { override: { getCapabilities: () => report } });
     expect(await screen.findByRole("heading", { name: "First, pick another key." })).toBeInTheDocument();
-    expect(screen.getByText(`VoiceFlow can't ask ${name} for Ctrl+Super. In Settings, pick a key like F9.`)).toBeInTheDocument();
+    expect(screen.getByText(`VoiceFlow can't ask ${name} for Ctrl+Super. Pick a key like F9 instead.`)).toBeInTheDocument();
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     report = desktopFixture("ready");
     fireEvent.click(screen.getByRole("button", { name: "Use F9" }));
     expect(await screen.findByRole("heading", { name: "Hold F9 and say a sentence." })).toBeInTheDocument();
     expect(callsOf(calls, "setSettings").at(-1)?.args).toMatchObject({ settings: { hotkeys: { hold: [{ F: 9 }] } } });
     expect(await tryIt()).toBeInTheDocument();
+  });
+
+  it("niri can't use Ctrl+Super either, and F9 needs a line there", async () => {
+    let report = niri as CapabilityReport_Serialize;
+    open(2, { override: { getCapabilities: () => report } });
+    expect(await screen.findByRole("heading", { name: "First, pick another key." })).toBeInTheDocument();
+    expect(screen.getByText("niri can't use Ctrl+Super. Pick a key like F9 instead.")).toBeInTheDocument();
+    expect(screen.getByText(/^F9 works here, with one line in your desktop's settings file\./)).toBeInTheDocument();
+    report = desktopFixture("lines");
+    fireEvent.click(screen.getByRole("button", { name: "Use F9" }));
+    expect(await screen.findByTestId("snippet")).toBeInTheDocument();
   });
 
   it("shows the lines this desktop needs, and goes on when the key is heard", async () => {

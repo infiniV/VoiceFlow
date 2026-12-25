@@ -103,7 +103,8 @@ export function Try({ settings, save, heard, modelReady, onPassed, onDone, onBac
   const tapOnly = !settings.hotkeys.hold || (key?.state === "Degraded" && !key.fix);
   const setUpKey = !take.key && !!key?.fix;
   // Some desktops can only be asked for a key that types something or an F key, not for Ctrl and Super alone.
-  const cannotAsk = !take.key && key?.method === "Portal" && key.state === "Degraded" && !key.fix && !!talk?.every((k) => typeof k === "string");
+  const byLine = key?.method === "CompositorBind";
+  const cannotAsk = !take.key && (key?.method === "Portal" || byLine) && key.state === "Degraded" && !key.fix && !!talk?.every((k) => typeof k === "string");
   const login = (
     <label className="inline-flex items-center gap-3">
       <Switch label="Start when I log in" checked={settings.general.launch_at_login} onChange={(launch_at_login) => void save({ general: { launch_at_login } })} />
@@ -151,7 +152,7 @@ export function Try({ settings, save, heard, modelReady, onPassed, onDone, onBac
       {!passed && cannotAsk ? (
         <div className="note bad">
           <p>{key.why}</p>
-          <p className="small soft">F9 works here. You can hold it or tap it.</p>
+          <p className="small soft">{byLine ? "F9 works here, with one line in your desktop's settings file. VoiceFlow shows it next." : "F9 works here. You can hold it or tap it."}</p>
         </div>
       ) : !passed && setUpKey ? (
         <NeedsChange row={key} report={report.data} />
