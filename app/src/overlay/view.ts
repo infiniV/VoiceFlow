@@ -173,9 +173,10 @@ export function createOverlay(root: HTMLElement): Overlay {
       if (p.Kept) return set("kept", "", ...card(STOPPED[p.Kept.why], "The text is in history."));
       if (p.Silent) return set("silent", "", ...card(`No sound from ${p.Silent.mic ?? "the microphone"}`, "Is it muted?"));
       if (p.NoText) {
-        const { kept, retry } = p.NoText;
-        if (!kept) return set("no-text", "", ...card("No text came back", "It wasn't kept. Say it again."));
-        return set("no-text", "", ...card("No text came back", ...(retry ? ["It's kept. ", keys(retry), " to try again"] : ["It's kept in VoiceFlow."])));
+        const { voice, kept, retry } = p.NoText;
+        const says = voice ? "Heard you, but no words" : "No text came back";
+        if (!kept) return set("no-text", "", ...card(says, "It wasn't kept. Say it again."));
+        return set("no-text", "", ...card(says, ...(retry ? ["It's kept. ", keys(retry), " to try again"] : ["It's kept in VoiceFlow."])));
       }
     },
   };
