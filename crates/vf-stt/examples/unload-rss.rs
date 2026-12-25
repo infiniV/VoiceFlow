@@ -2,14 +2,12 @@
 //!
 //!     cargo run -p vf-stt --example unload-rss -- [--model m.gguf] [--compute cpu|auto|gpu]
 //!
-//! The model defaults to `$VF_STT_MODEL`. The Silero VAD model must sit in the model's directory. Linux only
+//! Without `--model` it takes `$VF_STT_MODEL`. The Silero VAD model must sit in the model's directory. Linux only
 //! for the memory numbers (`/proc/<pid>/status`).
 #![allow(clippy::print_stdout, clippy::print_stderr, reason = "command-line example: output is the point")]
 use std::time::Instant;
 use vf_core::{ComputePref, ModelFamily, ModelId, ModelRole, ModelSpec};
 use vf_stt::Supervisor;
-
-const DEFAULT_MODEL: &str = "/data/voiceflow-v2/evidence/stt/models/cohere-transcribe-2.0-nano-Q4_K_M.gguf";
 
 fn mem(pid: u32) -> String {
     match std::fs::read_to_string(format!("/proc/{pid}/status")) {
@@ -28,7 +26,7 @@ fn main() -> anyhow::Result<()> {
     if args.get(1).map(String::as_str) == Some("stt-worker") {
         std::process::exit(vf_stt::worker_main());
     }
-    let mut model = std::env::var("VF_STT_MODEL").unwrap_or_else(|_| DEFAULT_MODEL.into());
+    let mut model = std::env::var("VF_STT_MODEL").unwrap_or_default();
     let mut compute = ComputePref::Cpu;
     let mut it = args.iter().skip(1);
     while let Some(a) = it.next() {
@@ -44,6 +42,7 @@ fn main() -> anyhow::Result<()> {
             other => anyhow::bail!("unknown argument {other}"),
         }
     }
+    anyhow::ensure!(!model.is_empty(), "no model: pass --model or set VF_STT_MODEL");
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     rt.block_on(async move {
         let sup = Supervisor::new(std::env::current_exe()?, tokio::runtime::Handle::current());

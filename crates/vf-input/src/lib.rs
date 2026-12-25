@@ -28,7 +28,7 @@ pub use reach::{Reach, Route, only_a_tap, portal_can_ask_for};
 pub use snippet::{BindTarget, HyprSyntax, compositor_snippet, hyprland_snippet};
 pub use watchdog::{STUCK_AFTER, Watchdog};
 
-/// The app id portals key on (CONTRACTS §2).
+/// The app id portals key on.
 pub fn app_id() -> &'static str {
     &vf_core::Profile::current().app_id
 }

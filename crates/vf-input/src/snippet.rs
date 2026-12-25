@@ -6,7 +6,7 @@ use vf_core::{Chord, Compositor, Hotkeys, Key, NamedKey};
 
 #[derive(Debug, Clone, Copy)]
 pub enum BindTarget<'a> {
-    /// `exe ptt start|stop|toggle` (CONTRACTS §1). Only Hold and Toggle have a CLI verb.
+    /// `exe ptt start|stop|toggle`. Only Hold and Toggle have a CLI verb.
     Exec(&'a Path),
     /// Hyprland's `global` dispatcher for a GlobalShortcuts portal shortcut `<app_id>:<action id>`.
     Global(&'a str),

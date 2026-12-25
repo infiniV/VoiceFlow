@@ -493,12 +493,12 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs the real model at /data/voiceflow-v2/spikes/models"]
+    #[ignore = "needs a real model: VF_AGENT_SPEECH_MODEL, see scripts/ci/fetch-test-models.sh"]
     fn imports_a_real_model() {
         let dir = tempdir("import-real");
-        let spec =
-            import_model_file(&dir, Path::new("/data/voiceflow-v2/spikes/models/cohere-nano-Q4_K_M.gguf")).unwrap();
-        assert_eq!(spec.id.0, "custom:cohere-nano-Q4_K_M");
+        let file = std::env::var("VF_AGENT_SPEECH_MODEL").unwrap();
+        let spec = import_model_file(&dir, Path::new(&file)).unwrap();
+        assert_eq!(spec.id.0, "custom:cohere-transcribe-2.0-nano-Q4_K_M");
         assert_eq!(spec.family, ModelFamily::CohereTranscribe);
         assert_eq!(spec.sha256, "96685bb54510d43e6cd7c729d02931a232466721cc4de3cec5d5d4f3438bcf81");
         assert_eq!(imported_models(&dir), vec![spec]);

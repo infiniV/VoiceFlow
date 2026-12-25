@@ -19,7 +19,7 @@ specta = { version = "=2.0.0-rc.29", features = ["derive"] }
 tokio = { version = "1.55.0", features = ["sync"] }
 log = "0.4"
 
-# Every member opts in with `[lints] workspace = true`; scripts/lint-repo.sh fails if one doesn't.
+# Every member opts in with `[lints] workspace = true`; scripts/lint-repo.mjs fails if one doesn't.
 [workspace.lints.clippy]
 dbg_macro = "deny"
 todo = "deny"

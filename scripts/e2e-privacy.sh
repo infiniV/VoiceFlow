@@ -11,7 +11,7 @@
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 A=$ROOT/scripts/vf-agent
-JFK=${VF_AGENT_JFK:-/data/voiceflow-v2/spikes/models/jfk.wav}
+JFK=${VF_AGENT_JFK:-$HOME/.cache/voiceflow-test-models/jfk.wav}
 MODEL_ID=cohere-2-nano-q4
 MARK=orrery
 KEY=sk-test-$MARK

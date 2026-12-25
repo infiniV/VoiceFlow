@@ -3,7 +3,7 @@
 //!     cargo run -p vf-stt --example dictate -- <audio.wav> [--model m.gguf] [--compute cpu|auto|gpu] [--runs N]
 //!     cargo run -p vf-stt --example dictate -- <audio.wav> --file [--channel left|right]
 //!
-//! The model defaults to `$VF_STT_MODEL`. The Silero VAD model must sit in the model's directory.
+//! Without `--model` it takes `$VF_STT_MODEL`. The Silero VAD model must sit in the model's directory.
 #![allow(clippy::print_stdout, clippy::print_stderr, reason = "command-line example: output is the point")]
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -12,7 +12,6 @@ use vf_core::{
 };
 use vf_stt::Supervisor;
 
-const DEFAULT_MODEL: &str = "/data/voiceflow-v2/evidence/stt/models/cohere-transcribe-2.0-nano-Q4_K_M.gguf";
 const EXPECTED: &str =
     "And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.";
 
@@ -32,7 +31,7 @@ fn main() -> anyhow::Result<()> {
         std::process::exit(vf_stt::worker_main());
     }
     let mut wav = None;
-    let mut model = std::env::var("VF_STT_MODEL").unwrap_or_else(|_| DEFAULT_MODEL.into());
+    let mut model = std::env::var("VF_STT_MODEL").unwrap_or_default();
     let mut compute = ComputePref::Auto;
     let mut runs = 1usize;
     let mut file_mode = false;
@@ -61,6 +60,7 @@ fn main() -> anyhow::Result<()> {
         }
     }
     let wav = wav.ok_or_else(|| anyhow::anyhow!("usage: dictate <audio.wav> [--model m.gguf]"))?;
+    anyhow::ensure!(!model.is_empty(), "no model: pass --model or set VF_STT_MODEL");
     let pcm = vf_stt::worker::read_wav(&wav, Channel::Mono).map_err(|f| anyhow::anyhow!(f.message))?;
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     rt.block_on(async move {

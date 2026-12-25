@@ -430,23 +430,6 @@
     background: var(--ink);
     transition: width var(--fast);
   }
-  .tabs {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--s1) var(--s5);
-  }
-  .tabs button {
-    min-height: var(--hit);
-    border-bottom: 2px solid transparent;
-    color: var(--ink-2);
-  }
-  .tabs button:hover {
-    color: var(--ink);
-  }
-  .tabs [aria-selected="true"] {
-    border-color: currentColor;
-    color: var(--ink);
-  }
 
   /* lists and rows: rules between them, no boxes */
   .rows > li {
@@ -469,15 +452,6 @@
   }
   .rows a.t:hover {
     text-decoration: underline;
-  }
-  .rows-dl > div {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--s1) var(--s5);
-    padding: 11px 0;
-    border-bottom: 1px solid var(--rule);
   }
   .day {
     margin-top: var(--s6);

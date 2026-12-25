@@ -8,7 +8,7 @@ This directory is the maintained source for verifying the user-facing behaviour 
 - `scripts/vf-agent doctor` exits 0.
 - `DATA/models/` holds `cohere-transcribe-2.0-nano-Q4_K_M.gguf` and `silero-vad-v6.2-F32.gguf` (symlinked by `start`).
 - The model is loaded: `scripts/vf-agent call select_model '{"id":"cohere-2-nano-q4"}'` returned `{"ok":null}`.
-- Test clip `/data/voiceflow-v2/spikes/models/jfk.wav`; expected text, normalised (lowercase, punctuation stripped): `and so my fellow americans ask not what your country can do for you ask what you can do for your country`.
+- Test clip `$VF_AGENT_JFK`; expected text, normalised (lowercase, punctuation stripped): `and so my fellow americans ask not what your country can do for you ask what you can do for your country`.
 - Never drive an instance this run did not start.
 
 ## Driving conventions

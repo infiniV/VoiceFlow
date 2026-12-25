@@ -15,12 +15,12 @@ Surfaces, in order of use: the headless app instance (primary), the `voiceflow t
 
 ## Launch
 
-Toolchain on this machine (see `docs/v2/LOG.md` item 10):
+Tools and system packages: `CONTRIBUTING.md`.
 
 ```bash
 cd <repo or worktree>
-export CARGO_TARGET_DIR=/data/voiceflow-v2/target/<your-dir> CARGO_BUILD_JOBS=8
-export PATH=/home/infiniv/.local/share/mise/installs/node/24.14.0/bin:$PATH
+scripts/ci/fetch-test-models.sh        # once per computer: the models and the test clip, 340 MB into ~/.cache/voiceflow-test-models
+export VF_AGENT_JFK=~/.cache/voiceflow-test-models/jfk.wav   # the clip in every recipe below
 scripts/vf-agent build                 # builds the app with the e2e feature (dev profile), prints BIN=
 scripts/vf-agent start                 # prints DATA=/tmp/vf-agent.XXXXXX and the ready line
 export VF_AGENT_DATA=/tmp/vf-agent.XXXXXX   # the DATA= value; every later command reads it
@@ -34,9 +34,9 @@ Ready means the log line `headless-ready t_ms=<n> pid=<pid> data=<DATA>` in `DAT
 scripts/vf-agent call select_model '{"id":"cohere-2-nano-q4"}'   # returns {"ok":null} once loaded (~0.1-1 s)
 ```
 
-Model files (override with `VF_AGENT_SPEECH_MODEL` / `VF_AGENT_VAD_MODEL`): `/data/voiceflow-v2/spikes/models/cohere-nano-Q4_K_M.gguf` (catalog `cohere-2-nano-q4`, file `cohere-transcribe-2.0-nano-Q4_K_M.gguf`) and `/data/voiceflow-v2/evidence/stt/models/silero-vad-v6.2-F32.gguf`. Test clip: `/data/voiceflow-v2/spikes/models/jfk.wav` (11 s, "And so, my fellow Americans…").
+The files, if they lie elsewhere: `VF_AGENT_SPEECH_MODEL` (`cohere-transcribe-2.0-nano-Q4_K_M.gguf`, catalog `cohere-2-nano-q4`), `VF_AGENT_VAD_MODEL` (`silero-vad-v6.2-F32.gguf`) and `VF_AGENT_JFK`. `start` refuses when a model is missing. The clip is `jfk.wav` (11 s, "And so, my fellow Americans…").
 
-What headless switches off (all in `app/src-tauri`, `core::headless()`): tray, dashboard and overlay windows, fix-last window, hotkey backends, `.desktop` file write, autostart, mic stream, sound cues (on by default in settings!), MPRIS media pause, focused-app reads, v1 import from `~/.VoiceFlow`. Output goes through the real delivery pipeline to a desktop in memory (`vf_output::desk`): windows, a focus, a clipboard. The window `main` writes what it reads to `DATA/e2e/delivered.txt`, a window `x` to `delivered.x.txt`. It is the only desktop that knows who read the clipboard, so it reports `Pasted { method: FileSink }`; a real one reports `Sent`. Secrets go to `DATA/secrets.json` in every e2e build.
+What headless switches off (all in `app/src-tauri`, `core::headless()`): tray, dashboard and overlay windows, fix-last window, hotkey backends, `.desktop` file write, autostart, mic stream, sound cues (on by default in settings!), focused-app reads, v1 import from `~/.VoiceFlow`. Output goes through the real delivery pipeline to a desktop in memory (`vf_output::desk`): windows, a focus, a clipboard. The window `main` writes what it reads to `DATA/e2e/delivered.txt`, a window `x` to `delivered.x.txt`. It is the only desktop that knows who read the clipboard, so it reports `Pasted { method: FileSink }`; a real one reports `Sent`. Secrets go to `DATA/secrets.json` in every e2e build.
 
 Teardown: `scripts/vf-agent stop` (see Cleanup).
 
@@ -145,7 +145,7 @@ Each row is a mistake this project already made, with the check that catches it.
 | **The system check said "Works" about a way to paste that no code had** (GNOME and KDE before U17; the pill on X11). | `app/src-tauri/tests/paste_methods.rs` goes over every desktop, session and package. `VOICEFLOW_FACTS='{"session_type":"wayland","wayland_display":true,"desktop":"GNOME"}' scripts/vf-agent start` runs the app as if on such a desktop; agent-e2e `desktop.*` does it for GNOME and KDE. |
 | **Cargo.lock without a new dependency** stops `test_release.py` in its licence list, with no word about the lock. | `cargo metadata --offline >/dev/null` writes the lock; it builds nothing. |
 | **GTK needs a display**: without one, tao panics in `gtk::init` before `--headless` matters. | `vf-agent start` provides broadway; never "fix" it by exporting `WAYLAND_DISPLAY`. `doctor` checks `gdk_backend: broadway`. |
-| **Pill missing on the first press after 30 s idle**: the overlay was destroyed when idle and recreated on `Recording`; the new webview loaded after that press's `PhaseEvent` and never showed it. | The overlay window follows settings, not phases: `windows::sync_overlay` creates it at startup and on `ui.overlay` on, destroys it only on `ui.overlay` off (`overlay_follows_settings_not_phases` test). `grep -n destroy app/src-tauri/src/windows.rs` shows only the settings-off path. Headless never creates it, so prove overlay changes with that test and `scripts/pill-check.mjs` (loads and reloads the page during a take), not agent-e2e. Measured cost of keeping it: WebKit web process 144 MB VmRSS, 22.5 MB of it RssAnon (`/data/voiceflow-v2/evidence/pill/tools/measure-overlay-rss.sh`). |
+| **Pill missing on the first press after 30 s idle**: the overlay was destroyed when idle and recreated on `Recording`; the new webview loaded after that press's `PhaseEvent` and never showed it. | The overlay window follows settings, not phases: `windows::sync_overlay` creates it at startup and on `ui.overlay` on, destroys it only on `ui.overlay` off (`overlay_follows_settings_not_phases` test). `grep -n destroy app/src-tauri/src/windows.rs` shows only the settings-off path. Headless never creates it, so prove overlay changes with that test and `scripts/pill-check.mjs` (loads and reloads the page during a take), not agent-e2e. Measured cost of keeping it: WebKit web process 144 MB VmRSS, 22.5 MB of it RssAnon. |
 | **The pill light drew every frame of the display** after its loop learned to sleep between frames: headless Chromium stamps a frame about 16 ms before it runs it, so subtracting that lag woke it one frame early and doubled the CPU. | `scripts/pill-check.mjs` counts drawn frames: `motion.at_most_30_frames_a_second`. |
 | **A pill picture taken too early** shows a flat ribbon: the voice needs about 4 s to cross the pill. | `pill-check.mjs` waits 4.5 s before it takes a recording state. |
 | **A quiet take came back empty**: the voice gate heard nobody, so nothing was decoded. | The gate only finds pauses. agent-e2e `takes.quiet_take_is_delivered` divides the clip by 600; vf-stt's fake-engine tests cover the rest. |
@@ -168,6 +168,8 @@ Each row is a mistake this project already made, with the check that catches it.
 | **A page test failed only on a busy machine**: it sent an event before the page's listener was in place, and the event was lost. | In `Onboarding.test.tsx` `tryIt` waits for a listener of its own first. Run a test that sends events 5 at a time, 15 times or more, before you trust it. |
 | **A failed microphone test never ended**: the test kept its own sender, so the page waited 5 s to say that there is no microphone, and the unit test that found it hung for good. | `cargo test -p vf-audio a_microphone_connected_late`. Waits in those tests give up after 5 s. Run tests under `timeout`. |
 | **`step5.full_disk` failed with 1.0 s on a quiet machine**: new steps made the logs longer, the limit follows the largest file, and the loop that waits for it gave up before the recording got there, so the clock started early. | The loop now waits as long as the limit needs and prints an INFO line if it runs out. |
+| **A page named a command, path, key, setting or feature that was not there**, or a folder only one computer has (the old README, and this skill). | `node scripts/lint-docs.mjs`, part of `scripts/check.sh`. It can't tell whether a sentence is true: when you change what the app does, search the pages for it. |
+| **The app downloaded a model in a test run**: the linked test model was not there, and a link to nothing counts as a missing model. | `vf-agent start` stops with the command that fetches it. |
 | **A delete could follow a stored path anywhere.** | `cargo test -p vf-store files_outside_the_data_folder_are_never_deleted` (absolute path, `..`, symlink). |
 
 ## Maintenance

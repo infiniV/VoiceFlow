@@ -1,4 +1,4 @@
-//! Shared types, traits and the pure dictation reducer (CONTRACTS §3–§4).
+//! Shared types, traits and the pure dictation reducer.
 //! No async runtime here, and no IO outside `profile`: every other crate depends on this one.
 
 mod api;

@@ -40,7 +40,7 @@ pub fn since_start_ms() -> u128 {
     STARTED.get().map(|i| i.elapsed().as_millis()).unwrap_or(0)
 }
 
-/// This profile's data folder (CONTRACTS §2).
+/// This profile's data folder.
 pub fn data_dir() -> PathBuf {
     Profile::current().data_dir.clone()
 }

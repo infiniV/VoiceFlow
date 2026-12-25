@@ -6028,7 +6028,6 @@ dependencies = [
  "bytes",
  "reqwest",
  "serde",
- "serde_json",
  "tokio",
 ]
 
@@ -6163,7 +6162,6 @@ dependencies = [
  "vf-store",
  "vf-stt",
  "vf-text",
- "zbus 6.8.0",
 ]
 
 [[package]]

@@ -17,7 +17,7 @@ set -uo pipefail
 trap '' XFSZ
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 A=$ROOT/scripts/vf-agent
-JFK=${VF_AGENT_JFK:-/data/voiceflow-v2/spikes/models/jfk.wav}
+JFK=${VF_AGENT_JFK:-$HOME/.cache/voiceflow-test-models/jfk.wav}
 MODEL_ID=cohere-2-nano-q4
 SENTENCE="and so my fellow americans ask not what your country can do for you ask what you can do for your country"
 

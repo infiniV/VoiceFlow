@@ -1,6 +1,6 @@
 # Learning loop
 
-When the user corrects a dictation in History (or with Fix last), VoiceFlow aligns the edit against what it delivered and suggests a replacement (`heard → term`). Nothing changes until the user says yes; from then on it applies to every later dictation. A no is remembered for that pair.
+When the user corrects a dictation on the Dictation page (or with Fix last), VoiceFlow aligns the edit against what it delivered and suggests a replacement (`heard → term`). Nothing changes until the user says yes; from then on it applies to every later dictation. A no is remembered for that pair.
 
 ## Sub-features
 
@@ -14,7 +14,7 @@ When the user corrects a dictation in History (or with Fix last), VoiceFlow alig
 
 ## How to get to it (user POV)
 
-- Dashboard → History → edit a row's text → save. (Not reachable headless; same command: `history_edit`.)
+- Dictation page → Correct on a row → edit → Save. (Not reachable headless; same command: `history_edit`.)
 - The fix-last hotkey or tray "Fix last dictation" → edit → apply. (Window not reachable headless; same command: `fix_last_apply`.)
 - Answer in the toast after the edit, or later in Words, under Is this right?. (Same command: `suggestion_answer`.)
 

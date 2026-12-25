@@ -84,19 +84,6 @@ export function Progress({ value, label }: { value: number; label: string }) {
   );
 }
 
-export function Tabs<T extends string>({ value, onChange, tabs, label }: { value: T; onChange: (v: T) => void; tabs: { id: T; label: string; count?: number }[]; label: string }) {
-  return (
-    <div role="tablist" aria-label={label} className="tabs">
-      {tabs.map((t) => (
-        <button key={t.id} type="button" role="tab" aria-selected={value === t.id} onClick={() => onChange(t.id)}>
-          {t.label}
-          {t.count !== undefined && <span className="small soft num"> {t.count}</span>}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="empty">
