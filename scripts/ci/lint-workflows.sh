@@ -21,9 +21,28 @@ tar xzf "$tarball" -C "$tool" actionlint
 "$tool/actionlint" "$dir"/*.yml
 echo "actionlint $VERSION: ok"
 
-python3 -I - "$dir"/*.yml <<'P'
-import re, sys, yaml
+VF_E2E_PARTS=$(scripts/agent-e2e.sh --list) python3 -I - "$dir"/*.yml <<'P'
+import os, re, sys, yaml
 from pathlib import Path
+
+# GitHub's standard runners, free for a public repository. Larger ones (more cores, a GPU) and those of other companies
+# cost money also here. "-latest" moves by itself, so it is not in the list.
+FREE = {"ubuntu-24.04", "windows-2025", "macos-15", "macos-26", "macos-15-intel"}
+
+
+def runners(job):
+    """Every value `runs-on` can have; a value that can't be read from the file stays as it is written."""
+    on = job.get("runs-on")
+    values = on if isinstance(on, list) else [on]
+    if len(values) == 1 and (m := re.fullmatch(r"\$\{\{\s*matrix\.([\w-]+)\s*\}\}", str(on))):
+        matrix = (job.get("strategy") or {}).get("matrix")
+        if isinstance(matrix, dict):
+            include = matrix.get("include") or []
+            axis = matrix.get(m[1]) or []
+            if isinstance(axis, list) and isinstance(include, list):
+                return axis + [one[m[1]] for one in include if m[1] in one] or values
+    return values
+
 
 bad = []
 for path in map(Path, sys.argv[1:]):
@@ -55,12 +74,30 @@ for path in map(Path, sys.argv[1:]):
     for name, job in flow["jobs"].items():
         if "timeout-minutes" not in job:
             fail(f"job {name} has no timeout-minutes")
+        if paid := [str(one) for one in runners(job) if not isinstance(one, str) or one not in FREE]:
+            fail(f"job {name} runs on {', '.join(paid)}, which is not in the list of free runners")
+        if any("rust-cache@" in step.get("uses", "") for step in job.get("steps", [])) and "-DGGML_NATIVE=OFF" not in str((flow.get("env") or {}).get("CMAKE_ARGS")):
+            fail(f"job {name} caches builds, but the speech library in them fits only the processor that built it; set CMAKE_ARGS: -DGGML_NATIVE=OFF for the workflow")
+        for step in job.get("steps", []):
+            if "actions/upload-artifact@" in step.get("uses", "") and path.stem != "release" and not 1 <= int((step.get("with") or {}).get("retention-days", 90)) <= 7:
+                fail(f"job {name} keeps its files longer than a week; give upload-artifact a retention-days of 7 or less")
         # A runner lacks some tools the end-to-end scripts call, and a build only finds out after half an hour.
-        runs = "\n".join(step.get("run", "") for step in job.get("steps", []))
+        steps = [step.get("run", "") for step in job.get("steps", [])]
+        runs = "\n".join(steps)
         if "scripts/agent-e2e.sh" in runs:
+            if "scripts/ci/linux-packages.sh install" in runs:
+                runs += Path("scripts/ci/linux-packages.sh").read_text()
             words = set(runs.split())
             if missing := {"strace", "squashfs-tools", "fuse3", "tmux", "dbus", "python3-numpy"} - words:
                 fail(f"job {name} runs agent-e2e.sh and does not install {', '.join(sorted(missing))}")
+            # Split over a matrix, the parts have to add up to the whole.
+            if any("scripts/agent-e2e.sh ${{ matrix.parts }}" in run for run in steps):
+                parts = sorted(part for one in job["strategy"]["matrix"]["include"] for part in one["parts"].split())
+                if parts != sorted(os.environ["VF_E2E_PARTS"].split()):
+                    fail(f"job {name} does not run every part of scripts/agent-e2e.sh --list once, it runs {' '.join(parts)}")
+        # One job to look at: it has to know all the others, or a red one stays unseen.
+        if name == "result" and set(job["needs"]) != set(flow["jobs"]) - {name}:
+            fail(f"job result does not wait for {', '.join(sorted(set(flow['jobs']) - {name} - set(job['needs'])))}")
         writes = [k for k, v in (job.get("permissions") or {}).items() if v == "write"]
         if writes and not job.get("environment"):
             fail(f"job {name} can write {writes} without an environment a person approves")

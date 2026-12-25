@@ -36,7 +36,7 @@ Preconditions:
 - **Me/Them.** Run `scripts/vf-agent call recording_get '{"id":<id>}' | tee $EV/recording.json`. `recording.transcript` is `"Done"`; the segments with `speaker` `Them` join to the JFK sentence (normalised similarity ≥ 0.9); no `Me` segment has words (the mic was silent).
 - **Export.** Run `scripts/vf-agent call recording_export '{"id":<id>,"format":"Txt"}'` (also `Md`, `Srt`, `Json`). The reply is a path under `$VF_AGENT_DATA/exports/`; the file contains the sentence. Copy it into `$EV`.
 - **Deleted folder.** Start again, `sleep 3`, `rm -rf $VF_AGENT_DATA/recordings`. Within a second a `MeetingEvent` says `WriteFailed`, and `recording_get` has a `duration_ms` that matches the file, which is back.
-- **Full disk.** See `step5.full_disk` in `scripts/agent-e2e.sh`: `prlimit --fsize=<bytes>:` on the app limits how large its files get. The app must be started from a shell with `trap '' XFSZ`, or the kernel kills it instead of failing the write.
+- **Full disk.** See `step5.full_disk` in `scripts/e2e/meeting.sh`: `prlimit --fsize=<bytes>:` on the app limits how large its files get. The app must be started from a shell with `trap '' XFSZ`, or the kernel kills it instead of failing the write.
 - **Killed while writing.** `recording_transcribe`, wait for `Running`, `kill -9` the `app=` pid in `e2e/pids`, `stop`, `start $VF_AGENT_DATA`. The job runs again. Do it twice in a row and `transcript` is `Failed`.
 - **Proof.** Run `scripts/vf-agent collect $EV`.
 

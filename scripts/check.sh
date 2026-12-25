@@ -4,16 +4,23 @@
 #                             the pill in a headless browser (Linux), frontend build
 #   scripts/check.sh --fast   fmt, repo rules, docs, cue sounds (Linux), clippy, tests of changed crates, bindings drift if
 #                             Rust changed, frontend typecheck + lint + test, the pill (Linux)
+#   scripts/check.sh LANE     one third of the full mode, for CI, which runs the three beside each other:
+#                               text     what needs no Rust build: fmt, repo rules, docs, cue sounds, the frontend, the pill
+#                               clippy   clippy, also with the e2e feature
+#                               test     all tests, also with the e2e feature, and bindings drift
 # The Rust and frontend lanes run in parallel; each prints its steps with timings when it finishes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 FAST=0
+LANES="text clippy test"
 case "${1:-}" in
   --fast) FAST=1 ;;
+  text | clippy | test) LANES=$1 ;;
   "") ;;
-  *) echo "usage: scripts/check.sh [--fast]" >&2; exit 2 ;;
+  *) echo "usage: scripts/check.sh [--fast | text | clippy | test]" >&2; exit 2 ;;
 esac
+has() { [[ " $LANES " == *" $1 "* ]]; }
 
 # Milliseconds; EPOCHREALTIME needs bash 5, macOS' /bin/bash 3.2 falls back to whole seconds.
 now() { if [ -n "${EPOCHREALTIME:-}" ]; then t=${EPOCHREALTIME/[.,]/}; echo "${t:0:13}"; else echo "$(($(date +%s) * 1000))"; fi; }
@@ -42,13 +49,25 @@ changed_packages() {
 
 bindings_drift() { git diff --exit-code -- app/src/lib/bindings.ts; }
 
-rust_lane() {
+text_steps() {
   step "cargo fmt" cargo fmt --all --check
   step "repo rules" node scripts/lint-repo.mjs
   step "docs" node scripts/lint-docs.mjs
   # Needs numpy. The files are the same on every system, so one of them is enough.
   if [ "$(uname -s)" = Linux ]; then step "cue sounds" python3 scripts/gen-cues.py --check; fi
+}
+
+# The agent test mode (scripts/vf-agent, scripts/agent-e2e.sh) lives behind `e2e`; lint and test it so it can't rot.
+clippy_steps() {
   step "cargo clippy" cargo clippy --workspace --all-targets -- -D warnings
+  if [ $FAST = 0 ] && [ "$(uname -s)" = Linux ]; then
+    # Cargo picks library features per set of selected packages: `-p voiceflow` alone compiles tauri and about 80 other
+    # crates again. `--workspace` reuses what the step above built.
+    step "e2e clippy" cargo clippy --workspace --features voiceflow/e2e --all-targets -- -D warnings
+  fi
+}
+
+test_steps() {
   if [ $FAST = 1 ]; then
     local pkgs
     pkgs=$(changed_packages)
@@ -65,16 +84,19 @@ rust_lane() {
   else
     step "cargo test" cargo test --workspace # includes export_bindings
     if [ "$(uname -s)" = Linux ]; then
-      # The agent test mode (scripts/vf-agent, scripts/agent-e2e.sh) lives behind `e2e`; lint and test it so it can't rot.
-      # Cargo picks library features per set of selected packages: `-p voiceflow` alone compiles tauri and about 80 other
-      # crates again. `--workspace` reuses what the steps above built.
-      step "e2e clippy" cargo clippy --workspace --features voiceflow/e2e --all-targets -- -D warnings
       # Re-runs export_bindings with e2e on, so the feature can't add commands to bindings.ts unnoticed.
-      # Only voiceflow and vf-output change with e2e; vf-llm and vf-platform are here so the libraries are reused (see above).
+      # voiceflow and vf-output change with e2e, and one time limit in vf-stt, whose tests are the same without it; vf-llm and
+      # vf-platform are here so the libraries are reused, as above.
       step "e2e test" cargo test -p voiceflow -p vf-output -p vf-llm -p vf-platform --features voiceflow/e2e
     fi
   fi
   step "bindings drift" bindings_drift
+}
+
+rust_lane() {
+  if has text; then text_steps; fi
+  if has clippy; then clippy_steps; fi
+  if has test; then test_steps; fi
 }
 
 # The frontend tools don't share state, so they run side by side; outputs print in a fixed order.
@@ -100,14 +122,14 @@ frontend_lane() {
   return $rc
 }
 
-[ -d app/node_modules ] || pnpm -C app install --frozen-lockfile
+! has text || [ -d app/node_modules ] || pnpm -C app install --frozen-lockfile
 
 logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
 t0=$(now)
 ( set -e; rust_lane ) >"$logs/rust" 2>&1 &
 rust_pid=$!
-( set -e; frontend_lane ) >"$logs/frontend" 2>&1 &
+( set -e; ! has text || frontend_lane ) >"$logs/frontend" 2>&1 &
 fe_pid=$!
 rust_rc=0 fe_rc=0
 wait $fe_pid || fe_rc=$?
@@ -116,7 +138,7 @@ wait $rust_pid || rust_rc=$?
 printf '\n######## rust lane\n'; cat "$logs/rust"
 
 total=$(awk -v a="$t0" -v b="$(now)" 'BEGIN{printf "%.1f", (b-a)/1000}')
-printf '\n== summary (%ss, %s)\n' "$total" "$([ $FAST = 1 ] && echo fast || echo full)"
+printf '\n== summary (%ss, %s)\n' "$total" "$([ $FAST = 1 ] && echo fast || echo "$LANES")"
 grep -h '^-- ' "$logs/rust" "$logs/frontend" || true
 # Libraries the e2e steps had to compile again: the package lists there no longer match `--workspace`.
 again=$(awk '/^== e2e /{on=1} on && /^ *(Compiling|Checking) / && !/\(/{n++} END{print n+0}' "$logs/rust")

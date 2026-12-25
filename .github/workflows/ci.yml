@@ -1,6 +1,7 @@
 name: CI
 
-# A pull request is checked once: `push` runs only on main, so a branch with an open PR no longer builds twice.
+# A pull request is checked once: `push` runs only on main, so a branch with an open PR no longer builds twice. The runs
+# on main also fill the caches every pull request starts from. What a pull request writes to a cache, only itself reads.
 on:
   push:
     branches: [main]
@@ -20,7 +21,41 @@ defaults:
   run:
     shell: bash
 
+env:
+  # Nobody attaches a debugger here. A panic still names its file and line; compiling, linking and the caches get smaller.
+  CARGO_PROFILE_DEV_DEBUG: 0
+  # The speech library is otherwise built for the very processor that compiles it. The runners have different ones, so from
+  # a cache it would be slow on the next runner or crash there. This is AVX2, which all of them have.
+  CMAKE_ARGS: -DGGML_NATIVE=OFF
+
+# Everything starts at once; `result` is the one to look at. The systems do not wait for each other.
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      code: ${{ steps.what.outputs.code }}
+      save: ${{ steps.save.outputs.save }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - run: scripts/ci/what-changed.sh --self-test
+      - id: what
+        run: scripts/ci/what-changed.sh | tee -a "$GITHUB_OUTPUT"
+      # The builds are kept by main, for everybody. A pull request keeps its own only while main has none: they fill more
+      # than half of the 10 GB a repository gets, and would push each other out.
+      - id: save
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL: ${{ github.event_name == 'pull_request' }}
+        run: |
+          kept=$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?ref=refs/heads/main&key=v0-rust-" --jq .total_count)
+          if [ "$PULL" = true ] && [ "$kept" -gt 0 ]; then echo save=false; else echo save=true; fi | tee -a "$GITHUB_OUTPUT"
+
   # Needs no compiler, so a broken workflow or bundle config fails within minutes.
   packaging:
     runs-on: ubuntu-24.04
@@ -40,27 +75,23 @@ jobs:
       - run: python3 scripts/ci/pill_picture.py test
       - run: python3 scripts/release/runtime-dlls.py --test
 
-  linux:
-    name: check (ubuntu-24.04)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
+  # scripts/check.sh in its three lanes. This one compiles no Rust, so it also runs when only pages changed.
+  text:
+    name: text (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: System libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libgtk-layer-shell-dev libgtk-3-bin \
-            libasound2-dev libdbus-1-dev libssl-dev libxdo-dev libudev-dev \
-            libpipewire-0.3-dev libx11-dev libxi-dev libxtst-dev libxkbcommon-dev \
-            libwayland-dev clang cmake ninja-build dbus python3-numpy strace squashfs-tools fuse3 tmux
+      - if: runner.os == 'Linux'
+        run: sudo apt-get install -y --no-install-recommends python3-numpy
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
-          components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          components: rustfmt
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: app/package.json
@@ -71,12 +102,130 @@ jobs:
           cache-dependency-path: app/pnpm-lock.yaml
       - run: pnpm -C app install --frozen-lockfile
       - name: Chromium for the pill check
+        if: runner.os == 'Linux'
         run: |
           VF_CHROMIUM=$(scripts/ci/fetch-chromium.sh "$RUNNER_TEMP/chromium")
           echo "VF_CHROMIUM=$VF_CHROMIUM" >> "$GITHUB_ENV"
-      - run: bash scripts/check.sh
+      - run: bash scripts/check.sh text
 
-      # The headless loop: dictate a file, learn, dictate again, record and transcribe a meeting.
+  rust:
+    name: ${{ matrix.lane }} (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+        lane: [clippy, test]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: runner.os == 'Linux'
+        id: packages
+        run: scripts/ci/linux-packages.sh key >> "$GITHUB_OUTPUT"
+      - if: runner.os == 'Linux'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/packages.tar
+          key: ${{ steps.packages.outputs.key }}
+      - if: runner.os == 'Linux'
+        run: scripts/ci/linux-packages.sh install ~/packages.tar
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          components: clippy
+      # Every test file is a program of its own; Rust's linker puts them together faster than Microsoft's.
+      - if: runner.os == 'Windows' && matrix.lane == 'test'
+        run: echo CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ${{ matrix.lane }}
+          save-if: ${{ needs.changes.outputs.save == 'true' }}
+      - run: bash scripts/check.sh ${{ matrix.lane }}
+
+  # All three lanes in one job. GitHub gives this account one macOS runner within seconds, and lets a second and third job
+  # wait for minutes, or drops them after fifteen.
+  macos:
+    name: check (macos-15)
+    needs: changes
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: app/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+      - run: pnpm -C app install --frozen-lockfile
+      - if: needs.changes.outputs.code == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: check
+          save-if: ${{ needs.changes.outputs.save == 'true' }}
+      - if: needs.changes.outputs.code == 'true'
+        run: bash scripts/check.sh
+      - if: needs.changes.outputs.code != 'true'
+        run: bash scripts/check.sh text
+
+  # The headless app on Linux. A job runs its parts one after the other: the speech model needs the whole runner, and beside
+  # another part the app rightly gives up on live words, or on a speech worker that answers late.
+  # scripts/ci/lint-workflows.sh compares `parts` with scripts/agent-e2e.sh --list, so none is forgotten.
+  e2e:
+    name: end to end (${{ matrix.name }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 1, parts: words delivery data }
+          - { name: 2, parts: privacy keys }
+          - { name: 3, parts: updates worker, app: true }
+          - { name: 4, parts: takes mic }
+          - { name: 5, parts: long desktops }
+          - { name: 6, parts: meeting setup isolation }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: packages
+        run: scripts/ci/linux-packages.sh key >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/packages.tar
+          key: ${{ steps.packages.outputs.key }}
+      - run: scripts/ci/linux-packages.sh install ~/packages.tar
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          components: clippy # as in the test lane: the same toolchain finds the same cache
+      # The libraries are the ones the test lane built.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: test
+          save-if: false
+      # The updates are signed with Tauri's command line.
+      - if: matrix.app
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: app/package.json
+      - if: matrix.app
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+      - if: matrix.app
+        run: pnpm -C app install --frozen-lockfile
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/vf-models
@@ -90,17 +239,22 @@ jobs:
           VF_AGENT_JFK: /home/runner/vf-models/jfk.wav
           VF_AGENT_RESULTS: ${{ runner.temp }}/e2e
           XDG_RUNTIME_DIR: ${{ runner.temp }}
-        run: bash scripts/agent-e2e.sh
+        run: |
+          grep -m1 'model name' /proc/cpuinfo # the live words depend on how fast it is
+          bash scripts/agent-e2e.sh ${{ matrix.parts }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: e2e-logs
+          name: e2e-logs-${{ matrix.name }}
           path: ${{ runner.temp }}/e2e
+          retention-days: 7
           if-no-files-found: ignore
 
   # What users run is built with more features than scripts/check.sh turns on. Compile those too, where they are built.
   shipped-linux:
     name: shipped features (debian 12)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     container: debian:12
     timeout-minutes: 45
@@ -109,14 +263,28 @@ jobs:
       RUSTUP_HOME: /opt/rustup
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: bash scripts/release/linux-deps.sh
+      - id: packages
+        run: scripts/ci/linux-packages.sh key >> "$GITHUB_OUTPUT"
+      # A cache that was written with zstd is only found where zstd is.
+      - run: apt-get update -qq && apt-get install -y --no-install-recommends zstd
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /var/tmp/packages.tar
+          key: ${{ steps.packages.outputs.key }}
+      - run: scripts/ci/linux-packages.sh install /var/tmp/packages.tar
       - run: echo /opt/cargo/bin >> "$GITHUB_PATH"
       - run: rustup component add clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: shipped-debian-12
+          save-if: ${{ needs.changes.outputs.save == 'true' }}
+          cache-bin: false
       - run: bash scripts/ci/shipped-features.sh
 
   shipped-windows:
     name: shipped features (windows-2025)
-    needs: linux
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
@@ -130,35 +298,23 @@ jobs:
           version: 1.4.309.0
           cache: true
       - run: bash scripts/release/spirv-headers.sh "$RUNNER_TEMP/spirv" >> "$GITHUB_ENV"
-      - run: bash scripts/ci/shipped-features.sh
-
-  # Slow or scarce runners start only once Linux is green. macOS jobs that wait 15 minutes for a runner are cancelled by
-  # GitHub, and that was 5 of the first 11 runs of this repository's v2 branch.
-  desktop:
-    name: check (${{ matrix.os }})
-    needs: linux
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, windows-2025]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
-        with:
-          toolchain: stable
-          components: clippy, rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          package_json_file: app/package.json
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: app/pnpm-lock.yaml
-      - run: pnpm -C app install --frozen-lockfile
-      - run: bash scripts/check.sh
+          shared-key: shipped
+          save-if: ${{ needs.changes.outputs.save == 'true' }}
+      - run: bash scripts/ci/shipped-features.sh
+
+  # Green only when every job above is. A job may be left out only because nothing but pages changed.
+  result:
+    if: always()
+    needs: [changes, packaging, text, rust, macos, e2e, shipped-linux, shipped-windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          CODE: ${{ needs.changes.outputs.code }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -nr 'env.NEEDS | fromjson | to_entries[] | "\(.value.result) \(.key)"'
+          jq -ne 'env.NEEDS | fromjson | to_entries | all(.value.result == "success" or (.value.result == "skipped" and
+            env.CODE == "false" and (.key | IN("rust", "e2e", "shipped-linux", "shipped-windows"))))'
