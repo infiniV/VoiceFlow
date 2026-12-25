@@ -53,6 +53,7 @@ Each gate exists because an agent made the mistake once.
 | shipped features | `vulkan` or `layer-shell` code that no longer compiles | `scripts/ci/shipped-features.sh` |
 | cross check (Linux, by hand) | Rust code or a warning that only a Windows or macOS build would show; it does not link or run anything | `scripts/ci/cross-check.sh` |
 | hotkey protocol tests | one press reported twice, a chord bound by halves, a restarted compositor never asked again, a take ended by a key check that can't see the key | `crates/vf-input/src/{wl_hotkey/tests,desktop,watchdog}.rs` |
+| drowned words | a few words with much quiet around them that come back empty, a second look that turns a click into a word, runs on after a cancel or past its time, or holds up the next take | `crates/vf-stt/src/worker.rs`, `crates/vf-stt/tests/supervisor.rs`, `takes.*drowned*` in `scripts/agent-e2e.sh`; rates with `bench/stt/quiet.py` |
 | scripted speech worker | a take lost or delivered twice when the worker dies or hangs, a take that waits behind a file, a second model that is never freed | `crates/vf-stt/tests/supervisor.rs` |
 | settings round trip | a new `Settings` field left at its default in `every_field_changed()` | `crates/vf-core/src/settings.rs` |
 

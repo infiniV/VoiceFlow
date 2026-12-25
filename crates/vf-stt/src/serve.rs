@@ -125,7 +125,7 @@ enum Event {
 
 enum Work {
     Pages(Pages),
-    Take(Replay),
+    Take(Box<Replay>),
 }
 
 impl Work {
@@ -137,7 +137,7 @@ impl Work {
         mut ear: Option<Box<dyn Engine>>,
     ) -> Result<Work, Fault> {
         Ok(match what {
-            What::Take => Work::Take(Replay::new(wav, opts, ear)?),
+            What::Take => Work::Take(Box::new(Replay::new(wav, opts, ear)?)),
             What::Meeting { ch, from } => Work::Pages(Pages::new(wav, ch, from, max, ear.as_mut())?),
         })
     }
