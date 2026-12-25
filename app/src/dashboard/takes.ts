@@ -20,7 +20,7 @@ const KEPT = {
 export const EMPTY = {
   NoSpeech: "Nothing heard. There was no voice in it.",
   DeadMic: "Nothing heard. The microphone was silent. Is it muted?",
-  MissedSpeech: "No words came out, but there was a voice.",
+  MissedSpeech: "A voice was heard, but no words were understood.",
 };
 
 /** What happened to a take, when that is more than "its text was pasted". `bad`: something went wrong. */

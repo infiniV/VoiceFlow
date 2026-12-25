@@ -282,10 +282,13 @@ impl Supervisor {
         }
     }
 
+    /// The take gets no text. After [`Supervisor::finish`] it stops only what may take long.
     pub fn cancel(&self, s: SessionId) {
         if let Ok(process) = self.holder(s) {
             process.cancel(s);
             self.state().holds = None;
+        } else if let Some(process) = self.state().process() {
+            process.cancel(s);
         }
     }
 

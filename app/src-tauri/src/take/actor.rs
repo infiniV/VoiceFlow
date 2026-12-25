@@ -536,6 +536,8 @@ impl Actor {
         let core = &self.core;
         if let Some(live) = take.live.take() {
             live.cancel();
+        } else if outcome == Outcome::Cancelled {
+            core.stt.cancel(s);
         }
         let closed = take.recording.as_ref().map(|r| r.closed.clone());
         let (samples, levels) = take.recording.as_ref().map_or((0, Vec::new()), |r| {

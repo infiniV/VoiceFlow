@@ -44,10 +44,12 @@ describe("what the pill says", () => {
 
   it("does not claim a take is kept, or that a paste failed, when it isn't so", () => {
     const o = createOverlay(root);
-    o.show(ev({ NoText: { kept: false, retry: null } }));
+    o.show(ev({ NoText: { voice: false, kept: false, retry: null } }));
     expect(said()).toBe("No text came backIt wasn't kept. Say it again.");
-    o.show(ev({ NoText: { kept: true, retry: null } }));
+    o.show(ev({ NoText: { voice: false, kept: true, retry: null } }));
     expect(said()).toBe("No text came backIt's kept in VoiceFlow.");
+    o.show(ev({ NoText: { voice: true, kept: true, retry: null } }));
+    expect(said()).toBe("Heard you, but no wordsIt's kept in VoiceFlow.");
     o.show(ev({ Copied: { press: "CmdV", failed: false } }));
     expect(said()).toBe("It's copiedPress ⌘ V");
     o.show(ev({ Copied: { press: "CtrlShiftV", failed: true } }));

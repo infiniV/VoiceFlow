@@ -15,6 +15,29 @@ the upgraded history.
 
 Checks with `scripts/vf-agent` need the test models once: `scripts/ci/fetch-test-models.sh`.
 
+## New on 2026-12-25: a take with a voice and no text
+
+What it was and the numbers: "A voice and no words" in `docs/v2/evidence/speech.md`. In the checkout of `v2-next`, with
+VoiceFlow quit. `$MINE` is the recording that gave nothing. The text it gives stays in a folder that you delete at the end.
+
+```bash
+pnpm -C app install && pnpm -C app build && VOICEFLOW_CHANNEL=release CARGO_TARGET_DIR="$T" cargo build -p voiceflow --features custom-protocol,layer-shell,vulkan
+CARGO_TARGET_DIR="$T" cargo build --release -p vf-bench --features vulkan
+MODELS=~/.local/share/VoiceFlow/models; LOGS=~/.local/share/VoiceFlow/logs; MINE=<the recording>; D=$(mktemp -d)
+echo "{\"id\":\"mine\",\"set\":\"mine\",\"audio\":\"$MINE\"}" > $D/m.jsonl
+for c in gpu cpu; do "$T/release/vf-bench" run --policy worker --compute $c --manifest $D/m.jsonl --out $D/$c.jsonl \
+  --model $MODELS/cohere-transcribe-2.0-nano-Q8_0.gguf --vad $MODELS/silero-vad-v6.2-F32.gguf; done
+python3 -c "import json,sys; [print(r['decodes'], 'decodes', round(r['decode_ms']), 'ms', len(r['text']), 'characters') for r in map(json.loads, sys.stdin)]" < $D/gpu.jsonl
+```
+
+| Unit | Check | Result |
+|---|---|---|
+| No text | **The take from before.** The last command prints 3 decodes and about 35 characters. Read both files once: `cat $D/gpu.jsonl $D/cpu.jsonl`. Both phrases are there and right. Then `rm -r $D`. | NOT VERIFIED |
+| No text | **With the real microphone.** Start VoiceFlow: `"$T/debug/voiceflow" &`. Twenty takes of the same shape: hold the key, wait about 1.5 s, say two short words, wait about 1.2 s, say them again, wait about 2.5 s, let go. Each time the text lands in the window. | NOT VERIFIED |
+| No text | **What a second look costs on this card.** After those takes: `grep -h "second look" $LOGS/*.log \| tail -20`. The last number of each line is its time in ms. No line: the model heard every take at once. Note the slowest one, and any "did not end". | NOT VERIFIED |
+| No text | **Silence stays silent.** Five takes of about 5 s each in which nobody speaks: the quiet room, typing on the keyboard, breathing at the microphone, moving things on the desk, a cough. Nothing lands in the window. A cough may show "Heard you, but no words". | NOT VERIFIED |
+| No text | **The card.** When the pill says "Heard you, but no words", it also says that the take is kept, with your fix key. The key opens the Dictation page on that take. It says "A voice was heard, but no words were understood.", and Play has the sound. | NOT VERIFIED |
+
 ## New on 2026-12-25: live words in the pill
 
 Do these before the rest. Film and pictures of the look: `docs/v2/evidence/live-words/`. Build it into the folder your daily VoiceFlow

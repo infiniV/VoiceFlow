@@ -24,6 +24,10 @@ const CRASH_SAMPLE: f32 = 6.0;
 const SLOW_SAMPLE: f32 = 5.0;
 /// Nothing comes back for three seconds, unless a stopper stops it.
 const STICKY_SAMPLE: f32 = 4.0;
+/// A word that is not heard as long as there is more audio than voice around it.
+const DROWNED_SAMPLE: f32 = 3.0;
+/// The same, and the look that would find it takes three seconds, unless a stopper stops it.
+const DROWNED_STICKY_SAMPLE: f32 = 2.0;
 /// Fails or hangs only as long as the file named in the language option exists; the decode deletes it.
 const ONCE: &str = "once:";
 
@@ -87,7 +91,11 @@ impl Engine for Fake {
         if self.gpu && pcm.contains(&GPU_ABORT_SAMPLE) {
             std::process::exit(134);
         }
-        if pcm.contains(&STICKY_SAMPLE) && accident() {
+        let voice = pcm.iter().filter(|v| **v > 0.05).count();
+        if (pcm.contains(&DROWNED_SAMPLE) || pcm.contains(&DROWNED_STICKY_SAMPLE)) && voice * 3 < pcm.len() {
+            return Ok(Decoded::default());
+        }
+        if (pcm.contains(&STICKY_SAMPLE) || pcm.contains(&DROWNED_STICKY_SAMPLE)) && accident() {
             for _ in 0..600 {
                 if self.stop.load(Ordering::SeqCst) {
                     return Err(Fault::new("stopped"));
@@ -125,6 +133,9 @@ impl Engine for Fake {
         vec![if pcm.iter().any(|v| *v > 0.05) { 1.0 } else { 0.0 }; frames]
     }
     fn vad_reset(&mut self) {}
+    fn listener(&self) -> Result<Option<Box<dyn Engine>>, Fault> {
+        Ok(self.hears.then(|| Box::new(Fake { hears: true, ..Default::default() }) as Box<dyn Engine>))
+    }
     fn vad_spans(&mut self, _: &[f32]) -> Option<Vec<(usize, usize)>> {
         None
     }
@@ -687,6 +698,65 @@ async fn a_look_that_fails_costs_only_the_words() {
     w.end().await;
 }
 
+/// One second of a voice in the middle of `seconds` of quiet.
+fn drowned(seconds: usize, mark: f32) -> Vec<f32> {
+    let mut pcm = vec![0.0; seconds * RATE];
+    pcm[RATE * seconds / 2..][..RATE].copy_from_slice(&audio(1, mark));
+    pcm
+}
+
+async fn a_drowned_word_is_found_and_the_look_for_it_stops_at_once() {
+    let mut w = World::new("drowned");
+    w.load("hears.gguf", ComputePref::Cpu).await;
+    let word = drowned(6, DROWNED_SAMPLE);
+    let found = dictate(&w.sup, 1, &word, plain()).await.unwrap();
+    assert!(found.starts_with("w0 w1"), "{found:?}");
+    let file = TakeFile { model: model("hears"), model_path: w.dir.join("hears.gguf"), ..w.take_file(&word, plain()) };
+    assert_eq!(w.sup.take_file(file.clone()).await.unwrap().text, found, "from its file");
+
+    // The user cancels while the second look runs: the next take has the worker at once.
+    for (i, end) in ["cancel", "next"].into_iter().enumerate() {
+        let s = SessionId(10 + i as u64);
+        let opts = w.once(end);
+        w.sup.begin(s, opts, false).await.unwrap();
+        feed(&w.sup, s, &drowned(6, DROWNED_STICKY_SAMPLE)).await.unwrap();
+        let asked = tokio::spawn({
+            let sup = w.sup.clone();
+            async move { sup.finish(s).await }
+        });
+        while w.dir.join(end).exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let t = Instant::now();
+        if end == "cancel" {
+            w.sup.cancel(s);
+            assert_eq!(asked.await.unwrap().unwrap().text, "", "nothing was found yet");
+            assert!(t.elapsed() < Duration::from_millis(150), "{end}: {:?}", t.elapsed());
+        } else {
+            assert_eq!(dictate(&w.sup, 20, &audio(1, 0.1), plain()).await.unwrap(), "w0 w1", "the next take");
+            assert!(t.elapsed() < Duration::from_millis(150), "{end}: {:?}", t.elapsed());
+            assert_eq!(asked.await.unwrap().unwrap().text, "");
+        }
+    }
+
+    // From history: the look gives way to a take, and comes again after it.
+    let opts = w.once("history");
+    let wav = w.wav("sticky.wav", &drowned(6, DROWNED_STICKY_SAMPLE));
+    let retry = tokio::spawn({
+        let (sup, file) = (w.sup.clone(), TakeFile { lane: Lane::Batch, wav, opts, ..file });
+        async move { sup.take_file(file).await }
+    });
+    while w.dir.join("history").exists() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let t = Instant::now();
+    assert_eq!(dictate(&w.sup, 30, &audio(1, 0.1), plain()).await.unwrap(), "w0 w1");
+    assert!(t.elapsed() < Duration::from_millis(150), "{:?}", t.elapsed());
+    assert_eq!(retry.await.unwrap().unwrap().text, found);
+    assert_eq!(w.sup.restarts(), 0);
+    w.end().await;
+}
+
 type Test = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
 
 macro_rules! tests {
@@ -721,6 +791,7 @@ fn main() {
         words_come_while_the_user_talks_and_the_text_is_the_same,
         a_release_stops_a_look_at_once,
         a_look_that_fails_costs_only_the_words,
+        a_drowned_word_is_found_and_the_look_for_it_stops_at_once,
     ];
     // `kill -STOP` has no counterpart on Windows.
     let chosen = |name: &str| {

@@ -6,6 +6,7 @@
 //!     vf-bench learn|rules --runs o.jsonl ...  the text layer over finished transcripts
 //!     vf-bench words ...    word timestamps for each clip
 //!     vf-bench probe ...    random windows of speech: how often is the transcript empty, and what recovers it
+//!                      with --windows 0 each clip as it is, also with very little speech in it
 //!     vf-bench diarize ...  speaker turns for each clip
 //!
 //! `--policy worker` is the app's own code (`vf_stt::worker::Dictation`), so it cannot drift from the app. Its cut

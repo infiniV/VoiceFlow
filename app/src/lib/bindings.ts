@@ -949,8 +949,9 @@ export type Pill_Deserialize = "Hidden" |
 ({ Rest: {
 	press: PasteChord,
 } }) & { Copied?: never; Kept?: never; NoText?: never; OtherMic?: never; Recording?: never; Silent?: never } | 
-/**  `retry`: the key that tries again. */
+/**  `voice`: the model found no words in it. Otherwise the model itself failed. `retry`: the key that tries again. */
 ({ NoText: {
+	voice: boolean,
 	kept: boolean,
 	retry?: Chord | null,
 } }) & { Copied?: never; Kept?: never; OtherMic?: never; Recording?: never; Rest?: never; Silent?: never } | 
@@ -982,8 +983,9 @@ export type Pill_Serialize = "Hidden" |
 ({ Rest: {
 	press: PasteChord,
 } }) & { Copied?: never; Kept?: never; NoText?: never; OtherMic?: never; Recording?: never; Silent?: never } | 
-/**  `retry`: the key that tries again. */
+/**  `voice`: the model found no words in it. Otherwise the model itself failed. `retry`: the key that tries again. */
 ({ NoText: {
+	voice: boolean,
 	kept: boolean,
 	retry: Chord | null,
 } }) & { Copied?: never; Kept?: never; OtherMic?: never; Recording?: never; Rest?: never; Silent?: never } | 

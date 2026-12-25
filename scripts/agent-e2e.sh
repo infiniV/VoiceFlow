@@ -156,7 +156,7 @@ def name(p):
     (k, v), = p.items()
     if k == "Copied": return f"Copied:{v["press"]}" + (":failed" if v["failed"] else "")
     if k == "Rest": return f"Rest:{v["press"]}"
-    if k == "NoText": return "NoText:" + ("kept" if v["kept"] else "lost")
+    if k == "NoText": return ("NoWords:" if v["voice"] else "NoText:") + ("kept" if v["kept"] else "lost")
     if k == "Kept": return "Kept:" + v["why"]
     return k
 end = time.time() + 5
@@ -551,9 +551,38 @@ row_is takes.the_start_sound_is_not_a_word "$(take "$ROOT/app/src-tauri/cues/sta
 
 call deafen '{"decodes":1}' >/dev/null
 pm=$("$A" mark); n=$(sink_size); missed=$(take "$CLIP" stop)
-pill_says pill.no_text "$pm" "Recording Writing NoText:kept"
+pill_says pill.no_words "$pm" "Recording Writing NoWords:kept"
 row_is takes.missed_speech_is_not_silence "$missed" MissedSpeech 3300 "$n"
 retry takes.retry_missed_speech "$missed"
+
+# One short phrase twice with much quiet around it: the model answers nothing for all of it, and the words for each part alone.
+# It is on a knife's edge (it hears them at once in one take of seven), so there are three tries for a second look.
+DROWNED=$VF_AGENT_DATA/drowned.wav
+python3 -I -c "
+import sys,wave
+with wave.open(sys.argv[1]) as r: p, pcm = r.getparams(), r.readframes(r.getnframes())
+at = lambda ms: ms * p.framerate // 1000 * p.sampwidth * p.nchannels
+word, quiet = pcm[at(7070):at(7750)], lambda ms: b'\0' * at(ms)
+with wave.open(sys.argv[2],'wb') as w: w.setparams(p); w.writeframes(quiet(1500) + word + quiet(1200) + word + quiet(2000))" "$JFK" "$DROWNED"
+both() { python3 -I -c 'import re,sys; sys.exit(len(re.findall(r"\byou\b", sys.argv[1].lower())) != 2)' "$1"; }
+looks() { grep -c "in a second look at 2 parts" "$VF_AGENT_DATA/logs/speech.log" || true; }
+before=$(looks)
+for _ in 1 2 3; do
+  drowned=$(take "$DROWNED" stop); text=$(field "$drowned" pasted)
+  both "$text" && [ "$(looks)" = "$before" ] || break
+done
+if ! both "$text"; then pred FAIL takes.drowned_words_are_found "text=\"$text\" $drowned"
+elif [ "$(looks)" = "$before" ]; then pred FAIL takes.drowned_words_are_found "no second look in three takes: use another clip. text=\"$text\""
+else
+  looked=$(grep "in a second look at 2 parts" "$VF_AGENT_DATA/logs/speech.log" | tail -1)
+  pred PASS takes.drowned_words_are_found "text=\"$text\" ${looked##*: }"
+fi
+call deafen '{"decodes":1}' >/dev/null
+drowned=$(take "$DROWNED" stop)
+call history_retranscribe "{\"id\":$(field "$drowned" id),\"model\":null}" >/dev/null
+text=$(field "$(newest)" pasted)
+[[ $(field "$drowned" outcome) == *MissedSpeech* ]] && both "$text" && pred PASS takes.retry_drowned_words "text=\"$text\"" ||
+  pred FAIL takes.retry_drowned_words "$drowned text=\"$text\""
 
 pm=$("$A" mark); n=$(sink_size); cancelled=$(take "$CLIP" cancel)
 pill_says pill.cancel_shows_nothing "$pm" "Recording Hidden"

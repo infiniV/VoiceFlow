@@ -65,6 +65,85 @@ Long silence is nearly safe. A short tap is not: the model answers "Okay." or "Y
 In the 6 held-out ones the gate itself heard a voice (peak 0.55 to 0.98), so the rule did not run: 4 are human sounds such as
 laughing, 1 is noise, 1 is music.
 
+## A voice and no words
+
+Measured 2026-12-25 on the processor, model and voice gate as above. A take of 8.45 s with the same two short words said twice came
+back empty on the laptop, on its processor and its graphics card. The same shape made from public clips does the same here.
+
+**How often.** 5,142 takes from `bench/stt/quiet.py`: one to three words cut out of public dictations and accents, said once,
+said twice, or followed by other words, with 0.1 to 4 s of quiet before, between and after. Fillers such as "uh" are left out.
+
+| Takes | No words |
+|---|---|
+| all | 142 of 5,142 (2.8%) |
+| one word / two / three | 9.1% / 2.2% / 2.2% |
+| said once / twice / followed by other words | 1.4% / 5.3% / 0 of 1,110 |
+| a voice in 10 to 20% of the take / 20 to 30% / 30 to 40% / more | 6.9% / 3.4% / 1.0% / 0.5% |
+| like the laptop's: one or two words, twice, 1 s or more before and 2 s or more after | 39 of 374 (10.4%) |
+| shorter than 2.5 s | 0 of 121 |
+
+**Why.** The model has an answer for "nobody speaks", and gives it here. It does not end at its first token: in 70 of 70
+empty takes the first token is a lone space and the second ends the text. In 129 takes with text that starts with a letter
+it never is. In 51 of the 70 the right word starts among the next three tokens in the same scores: it was heard.
+
+- It is the quiet. 30 phrases with 0.1 to 3 s of it on each side, 1,500 clips: no empty one with 0.5 s before and 0.1 s
+  after, up to 7 of 18 phrases with 2 s before and 3 s after. Before or after makes no difference. 12 of the phrases never fail.
+- The smaller model file (Q4) fails as often: 12.0% of the clips with the other 18 phrases, against 13.1%.
+- A part of it is how the library levels the sound, over the whole clip with its quiet. With the level of the short clip 17 of 80 empty
+  ones get text, and with that of the long clip 30 of 80 short ones lose it. The other part is the model itself. The level is
+  how the model was trained, so it stays.
+- It is on a knife's edge: a change in volume of 0.003% gave 6 of 142 takes their text back. So one take says little.
+- The prompt is not it: the other style finds 1 of 112, English instead of Auto 65%.
+
+**A part of a text can be lost too.** Not inside one decode: 0 of 3,213 takes with two parts, and 0 of 361 whole clips
+with a short phrase before or after. But a take over 28 s is cut at its pauses, and there the last words after a long
+pause can be a segment of their own. In 3 of 144 such takes they were missing, and nothing said so.
+
+**What finds the words.** The 112 empty takes of the second run. "Wrong" is mostly the word cut out of its sentence:
+where the first decode finds text for the same phrases, 32% of it is wrong too.
+
+| Second look | Words back | Right | Close | Wrong | Time, median |
+|---|---|---|---|---|---|
+| 1 s of silence after it | 23% | 12% | 5% | 6% | 379 ms |
+| 3 s of silence after it | 25% | 15% | 6% | 4% | 465 ms |
+| the quiet at the start cut off | 73% | 33% | 14% | 26% | 284 ms |
+| the quiet at both ends cut off | 97% | 38% | 23% | 36% | 193 ms |
+| all parts in one decode, without the quiet | 97% | 36% | 16% | 46% | 128 ms |
+| **each part alone** | **100%** | 46% | 11% | 43% | 167 ms |
+
+The laptop's take got its text back with 1, 2, 3 and 4 s of silence, 12 times of 12. That is luck: of 142 empty takes 34 do
+with 1 s and 51 with any of the four.
+
+**Noise.** Of 2,237 clips without a word the voice gate hears a voice in 108 where the model writes nothing. Each part
+alone makes words out of 99 of them ("Oh.", "うん。"). Three things tell them from words:
+
+- At least 300 ms of voice in the part. The empty takes have 352 ms or more, half of the noises 64 or less.
+- The words must be there with 0.5 s of silence after the part. That is the only decode, so a part costs one.
+- The take has 2.5 s or more. No shorter one was ever empty, and a short tap is where the model invents most.
+
+| | Before | With the second look |
+|---|---|---|
+| Empty takes the rule was made on | 142 | **0** |
+| Other takes, from speakers and clips not used before, 1,600 | 27 (1.7%) | **1 (0.06%)** |
+| Last words of a long take missing, of 144 | 3 | **0** |
+| hush, taps, taps held out: clips with words, of 2,237 | 208 | 210 |
+| The same sounds cut elsewhere, half of them 8 dB louder: made-up words, of 3,310 | | 2 ("Whew.", a laugh) |
+
+The 2 new clips with words are "All prisoners in jail are removed..." and "But you could bring them there.": somebody does say that in
+those two clips. No other text of the 2,237 changed.
+
+Texts that were there before stay byte for byte the same with the same number of decodes: 1,573 of the fresh takes, 100 whole
+clips with a pause and a short phrase, 208 quiet clips and 916 clips of the speech sets (dictation, whispers, accents, noise).
+
+**Time.** On the idle machine, processor only, 49 empty takes of 7 s: the first decode takes 94 ms, the second look adds 58 ms
+(median; 95% within 89 ms), for two parts mostly. The table above was timed with four runs side by side, so its times only compare with each
+other. 60 takes with text take 148 ms against 146 before, within the noise. A second look ends after 3 s at the latest, and at
+once on a cancel or when the next take starts.
+
+**Limits.** A part with less than 300 ms of voice stays empty, so a lone "no" said very fast can still be lost. Then the pill
+and history say that a voice was heard and not understood, and the recording is kept. Words that come back are as often wrong
+as any single word without its sentence.
+
 ## Where to cut
 
 Pause that ends a segment / shortest segment. "Whole" means a take is not cut until it is longer than one decode (28 s).

@@ -1,5 +1,5 @@
 //! [`Engine`] over transcribe.cpp, with Silero VAD loaded from the model's directory.
-use crate::worker::{Decoded, Engine, Fault, RATE, Stopper};
+use crate::worker::{Decoded, Engine, Fault, RATE, SPAN_PAD, Stopper};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -184,7 +184,8 @@ impl Engine for TcEngine {
 
     fn vad_spans(&mut self, pcm: &[f32]) -> Option<Vec<(usize, usize)>> {
         let (vad, _) = self.vad.as_mut()?;
-        let o = VadOptions { min_silence_ms: 500, speech_pad_ms: 100, ..Default::default() };
+        let o =
+            VadOptions { min_silence_ms: 500, speech_pad_ms: (SPAN_PAD * 1000 / RATE) as i32, ..Default::default() };
         match vad.run(pcm, &o) {
             Ok(r) => Some(
                 r.segments.iter().map(|s| (s.start_sample.max(0) as usize, s.end_sample.max(0) as usize)).collect(),
